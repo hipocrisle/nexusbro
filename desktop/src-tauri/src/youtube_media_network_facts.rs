@@ -39,8 +39,9 @@ fn mime_class(mime: &str) -> u8 {
 
 const REFUSED_CAP: u32 = 10000;
 
-/// Fixed-size numeric store: three HTTP statuses, three MIME classes and a
-/// saturating refusal counter. `Copy`-sized, allocation-free.
+/// Fixed-size numeric store: three HTTP statuses, three MIME classes, a
+/// saturating refusal counter and the last refusal reason enum. `Copy`-sized,
+/// allocation-free.
 #[derive(Default, Clone, Debug)]
 pub struct Facts {
     vp9_status: u16,
@@ -50,6 +51,7 @@ pub struct Facts {
     av1_mime: u8,
     audio_mime: u8,
     refused: u32,
+    last_refusal: u8,
 }
 
 /// Immutable numeric view for the fixed media_network snapshot field.
@@ -62,6 +64,7 @@ pub struct Snapshot {
     pub av1_mime: u8,
     pub audio_mime: u8,
     pub refused: u32,
+    pub last_refusal: u8,
 }
 
 impl Facts {
@@ -91,10 +94,18 @@ impl Facts {
         true
     }
 
-    /// Count one refused/cancelled media request; saturates at the cap so a
-    /// retry storm can never grow or wrap the counter.
-    pub fn record_refusal(&mut self) {
+    /// Count one refused/cancelled media request with its fixed stage enum
+    /// (1..=16, defined by the caller's privacy gate). An invalid reason
+    /// (0 or >16) returns false and mutates nothing. The count saturates at
+    /// the cap so a retry storm can never grow or wrap it; the last valid
+    /// reason is kept even at the cap.
+    pub fn record_refusal(&mut self, reason: u8) -> bool {
+        if !(1..=16).contains(&reason) {
+            return false;
+        }
         self.refused = self.refused.saturating_add(1).min(REFUSED_CAP);
+        self.last_refusal = reason;
+        true
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -106,6 +117,7 @@ impl Facts {
             av1_mime: self.av1_mime,
             audio_mime: self.audio_mime,
             refused: self.refused,
+            last_refusal: self.last_refusal,
         }
     }
 }
@@ -161,9 +173,31 @@ mod tests {
     fn refusal_counter_saturates_at_the_cap() {
         let mut facts = Facts::default();
         for _ in 0..(REFUSED_CAP + 25) {
-            facts.record_refusal();
+            assert!(facts.record_refusal(5));
         }
-        assert_eq!(facts.snapshot().refused, REFUSED_CAP);
+        let snap = facts.snapshot();
+        assert_eq!(snap.refused, REFUSED_CAP);
+        assert_eq!(snap.last_refusal, 5);
+        // Even at the cap a new valid reason is still recorded.
+        assert!(facts.record_refusal(14));
+        let snap = facts.snapshot();
+        assert_eq!(snap.refused, REFUSED_CAP);
+        assert_eq!(snap.last_refusal, 14);
+    }
+
+    #[test]
+    fn invalid_refusal_reason_never_mutates() {
+        let mut facts = Facts::default();
+        assert!(facts.record_refusal(3));
+        assert!(!facts.record_refusal(0));
+        assert!(!facts.record_refusal(17));
+        assert!(!facts.record_refusal(u8::MAX));
+        let snap = facts.snapshot();
+        assert_eq!(snap.refused, 1);
+        assert_eq!(snap.last_refusal, 3);
+        assert!(facts.record_refusal(16));
+        assert_eq!(facts.snapshot().last_refusal, 16);
+        assert_eq!(facts.snapshot().refused, 2);
     }
 
     #[test]
@@ -202,10 +236,11 @@ mod tests {
         let _copy = facts.clone();
         let snap: Snapshot = facts.snapshot();
         let Snapshot { vp9_status, av1_status, audio_status, vp9_mime,
-                       av1_mime, audio_mime, refused } = snap;
+                       av1_mime, audio_mime, refused, last_refusal } = snap;
         let total: u64 = u64::from(vp9_status) + u64::from(av1_status)
             + u64::from(audio_status) + u64::from(vp9_mime)
-            + u64::from(av1_mime) + u64::from(audio_mime) + u64::from(refused);
+            + u64::from(av1_mime) + u64::from(audio_mime) + u64::from(refused)
+            + u64::from(last_refusal);
         assert_eq!(total, 0);
     }
 }
