@@ -2,7 +2,7 @@
 import pathlib,tempfile,unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from prepare_release_draft import ensure_draft,validate_resource,validate_paired,optional_api,validate_native_jobs,NATIVE_REQUIRED,validate_runtime_bindings,validate_light_binary,release_gates,validate_functional_playback
+from prepare_release_draft import ensure_draft,validate_resource,validate_paired,optional_api,validate_native_jobs,NATIVE_REQUIRED,validate_runtime_bindings,validate_light_binary,release_gates,release_playback_path,validate_functional_playback
 SOURCE='a'*40
 class Evidence(unittest.TestCase):
  def test_both_native_inputs_and_short_light_binary_are_bound(self):
@@ -72,6 +72,67 @@ class Evidence(unittest.TestCase):
   incomplete=copy.deepcopy(good);incomplete['functional_playback']['completed']=False;cases.append(incomplete)
   for bad in cases:
    with self.subTest(bad=bad),self.assertRaises(AssertionError):validate_functional_playback(bad,SOURCE,'123','b'*64)
+ def compatible_fixture(self,video='Qmw2fD-bj1g'):
+  geometry={'M7lc1UVf-VE':(1280,720,1343.6),'Qmw2fD-bj1g':(1920,1080,2053.583333)}
+  width,height,duration=geometry[video]
+  state={'position':0.25,'duration':duration,'decoded':10,'dropped':0,'video_width':width,'video_height':height,'playing':True}
+  last={'position':120.6,'duration':duration,'decoded':3627,'dropped':0,'video_width':width,'video_height':height,'playing':True}
+  return {'desktop_source':SOURCE,'producer_run':123,'binary_sha256':'b'*64,
+   'performance_comparison_accepted':False,'quality_selection':'default_compatible_same_height',
+   'video_id':video,'requested_height':height,'automatic_format_attempts':1,'no_owner_intervention':True,
+   'functional_playback':{'completed':True,'played_media_seconds':120.35,'wall_seconds':134.8,
+    'buffer_events':[{'position':15.6,'duration_seconds':3.6,'resumed_without_input':True}],
+    'first_state':state,'last_state':last},
+   'decode':{'codec':'av1','decoder':'dav1d','platform_decoder':False,'decode_mode':'software','hardware_activity_proven':False,'video_pipelines':1},
+   'owned_exit':{k:True for k in ('parent_normal_exit','all_known_native_executions_exited','actual_app_identity_bound','actual_app_execution_exited','launcher_exit_zero')},
+   'cleanup_completed':True}
+ def test_release_playback_path_defaults_to_strict_vp9(self):
+  self.assertEqual(release_playback_path({}),'default_vp9')
+  self.assertEqual(release_playback_path({'release_policy':{'mode':'functional','performance_claim':False,'memory_process_changed':False}}),'default_vp9')
+  self.assertEqual(release_playback_path({'release_policy':{'playback_path':'default_vp9'}}),'default_vp9')
+  self.assertEqual(release_playback_path({'release_policy':{'playback_path':'default_compatible_same_height'}}),'default_compatible_same_height')
+  for bad in ({'release_policy':'x'},{'release_policy':{'playback_path':'av1_manual'}},{'release_policy':{'playback_path':True}}):
+   with self.subTest(bad=bad),self.assertRaises(AssertionError):release_playback_path(bad)
+ def test_compatible_playback_good_payloads_pass_on_opted_in_policy(self):
+  for video in ('Qmw2fD-bj1g','M7lc1UVf-VE'):
+   with self.subTest(video=video):
+    validate_functional_playback(self.compatible_fixture(video),SOURCE,'123','b'*64,expected_path='default_compatible_same_height')
+  zero=self.compatible_fixture();zero['automatic_format_attempts']=0
+  validate_functional_playback(zero,SOURCE,'123','b'*64,expected_path='default_compatible_same_height')
+  vp9=self.compatible_fixture();vp9['decode'].update(codec='vp9',decoder='vpx')
+  validate_functional_playback(vp9,SOURCE,'123','b'*64,expected_path='default_compatible_same_height')
+ def test_compatible_playback_refuses_wrong_facts(self):
+  import copy
+  good=self.compatible_fixture()
+  cases=[]
+  geometry=copy.deepcopy(good);geometry['functional_playback']['last_state']['video_height']=720;cases.append(geometry)
+  width=copy.deepcopy(good);width['functional_playback']['first_state']['video_width']=1280;cases.append(width)
+  clip=copy.deepcopy(good);clip['video_id']='dQw4w9WgXcQ';cases.append(clip)
+  duration=copy.deepcopy(good)
+  for s in ('first_state','last_state'):duration['functional_playback'][s]['duration']=1343.6
+  cases.append(duration)
+  mismatched=copy.deepcopy(good);mismatched['decode'].update(codec='vp9',decoder='dav1d');cases.append(mismatched)
+  mismatched2=copy.deepcopy(good);mismatched2['decode'].update(codec='av1',decoder='vpx');cases.append(mismatched2)
+  unknown_codec=copy.deepcopy(good);unknown_codec['decode'].update(codec='h264',decoder='ffmpeg');cases.append(unknown_codec)
+  attempts2=copy.deepcopy(good);attempts2['automatic_format_attempts']=2;cases.append(attempts2)
+  attempts_bool=copy.deepcopy(good);attempts_bool['automatic_format_attempts']=True;cases.append(attempts_bool)
+  attempts_missing=copy.deepcopy(good);del attempts_missing['automatic_format_attempts'];cases.append(attempts_missing)
+  manual=copy.deepcopy(good);manual['no_owner_intervention']=False;cases.append(manual)
+  lower=copy.deepcopy(good);lower['requested_height']=720;cases.append(lower)
+  missing_height=copy.deepcopy(good);del missing_height['requested_height'];cases.append(missing_height)
+  wrong_selection=copy.deepcopy(good);wrong_selection['quality_selection']='default_vp9';cases.append(wrong_selection)
+  for bad in cases:
+   with self.subTest(bad=bad),self.assertRaises(AssertionError):validate_functional_playback(bad,SOURCE,'123','b'*64,expected_path='default_compatible_same_height')
+ def test_summary_alone_cannot_elect_the_permissive_mode(self):
+  # A compatible summary presented to the default (legacy) validator must be
+  # rejected: only the declared policy passes the expected path in.
+  compatible=self.compatible_fixture()
+  with self.assertRaises(AssertionError):validate_functional_playback(compatible,SOURCE,'123','b'*64)
+  with self.assertRaises(AssertionError):validate_functional_playback(compatible,SOURCE,'123','b'*64,expected_path='default_vp9')
+  # And the legacy VP9 summary never satisfies an opted-in compatible policy.
+  with self.assertRaises(AssertionError):validate_functional_playback(self.functional_fixture(),SOURCE,'123','b'*64,expected_path='default_compatible_same_height')
+  # The legacy default call stays byte-identical strict VP9.
+  validate_functional_playback(self.functional_fixture(),SOURCE,'123','b'*64)
  def test_missing_or_diagnostic_paired_blocks_release(self):
   good=dict(accepted=True,source=SOURCE,build_run='123',diagnostic_only=False,comparison_valid=True,measurement_valid=True,order=['light','normal','normal','light'],normal_owned_exit_all=True,same_video_quality_decoder=True,raw_report_sha256='d'*64)
   validate_paired(good,SOURCE,'123')

@@ -147,13 +147,48 @@ def release_gates(state):
     return (mode,mode=='full' or performance,mode=='full' or memory)
 
 
-def validate_functional_playback(value,source,build,verified_binary_sha256):
-    """Real two-minute default-VP9 playback. Never a performance comparison:
-    buffering is disclosed per event, nothing claims uninterrupted playback."""
+PLAYBACK_PATHS=('default_vp9','default_compatible_same_height')
+# Known public proof clips with their exact geometry and duration. The
+# compatible path never accepts other content or another resolution.
+KNOWN_PLAYBACK_VIDEOS={'M7lc1UVf-VE':(1280,720,1343.6),'Qmw2fD-bj1g':(1920,1080,2053.583333)}
+
+
+def release_playback_path(state):
+    """Declared playback path; absence means the strict default VP9 path.
+    The summary alone can never elect the permissive mode - only this policy."""
+    policy=state.get('release_policy')
+    if policy is None:return 'default_vp9'
+    assert isinstance(policy,dict),'Release policy invalid'
+    path=policy.get('playback_path','default_vp9')
+    assert path in PLAYBACK_PATHS,'Release playback path invalid'
+    return path
+
+
+def validate_functional_playback(value,source,build,verified_binary_sha256,expected_path='default_vp9'):
+    """Real two-minute playback on the policy-declared path. Never a
+    performance comparison: buffering is disclosed per event, nothing claims
+    uninterrupted playback. The default path stays VP9-only; the compatible
+    path additionally allows ONE automatic same-height codec recovery and
+    never presents an AV1 stream as the default VP9 one."""
+    assert expected_path in PLAYBACK_PATHS,'Expected playback path invalid'
     assert value.get('desktop_source')==source and str(value.get('producer_run'))==build,'Functional candidate mismatch'
     assert value.get('binary_sha256')==verified_binary_sha256,'Functional binary differs from the verified producer artifact'
     assert value.get('performance_comparison_accepted') is False,'Functional proof must not claim a performance comparison'
-    assert value.get('quality_selection')=='default_vp9','Functional proof must use the default VP9 path'
+    if expected_path=='default_vp9':
+        assert value.get('quality_selection')=='default_vp9','Functional proof must use the default VP9 path'
+        width,height,known_duration=KNOWN_PLAYBACK_VIDEOS['M7lc1UVf-VE']
+        allowed_pairs={('vp9','vpx')}
+    else:
+        assert value.get('quality_selection')=='default_compatible_same_height','Compatible proof must declare the compatible path'
+        attempts=value.get('automatic_format_attempts')
+        assert type(attempts) is int and 0<=attempts<=1,'Automatic format attempts must be a bounded integer'
+        assert value.get('no_owner_intervention') is True,'Compatible proof requires zero owner intervention'
+        video=value.get('video_id')
+        assert video in KNOWN_PLAYBACK_VIDEOS,'Compatible proof content is not a known public clip'
+        width,height,known_duration=KNOWN_PLAYBACK_VIDEOS[video]
+        requested=value.get('requested_height')
+        assert type(requested) is int and requested==height,'Requested height differs from the known content height'
+        allowed_pairs={('vp9','vpx'),('av1','dav1d')}
     playback=value.get('functional_playback',{})
     assert playback.get('completed') is True,'Functional playback incomplete'
     played=playback.get('played_media_seconds');wall=playback.get('wall_seconds')
@@ -161,9 +196,9 @@ def validate_functional_playback(value,source,build,verified_binary_sha256):
     assert type(wall) in (int,float) and math.isfinite(wall) and 120<=wall<=180,'Functional wall bound violated'
     first=playback.get('first_state',{});last=playback.get('last_state',{})
     for snapshot in (first,last):
-        assert snapshot.get('video_width')==1280 and snapshot.get('video_height')==720,'Functional geometry differs'
+        assert snapshot.get('video_width')==width and snapshot.get('video_height')==height,'Functional geometry differs'
     duration=last.get('duration')
-    assert type(duration) in (int,float) and math.isfinite(duration) and abs(duration-1343.6)<=2 and first.get('duration')==duration,'Functional duration unstable'
+    assert type(duration) in (int,float) and math.isfinite(duration) and abs(duration-known_duration)<=2 and first.get('duration')==duration,'Functional duration unstable'
     assert type(first.get('position')) in (int,float) and type(last.get('position')) in (int,float),'Functional positions invalid'
     assert abs((last['position']-first['position'])-played)<=0.5,'Functional played seconds do not match positions'
     assert first.get('playing') is True and last.get('playing') is True,'Functional playback endpoints are not playing'
@@ -171,7 +206,7 @@ def validate_functional_playback(value,source,build,verified_binary_sha256):
     decoded_first=first.get('decoded');decoded_last=last.get('decoded')
     assert type(decoded_first) is int and type(decoded_last) is int and decoded_last>decoded_first,'Functional frames did not advance'
     decode=value.get('decode',{})
-    assert decode.get('codec')=='vp9' and decode.get('decoder')=='vpx' and decode.get('decode_mode')=='software' and decode.get('platform_decoder') is False and decode.get('video_pipelines')==1,'Functional decode facts differ'
+    assert (decode.get('codec'),decode.get('decoder')) in allowed_pairs and decode.get('decode_mode')=='software' and decode.get('platform_decoder') is False and decode.get('video_pipelines')==1,'Functional decode facts differ'
     owned=value.get('owned_exit',{})
     assert all(owned.get(k) is True for k in ('parent_normal_exit','all_known_native_executions_exited','actual_app_identity_bound','actual_app_execution_exited','launcher_exit_zero')),'Functional owned exit unproven'
     assert value.get('cleanup_completed') is True,'Functional cleanup incomplete'
@@ -230,7 +265,7 @@ def main():
         assert state.get('paired_public_measurement',{}).get('accepted') is not True,'Performance accepted cannot be claimed without ABBA'
         functional_path=pathlib.Path('docs/verification',version,'light-functional-home-summary.json')
         assert functional_path.is_file() and not functional_path.is_symlink() and functional_path.stat().st_size<=1024*1024,'Functional playback evidence missing'
-        validate_functional_playback(json.loads(functional_path.read_text()),source,build,verified_binary_sha256)
+        validate_functional_playback(json.loads(functional_path.read_text()),source,build,verified_binary_sha256,expected_path=release_playback_path(state))
     light=json.loads(pathlib.Path('docs/verification',version,'light-home-summary.json').read_text())
     validate_light_binary(light,verified_binary_sha256)
     assert light.get('desktop_source')==source and str(light.get('producer_run'))==build
