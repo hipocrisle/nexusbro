@@ -162,6 +162,7 @@ jobs:
     needs: [youtube-media-fixture]
     uses: ./.github/workflows/youtube-muxer.yml
     with:
+      linux_only: ${{ inputs.linux_build_only || false }}
       source_sha256: ce3fa044e0dd97ac7a2e7af710056daa850464ec11bdf804a8033c5eae1ec706
   youtube-muxer-reuse:
     if: inputs.youtube_muxer_only && inputs.youtube_muxer_reuse != ''
