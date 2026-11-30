@@ -238,6 +238,7 @@
   });
   function updateView() {
     if (disposed || !configured) return;
+    player.classList.toggle('playing', intended && !syncing && !video.paused && (!separate || !audio.paused));
     if (document.fullscreenElement === player) player.classList.toggle('controls-visible', Date.now() < controlsUntil);
     duration = Number.isFinite(video.duration) ? video.duration : 0;
     if (separate && Number.isFinite(audio.duration)) duration = Math.min(duration, audio.duration);

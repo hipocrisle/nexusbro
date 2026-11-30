@@ -15,4 +15,5 @@ header{flex-wrap:wrap;row-gap:8px}header h1{min-width:120px;flex:1}#download-sta
 #player:fullscreen.controls-visible>#controls,#player:fullscreen>#controls:hover{opacity:1;pointer-events:auto}
 #player:fullscreen>#status{display:none}
 #player:fullscreen>#status:not(:empty){display:block;position:absolute;z-index:1;left:50%;top:50%;transform:translate(-50%,-50%);max-width:80%;padding:12px 18px;border-radius:8px;background:#000b;text-align:center}
+#player:fullscreen.playing>#status{display:none}
 @media(max-width:700px){#player:fullscreen>#controls{gap:6px;padding:24px 10px 10px}#player:fullscreen #volume{width:55px}#player:fullscreen #quality{max-width:110px}}
