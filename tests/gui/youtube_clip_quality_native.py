@@ -9,10 +9,15 @@ does the real anonymous extraction. This is a diagnostic: diagnostic_only is
 always true, acceptance_passed always false, vp9_playing/av1_playing are
 separate facts, and completed additionally requires a normal owned exit.
 Only fixed public identifiers and bounded scalars are recorded - never
-signed URLs, headers, raw stderr, screens or page names."""
+signed URLs, headers, raw stderr, screens or page names. youtube-result
+receipts are captured by a listener registered BEFORE the light command
+(paired_native semantics: monotonic buffer, never reset) and mapped to a
+fixed error enum; raw error text never leaves the process."""
 import argparse
 import json
+import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -31,6 +36,92 @@ SUPER = 'features-a'  # hardcoded target of the reused focus/snapshot helpers
 OBSERVE_SECONDS = 10
 WALL_BUDGET = 180  # work budget; cleanup adds up to ~60s of helper-bounded exit
 
+SAFE_CODE = re.compile(r'^[a-z0-9_]{1,48}$')
+# Exact fixed strings from the shipped light path (primary sources at 478aea1:
+# cef_vkladki.rs YoutubeLight guards + YoutubeReady, youtube_light_jobs.rs
+# sidecar_error/constants, cef_youtube.rs open_webm). Raw text never enters
+# the report; only the enum below does.
+LIGHT_ERROR_ENUM = {
+    "Вкладка занята": "tab_busy",
+    "Сначала откройте вкладку": "tab_not_live",
+    "Документ недоступен": "document_unavailable",
+    "Документ вкладки недоступен": "document_unavailable",
+    "Дождитесь завершения перехода": "document_not_ready",
+    "Нужна ссылка на одно видео YouTube": "video_url_unavailable",
+    "Путь вкладки недоступен": "route_unavailable",
+    "Путь вкладки изменился": "route_changed",
+    "Компоненты YouTube недоступны": "components_unavailable",
+    "Некорректный запрос извлечения видео": "invalid_input",
+    "Извлечение уже выполняется или достигнут лимит задач": "extraction_busy",
+    "Не удалось запустить извлечение видео": "extraction_start_failed",
+    "Проверенные компоненты извлечения недоступны": "invalid_components",
+    "Путь видео недоступен": "invalid_route",
+    "Извлечение отменено": "cancelled",
+    "Ответ извлечения превышает лимит": "output_limit",
+    "Истекло время извлечения": "timed_out",
+    "Завершение помощника не подтверждено; задача остаётся защищённой до закрытия процесса браузера": "cleanup_unknown",
+    "Компоненты лёгкого режима несовместимы": "unsupported_invocation",
+    "Сервер отклонил запрос видео (403)": "http_forbidden",
+    "Сервис ограничил частоту запросов; повторите позже": "rate_limited",
+    "Не удалось проверить защищённое соединение с видеосервисом": "tls_failure",
+    "YouTube потребовал дополнительную проверку. Используйте обычный режим.": "challenge_required",
+    "Видео недоступно для анонимного просмотра": "video_unavailable",
+    "Источник отклонил параметры запроса видео": "http_bad_request",
+    "Видео не найдено": "http_not_found",
+    "Видеосервис временно недоступен": "http_server_error",
+    "Соединение с видеосервисом прервано": "network_failure",
+    "Не удалось обработать проверку видеосервиса": "challenge_solver_unavailable",
+    "Подходящий формат видео недоступен": "format_unavailable",
+    "Компонент обработки видео недоступен": "ffmpeg_unavailable",
+    "Не удалось извлечь публичные данные видео": "extraction_failure",
+    "Видео недоступно для анонимного извлечения": "process_failed",
+    "Не удалось получить публичные данные видео": "process_failed",
+    "Поддерживаемые прямые форматы видео не найдены": "no_supported_formats",
+    "Не удалось безопасно прочитать данные видео": "parse_failure",
+    "Подготовка видео отменена": "cancelled",
+    "Завершение помощника не подтверждено. Подготовка остановлена; закройте супервкладку.": "cleanup_unknown_latched",
+    "Нет подходящих WebM дорожек для лёгкого плеера": "webm_tracks_unavailable",
+    "Контекст вкладки недоступен": "context_unavailable",
+    "Не удалось подготовить внутренний плеер": "player_prepare_failed",
+    "Не удалось открыть внутренний плеер": "player_open_failed",
+    "Плеер занят": "player_busy",
+    "Плеер закрыт": "player_closed",
+    "Плеер уже закрыт": "player_closed",
+    "Не удалось подготовить видео": "config_prepare_failed",
+}
+ERROR_CLASS = {}
+for _class, _codes in {
+    'url_mismatch': ('document_not_ready', 'document_unavailable',
+                     'video_url_unavailable'),
+    'guard': ('tab_busy', 'tab_not_live', 'route_unavailable', 'route_changed',
+              'invalid_input', 'extraction_busy'),
+    'component': ('components_unavailable', 'invalid_components',
+                  'unsupported_invocation', 'ffmpeg_unavailable',
+                  'extraction_start_failed'),
+    'challenge': ('challenge_required', 'challenge_solver_unavailable'),
+    'network': ('http_forbidden', 'http_bad_request', 'http_not_found',
+                'http_server_error', 'rate_limited', 'tls_failure',
+                'network_failure'),
+    'extraction': ('timed_out', 'output_limit', 'format_unavailable',
+                   'extraction_failure', 'process_failed',
+                   'no_supported_formats', 'parse_failure', 'video_unavailable',
+                   'invalid_route'),
+    'player': ('webm_tracks_unavailable', 'context_unavailable',
+               'player_prepare_failed', 'player_open_failed', 'player_busy',
+               'player_closed', 'config_prepare_failed'),
+    'lifecycle': ('cancelled', 'cleanup_unknown', 'cleanup_unknown_latched'),
+}.items():
+    for _code in _codes:
+        ERROR_CLASS[_code] = _class
+
+
+class LightFailure(Exception):
+    """Typed light-path refusal/failure; carries only fixed-vocabulary facts."""
+
+    def __init__(self, failure):
+        super().__init__('light_' + failure['phase'] + '_' + failure['code'])
+        self.failure = failure
+
 
 def typed(value):
     return isinstance(value, str) and 0 < len(value) <= 96 and value.isascii() \
@@ -45,7 +136,6 @@ NUM_FIELDS = ('position', 'audio_position', 'duration', 'decoded', 'dropped',
 def safe_state(state):
     """Strict whitelist: booleans stay booleans, numbers must be finite;
     anything else is dropped instead of being recorded unfiltered."""
-    import math
     clean = {}
     for key in BOOL_FIELDS:
         if type(state.get(key)) is bool:
@@ -113,6 +203,73 @@ def observe_window(client, tab, seconds, deadline_left):
     }
 
 
+def result_events(client, tab, since):
+    """NEW youtube-result receipts for this tab since the monotonic index
+    (paired_native semantics: the buffer is NEVER reset, so asynchronous
+    failure receipts stay observable). Raw error text transits to Python only
+    to be mapped by classify_result; it is never recorded."""
+    value = client.js('(()=>{const b=window.__resultObserved||[];const out=[];'
+                      'for(let i=' + str(since) + ';i<b.length;i++){const d=b[i]&&b[i].data;'
+                      'if(d&&d.id===' + str(tab) + '&&d.tip==="youtube-result")'
+                      'out.push({start:d.start===true,'
+                      'error:typeof d.error==="string"?d.error:null,'
+                      'code:typeof d.code==="string"?d.code:null});}'
+                      'return {events:out,length:b.length};})()')
+    if not isinstance(value, dict):
+        return [], since
+    events = value.get('events') if isinstance(value.get('events'), list) else []
+    length = value.get('length') if type(value.get('length')) is int else since
+    return events, length
+
+
+def classify_result(event):
+    """Map one receipt to the fixed enum; unknown text degrades to a typed
+    marker, never to a recorded string."""
+    if isinstance(event.get('error'), str):
+        code = LIGHT_ERROR_ENUM.get(event['error'], 'unmapped_error')
+    elif isinstance(event.get('code'), str) and SAFE_CODE.fullmatch(event['code']):
+        code = event['code']
+    else:
+        return None
+    return {'code': code, 'class': ERROR_CLASS.get(code, 'other')}
+
+
+def await_light_configured(client, tab, since, deadline_left):
+    """Bounded configure wait that is NOT blind: every iteration first drains
+    NEW youtube-result receipts (a refused command or a failed extraction is
+    classified immediately instead of burning the whole cap), then takes one
+    readonly observation. configured alone admits physical Play: the shipped
+    v27 app reports configured with duration/width/decoded still zero BEFORE
+    Play, so metadata availability is returned as a separate fact and is
+    NEVER a gate. A document_not_ready refusal surfaces here as a typed
+    LightFailure - recorded once, never retried."""
+    admitted = False
+    diagnostics = {}
+    began = time.monotonic()
+    while time.monotonic() - began < 90 and deadline_left() > 0:
+        events, since = result_events(client, tab, since)
+        for event in events:
+            if event.get('start') is True:
+                admitted = True
+                continue
+            failure = classify_result(event)
+            if failure is not None:
+                failure['command_admitted'] = admitted
+                failure['phase'] = 'extraction' if admitted else 'command'
+                raise LightFailure(failure)
+        state = observe(client, SUPER, tab, admitting=True, diagnostics=diagnostics)
+        if state.get('configured') is True:
+            duration = state.get('duration')
+            metadata = type(duration) in (int, float) \
+                and math.isfinite(duration) and duration > 0
+            probe = {key: diagnostics[key] for key in
+                     ('native_probe_unavailable', 'native_probe_code')
+                     if key in diagnostics}
+            return state, admitted, probe, metadata
+        time.sleep(0.3)
+    raise Blocked('light_not_configured')
+
+
 def main():
     parser = argparse.ArgumentParser()
     for key in ('exe', 'cef', 'out'):
@@ -120,7 +277,8 @@ def main():
     args = parser.parse_args()
     out = Path(args.out).resolve(); out.mkdir(parents=True, exist_ok=True)
     report = {'schema': 1, 'diagnostic_only': True, 'acceptance_passed': False,
-              'video_id': VIDEO_ID, 'completed': False, 'vp9_playing': False,
+              'video_id': VIDEO_ID, 'owner_platform': 'windows',
+              'completed': False, 'vp9_playing': False,
               'av1_playing': False, 'stage': 'guards', 'checks': []}
     device = client = None
     began = time.monotonic()
@@ -152,15 +310,17 @@ def main():
             {'avtoobnovleniya': False, 'apparatnoe_uskorenie': False}))
         report['stage'] = 'startup'
         client = device.start()
-        client.js('window.__playerObserved=[];window.__decodeObserved=[];window.__featureReady=false;'
+        client.js('window.__playerObserved=[];window.__decodeObserved=[];window.__resultObserved=[];window.__featureReady=false;'
                   'const h=window.__TAURI_INTERNALS__.transformCallback(e=>{'
                   'if(e.payload?.data?.tip==="youtube-state")window.__playerObserved.push(e.payload);'
+                  'if(e.payload?.data?.tip==="youtube-result")window.__resultObserved.push(e.payload);'
                   'if(e.payload?.data?.tip==="youtube-decode-state")window.__decodeObserved.push(e.payload)});'
                   'window.__TAURI_INTERNALS__.invoke("plugin:event|listen",'
                   '{event:"stranica-ui",target:{kind:"Window",label:"main"},handler:h})'
                   '.then(()=>window.__featureReady=true);true')
         wait_for(lambda: client.js('window.__featureReady') is True,
                  'listener_missing', min(10, deadline_left()))
+        report['checks'].append('result_listener_registered_before_commands')
         switch_super(client, SUPER)
         selected = rows(client, SUPER)['aktivnaya']
         call(client, 'obychnaya_komanda', id=SUPER,
@@ -175,12 +335,17 @@ def main():
             'clip_tab_not_live', min(60, deadline_left()))
         tab = session['aktivnaya']
         report['stage'] = 'light-configure'
+        since = client.js('window.__resultObserved.length')
+        require(type(since) is int, 'result_buffer_unavailable')
         call(client, 'obychnaya_komanda', id=SUPER,
              komanda={'deystvie': 'youtube_light', 'id': tab})
-        configured = wait_for(
-            lambda: (lambda s: s if s.get('configured') else None)(
-                observe(client, SUPER, tab, admitting=True)),
-            'light_not_configured', min(90, deadline_left()))
+        configured, admitted, probe, metadata = await_light_configured(
+            client, tab, since, deadline_left)
+        report['light_result'] = {'phase': 'configured',
+                                  'command_admitted': admitted}
+        report['initial_metadata_available'] = metadata
+        if probe:
+            report['light_probe'] = probe
         report['initial'] = safe_state(configured)
         report['checks'].append('light_configured_from_real_extraction')
 
@@ -224,6 +389,11 @@ def main():
         report['av1_decode'] = decode_probe(client, tab, deadline_left)
         report['stage'] = 'complete'
         report['completed'] = True
+    except LightFailure as error:
+        report['light_result'] = error.failure
+        report['blocked_reason'] = report['stage'] + '_failed'
+        report['exception_type'] = type(error).__name__
+        report['typed_code'] = str(error)
     except Exception as error:
         report['blocked_reason'] = report['stage'] + '_failed'
         report['exception_type'] = type(error).__name__
