@@ -4,7 +4,9 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "awaiting_final_source_native_acceptance"
+    "status": "awaiting_real_public_youtube_playback",
+    "app_source": "d425bdc2fbab3870f5f545affc350675a366e7d5",
+    "native_evidence": "native-ci-summary.json"
   },
   "release_policy": {
     "mode": "functional",

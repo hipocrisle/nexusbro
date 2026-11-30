@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "app_source": "d425bdc2fbab3870f5f545affc350675a366e7d5",
+  "producer_run": 46431033766,
+  "native_suites_completed": true,
+  "windows": {
+    "run": 46431033766,
+    "job": 141893650681,
+    "conclusion": "success",
+    "url": "https://github.com/hipocrisle/nexusbro/actions/runs/46431033766/job/141893650681"
+  },
+  "linux": {
+    "run": 46436420642,
+    "job": 141909516670,
+    "conclusion": "success",
+    "url": "https://github.com/hipocrisle/nexusbro/actions/runs/46436420642/job/141909516670",
+    "reused_same_app_binary": true,
+    "test_source": "5c021e632026ab0252f4f01fc1f940b8774b3d99"
+  },
+  "earlier_linux_producer_failure": {
+    "reason": "shell_window_ambiguous",
+    "test_fix": "5c021e6",
+    "resolved_in_linux_repeat": true
+  },
+  "coverage_limits": {
+    "real_public_youtube_clip": "deferred_unverified",
+    "clip": "Qmw2fD-bj1g",
+    "windows_live_download_indicator": "not_separately_native_exercised",
+    "windows_completed_download_open_file_and_folder": "native_passed",
+    "linux_live_download_indicator_known_and_unknown_length": "native_passed"
+  },
+  "machine_acceptance_complete": false,
+  "published": false
+}
