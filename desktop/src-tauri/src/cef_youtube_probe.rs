@@ -60,6 +60,10 @@ fn decode(bytes: &[u8]) -> Reply {
         .ok_or(FAILED)?;
     const FIELDS: &[&str] = &[
         "configured",
+        "video_error",
+        "audio_error",
+        "video_network",
+        "video_ready",
         "disposed",
         "playing",
         "separate",
@@ -96,6 +100,10 @@ fn decode(bytes: &[u8]) -> Reply {
             field.into(),
             Value::Bool(source.get(field).and_then(Value::as_bool).ok_or(FAILED)?),
         );
+    }
+    for (field, maximum) in [("video_error", 4u64), ("audio_error", 4), ("video_network", 3), ("video_ready", 4)] {
+        let number = source.get(field).and_then(Value::as_u64).filter(|n| *n <= maximum).ok_or(FAILED)?;
+        clean.insert(field.into(), json!(number));
     }
     let volume=source.get("volume").and_then(Value::as_f64).filter(|n|n.is_finite()&&(0.0..=1.0).contains(n)).ok_or(FAILED)?;
     clean.insert("volume".into(),json!(volume));
@@ -174,6 +182,10 @@ fn diagnose(bytes: &[u8]) -> &'static str {
     };
     const FIELDS: &[&str] = &[
         "configured",
+        "video_error",
+        "audio_error",
+        "video_network",
+        "video_ready",
         "disposed",
         "playing",
         "separate",
@@ -350,7 +362,7 @@ impl Drop for Probe {
 mod tests {
     use super::*;
     fn data() -> Value {
-        json!({"configured":true,"disposed":false,"volume":1.0,"muted":false,"default_sink":true,"active_control":1,"quality_index":0,"quality_count":2,"caption_selected":-1,"caption_cues":0,"caption_active":0,"caption_showing":false,"fullscreen":false,"fullscreen_video_fills_viewport":false,"hidden":false,"video_paused":false,"audio_paused":false,"playing":true,"separate":true,"position":2.25,"duration":600,"skew":0.02,"decoded":66,"dropped":1,"audio_position":2.23,"video_width":1920,"video_height":1080})
+        json!({"configured":true,"video_error":0,"audio_error":0,"video_network":2,"video_ready":4,"disposed":false,"volume":1.0,"muted":false,"default_sink":true,"active_control":1,"quality_index":0,"quality_count":2,"caption_selected":-1,"caption_cues":0,"caption_active":0,"caption_showing":false,"fullscreen":false,"fullscreen_video_fills_viewport":false,"hidden":false,"video_paused":false,"audio_paused":false,"playing":true,"separate":true,"position":2.25,"duration":600,"skew":0.02,"decoded":66,"dropped":1,"audio_position":2.23,"video_width":1920,"video_height":1080})
     }
     fn envelope(value: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"result":{"type":"object","value":value}})).unwrap()
@@ -379,6 +391,10 @@ mod tests {
             ("volume", json!(1.1)),
             ("muted", json!(0)),
             ("quality_index", json!(1024)),
+            ("video_error", json!(5)),
+            ("audio_error", json!(-1)),
+            ("video_network", json!(4)),
+            ("video_ready", json!(5)),
             ("quality_count", json!(1025)),
             ("configured", json!("true")),
             ("position", json!(-1)),

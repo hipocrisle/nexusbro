@@ -91,3 +91,14 @@ test('fullscreen controls overlay, hide while playing and return on pointer move
   f.fullscreen(false);assert.equal(f.controlsVisible(),false);
   assert.equal(f.player.snapshot().fullscreen_video_fills_viewport,false);
 });
+
+test('media failure snapshot reports bounded codes without private error text', () => {
+  const f=fixture();
+  f.video.error={code:4,message:'private signed media URL'};
+  f.audio.error={code:2,message:'private request headers'};
+  f.video.networkState=3;f.video.readyState=0;
+  const state=f.player.snapshot();
+  assert.equal(state.video_error,4);assert.equal(state.audio_error,2);
+  assert.equal(state.video_network,3);assert.equal(state.video_ready,0);
+  assert.equal(JSON.stringify(state).includes('private'),false);
+});
