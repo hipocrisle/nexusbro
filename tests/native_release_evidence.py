@@ -15,9 +15,22 @@ publisher-only run. Verified provenance, never invented success:
 - the native job recipe block in .github/workflows/build.yml is byte-equal
   between the evidence head and the current head.
 
-The caller runs its own validate_native_jobs() over the returned jobs.
-Only small metadata/job logs are fetched; packages are never downloaded
-here (the signature publisher still downloads and verifies them in CI).
+Producer path: when a platform's evidence run IS the producer build itself
+(request id == BUILD_RUN), the actual matrix build job is accepted instead
+of a reuse job — but only with the exact matrix job name, head_sha equal to
+the accepted source, workflow_dispatch event, every mandatory native step of
+that platform completed+success (never skipped or missing), the 'build' job
+recipe block byte-unchanged since, and the same publication-only change
+allowlist since the source. No BUILD_RUN log line is demanded or invented
+for this path: the binding is the producer run identity plus the exact
+source. Returned producer entries carry 'producer_build': True and are
+already step-validated against PRODUCER_REQUIRED; the caller must not
+re-validate them against the reuse-shaped NATIVE_REQUIRED table.
+
+The caller runs its own validate_native_jobs() over the returned reuse
+jobs. Only small metadata/job logs are fetched; packages are never
+downloaded here (the signature publisher still downloads and verifies them
+in CI).
 """
 import json
 import os
@@ -27,6 +40,61 @@ import subprocess
 JOB_NAMES = {'windows': 'runtime',
              'linux': 'Native Linux from existing matching binary'}
 RECIPE_KEYS = {'windows': 'runtime', 'linux': 'linux-runtime'}
+PRODUCER_JOB_NAMES = {
+    'windows': 'build (windows-latest, x86_64-pc-windows-msvc, nexusbro-windows)',
+    'linux': 'build (ubuntu-24.04, x86_64-unknown-linux-gnu, nexusbro-linux)',
+}
+# Mandatory native acceptance steps of the full producer build job, exactly
+# as named in build.yml. Compile-only, upload or diagnostic steps are never
+# listed; a missing, skipped or failed mandatory step rejects the evidence.
+PRODUCER_REQUIRED = {
+    'windows': (
+        'Собрать',
+        'Verify real backup crypto and rollback filesystem',
+        'Verify every packaged YouTube helper and notice before execution',
+        'Prepare existing Windows installation for independent native tests',
+        'Real native prepare-update drains engines while parent remains alive',
+        'Real native controlled dual-WebM playback and per-context routing',
+        'Real native video save, route, cancellation and no-overwrite acceptance',
+        'Native quality subtitles and real fullscreen acceptance',
+        'Native real resume service and Super isolation acceptance',
+        'Проверить отрисовку Windows на экране',
+        'Native cookie escrow shutdown and restore prerequisite (Windows)',
+        'Native Windows saved-download open and folder actions',
+        'Native Windows page save and offline MHTML reopen',
+        'Native Windows per-tab routes and trusted HTTPS',
+        'Actual whole-Super sleep, guarded media, isolated profiles and wake (Windows)',
+        'Late response session cookie survives final snapshot (Windows)',
+        'Verify real background lifecycle and restored native input',
+        'Verify actual tab unloading, media protection and private memory recovery',
+        'Native search task metrics and network retry',
+        'Проверить содержимое установщика Windows',
+    ),
+    'linux': (
+        'Собрать',
+        'Verify real backup crypto and rollback filesystem',
+        'Verify every packaged YouTube helper and notice before execution',
+        'Extract packaged Linux applications for helper and native acceptance',
+        'Verify backend artifact',
+        'Real native prepare-update drains engines while parent remains alive',
+        'Real native controlled dual-WebM playback and per-context routing',
+        'Real native video save, route, cancellation and no-overwrite acceptance',
+        'Native quality subtitles and real fullscreen acceptance',
+        'Native real resume service and Super isolation acceptance',
+        'Проверить списки и подписки в интерфейсе',
+        'Проверить CEF и окна Linux под Xvfb',
+        'Native per-tab routes, isolated profiles and trusted HTTPS',
+        'Actual whole-Super sleep, guarded media, isolated profiles and wake (Linux)',
+        'Late response session cookie survives final snapshot (Linux)',
+        'Native encrypted vault, CEF credentials and two-device sync',
+        'Native cookie escrow shutdown and restore prerequisite (Linux)',
+        'Native downloads library status and saved-file actions',
+        'Native page save and offline MHTML reopen',
+        'Native crash recovery and guarded history undo',
+        'Native search task metrics and network retry',
+    ),
+}
+PRODUCER_RECIPE_KEY = 'build'
 PUBLICATION_ONLY = frozenset({
     'tests/prepare_release_draft.py',
     'tests/prepare_release_draft_test.py',
@@ -127,6 +195,61 @@ def _recipe_block(text, key):
     return '\n'.join(block).rstrip()
 
 
+def _allowed_change(path, platform):
+    allowed = set(PUBLICATION_ONLY)
+    if platform == 'linux':
+        allowed |= LINUX_EXTRA_IGNORE
+    return (path in allowed
+            or any(path.startswith(p) for p in PUBLICATION_ONLY_PREFIXES)
+            or path == '.github/workflows/build.yml')
+
+
+def _producer_evidence(invoke, repo, build, source, producer, current_head,
+                       current_recipe_text, platform):
+    """Accept the actual producer build job as native evidence. The binding
+    is the producer run identity (request id == BUILD_RUN, head_sha ==
+    source, official repo/workflow/dispatch) plus the exact matrix job name
+    and its real, fully successful mandatory native steps; no BUILD_RUN log
+    line is demanded or invented because the producer does not emit one."""
+    if producer.get('event') != 'workflow_dispatch':
+        raise EvidenceRejected('producer_mismatch')
+    jobs = _api(invoke,
+                repo, f'actions/runs/{build}/jobs?filter=latest&per_page=100')
+    if jobs.get('total_count', 101) > 100:
+        raise EvidenceRejected('evidence_jobs_incomplete')
+    name = PRODUCER_JOB_NAMES[platform]
+    matches = [j for j in jobs.get('jobs', []) if j.get('name') == name]
+    if len(matches) != 1:
+        raise EvidenceRejected('evidence_job_ambiguous:' + platform)
+    job = matches[0]
+    if job.get('status') != 'completed' or job.get('conclusion') != 'success':
+        raise EvidenceRejected('evidence_job_not_success:' + platform)
+    steps = job.get('steps')
+    if not isinstance(steps, list) or not steps:
+        raise EvidenceRejected('evidence_steps_missing:' + platform)
+    for index, title in enumerate(PRODUCER_REQUIRED[platform]):
+        found = [s for s in steps if s.get('name') == title]
+        if (len(found) != 1 or found[0].get('status') != 'completed'
+                or found[0].get('conclusion') != 'success'):
+            raise EvidenceRejected(
+                'producer_native_step_missing:' + platform + ':' + str(index))
+    evidence_recipe = _recipe_block(
+        invoke(['git', 'show', f'{source}:{WORKFLOW_PATH}']),
+        PRODUCER_RECIPE_KEY)
+    if evidence_recipe != _recipe_block(current_recipe_text,
+                                        PRODUCER_RECIPE_KEY):
+        raise EvidenceRejected('native_recipe_changed:' + platform)
+    changed = invoke(['git', 'diff', '--name-only',
+                      f'{source}..{current_head}'])
+    for path in (line.strip() for line in changed.splitlines()):
+        if path and not _allowed_change(path, platform):
+            raise EvidenceRejected(
+                'unexpected_change_since_evidence:' + platform + ':' + path)
+    return {'name': name, 'status': 'completed', 'conclusion': 'success',
+            'steps': steps, 'evidence_run': build, 'evidence_head': source,
+            'producer_build': True}
+
+
 def verified_native_jobs(repo, build, source, current_run, request, invoke=None):
     invoke = invoke or _default_invoke
     if not (isinstance(repo, str) and REPO_NAME.fullmatch(repo)):
@@ -154,6 +277,11 @@ def verified_native_jobs(repo, build, source, current_run, request, invoke=None)
     normalized = []
     for platform in ('windows', 'linux'):
         run_id = request[platform]
+        if run_id == build:
+            normalized.append(_producer_evidence(
+                invoke, repo, build, source, producer, current_head,
+                current_recipe_text, platform))
+            continue
         meta = _run_meta(invoke, repo, run_id,
                          'evidence_run_invalid:' + platform)
         if (meta.get('status') != 'completed'
@@ -188,20 +316,12 @@ def verified_native_jobs(repo, build, source, current_run, request, invoke=None)
         if invoke(['git', 'diff', '--name-only',
                    f'{source}..{evidence_head}', '--', 'desktop/']).strip():
             raise EvidenceRejected('desktop_changed_before_evidence:' + platform)
-        allowed = set(PUBLICATION_ONLY)
-        if platform == 'linux':
-            allowed |= LINUX_EXTRA_IGNORE
         changed = invoke(
             ['git', 'diff', '--name-only', f'{evidence_head}..{current_head}'])
         for path in (line.strip() for line in changed.splitlines()):
-            if not path:
-                continue
-            if (path in allowed
-                    or any(path.startswith(p) for p in PUBLICATION_ONLY_PREFIXES)
-                    or path == '.github/workflows/build.yml'):
-                continue
-            raise EvidenceRejected(
-                'unexpected_change_since_evidence:' + platform + ':' + path)
+            if path and not _allowed_change(path, platform):
+                raise EvidenceRejected(
+                    'unexpected_change_since_evidence:' + platform + ':' + path)
         evidence_recipe = _recipe_block(
             invoke(['git', 'show',
                     f'{evidence_head}:.github/workflows/build.yml']),

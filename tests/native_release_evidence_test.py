@@ -7,7 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_release_evidence import (verified_native_jobs, EvidenceRejected,
-                                     JOB_NAMES)
+                                     JOB_NAMES, PRODUCER_JOB_NAMES,
+                                     PRODUCER_REQUIRED)
 
 REPO = 'owner/repo'
 BUILD = '45971903126'
@@ -17,23 +18,40 @@ EVIDENCE = {'windows': '45992046638', 'linux': '45990676700'}
 HEADS = {'windows': 'd' * 40, 'linux': 'e' * 40}
 CURRENT_HEAD = 'c' * 40
 
-RECIPE = 'jobs:\n  runtime:\n    steps: [win]\n  linux-runtime:\n    steps: [lin]\n  other:\n    x: 1\n'
+RECIPE = ('jobs:\n  build:\n    steps: [build]\n  runtime:\n    steps: [win]\n'
+          '  linux-runtime:\n    steps: [lin]\n  other:\n    x: 1\n')
 STEPS = [{'name': 'Verify native page save and offline MHTML reopen',
           'status': 'completed', 'conclusion': 'success'}]
+PRODUCER_STEPS = {p: [{'name': title, 'status': 'completed',
+                       'conclusion': 'success'}
+                      for title in PRODUCER_REQUIRED[p]]
+                  for p in ('windows', 'linux')}
 TS = '2026-11-27T11:00:00.1234567Z   '
 WIN_LOG = TS + 'BUILD_RUN: ' + BUILD + '\n' + TS + 'other env\n'
 LINUX_LOG = TS + 'BUILD_RUN: ' + BUILD + '\n' + TS + 'REQUEST: ' + BUILD + '\n'
 
 
-def make_invoke(*, producer_head=SOURCE, evidence_meta=None, jobs=None,
-                logs=None, desktop_diff='', changed='', recipes=None,
-                current_overrides=None, fetches=None):
+def make_producer_jobs(**overrides):
+    jobs = {p: [{'id': 2000 + i, 'name': PRODUCER_JOB_NAMES[p],
+                 'status': 'completed', 'conclusion': 'success',
+                 'steps': [dict(s) for s in PRODUCER_STEPS[p]]}]
+            for i, p in enumerate(('windows', 'linux'))}
+    for platform, entries in overrides.items():
+        jobs[platform] = entries
+    return jobs
+
+
+def make_invoke(*, producer_head=SOURCE, producer_overrides=None,
+                producer_jobs=None, producer_changed='', evidence_meta=None,
+                jobs=None, logs=None, desktop_diff='', changed='',
+                recipes=None, current_overrides=None, fetches=None):
     evidence_meta = evidence_meta or {}
     logs = logs or {'windows': WIN_LOG, 'linux': LINUX_LOG}
     jobs = jobs if jobs is not None else {
         p: [{'id': 1000 + i, 'name': JOB_NAMES[p], 'status': 'completed',
              'conclusion': 'success', 'steps': STEPS}]
         for i, p in enumerate(('windows', 'linux'))}
+    producer_jobs = producer_jobs if producer_jobs is not None else make_producer_jobs()
     recipes = recipes or {}
     current = {'path': '.github/workflows/build.yml',
                'event': 'workflow_dispatch', 'head_sha': CURRENT_HEAD,
@@ -54,7 +72,10 @@ def make_invoke(*, producer_head=SOURCE, evidence_meta=None, jobs=None,
             if path == f'actions/runs/{CURRENT_RUN}':
                 return json.dumps(current)
             if path == f'actions/runs/{BUILD}':
-                return json.dumps(meta(producer_head, {}))
+                return json.dumps(meta(producer_head, producer_overrides or {}))
+            if path.startswith(f'actions/runs/{BUILD}/jobs'):
+                return json.dumps({'total_count': len(producer_jobs['windows']) + len(producer_jobs['linux']),
+                                   'jobs': producer_jobs['windows'] + producer_jobs['linux']})
             for platform, run_id in EVIDENCE.items():
                 if path == f'actions/runs/{run_id}':
                     return json.dumps(meta(HEADS[platform],
@@ -78,12 +99,16 @@ def make_invoke(*, producer_head=SOURCE, evidence_meta=None, jobs=None,
             ref = command[2]
             if ref.startswith(CURRENT_HEAD):
                 return recipes.get('current', RECIPE)
+            if ref.startswith(SOURCE):
+                return recipes.get('producer', RECIPE)
             for platform, head in HEADS.items():
                 if ref.startswith(head):
                     return recipes.get(platform, RECIPE)
             raise AssertionError('unexpected show ' + ref)
         if command[:2] == ['git', 'diff']:
             spec = command[3]
+            if spec == f'{SOURCE}..{CURRENT_HEAD}' and len(command) == 4:
+                return producer_changed
             if spec.startswith(SOURCE + '..'):
                 return desktop_diff
             if spec == f'{HEADS["windows"]}..{CURRENT_HEAD}':
@@ -147,6 +172,107 @@ class NativeEvidenceTest(unittest.TestCase):
         run(changed='tests/prepare_release_draft.py\n'
                     'docs/verification/0.2.27/acceptance-state.json\n'
                     '.github/workflows/build.yml\n')
+
+    def test_producer_build_jobs_are_accepted_when_evidence_is_producer(self):
+        result = run(request={'windows': BUILD, 'linux': BUILD})
+        self.assertEqual([j['name'] for j in result],
+                         [PRODUCER_JOB_NAMES['windows'],
+                          PRODUCER_JOB_NAMES['linux']])
+        for job, platform in zip(result, ('windows', 'linux')):
+            self.assertIs(job.get('producer_build'), True)
+            self.assertEqual((job['status'], job['conclusion']),
+                             ('completed', 'success'))
+            self.assertEqual(job['steps'], PRODUCER_STEPS[platform])
+            self.assertEqual(job['evidence_run'], BUILD)
+            self.assertEqual(job['evidence_head'], SOURCE)
+
+    def test_mixed_producer_and_reuse_platforms(self):
+        result = run(request={'windows': BUILD, 'linux': EVIDENCE['linux']})
+        self.assertEqual(result[0]['name'], PRODUCER_JOB_NAMES['windows'])
+        self.assertIs(result[0].get('producer_build'), True)
+        self.assertEqual(result[1]['name'], JOB_NAMES['linux'])
+        self.assertNotIn('producer_build', result[1])
+
+    def test_producer_negatives(self):
+        def with_step(platform, index, **kw):
+            jobs = make_producer_jobs()
+            jobs[platform][0]['steps'][index].update(kw)
+            return jobs
+        first_linux = len(PRODUCER_REQUIRED['windows'])
+        cases = [
+            ('producer_native_step_missing:windows',
+             dict(producer_jobs=with_step('windows', 0, conclusion='skipped'))),
+            ('producer_native_step_missing:windows',
+             dict(producer_jobs=with_step('windows', 3, status='in_progress',
+                                          conclusion=None))),
+            ('producer_native_step_missing:linux',
+             dict(producer_jobs=with_step('linux', first_linux and 2,
+                                          conclusion='failure'))),
+            ('producer_native_step_missing:linux',
+             dict(producer_jobs={**make_producer_jobs(),
+                  'linux': [dict(make_producer_jobs()['linux'][0],
+                                steps=PRODUCER_STEPS['linux'][1:])]})),
+            ('evidence_job_ambiguous:windows',
+             dict(producer_jobs={'windows': [dict(make_producer_jobs()['windows'][0],
+                     name=PRODUCER_JOB_NAMES['windows'] + '-extra')],
+                                 'linux': make_producer_jobs()['linux']})),
+            ('evidence_job_not_success:windows',
+             dict(producer_jobs=make_producer_jobs(
+                 windows=[dict(make_producer_jobs()['windows'][0],
+                               conclusion='failure')]))),
+            ('producer_mismatch',
+             dict(producer_overrides={'event': 'push'})),
+            ('producer_mismatch', dict(producer_head='f' * 40)),
+            ('native_recipe_changed:windows',
+             dict(recipes={'producer': RECIPE.replace('[build]', '[build2]')})),
+            ('unexpected_change_since_evidence:windows',
+             dict(producer_changed='desktop/src/App.tsx\n')),
+            ('unexpected_change_since_evidence:windows',
+             dict(producer_changed='tests/gui/tab_routes.py\n')),
+        ]
+        for expected, kwargs in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaisesRegex(EvidenceRejected, expected):
+                    run(request={'windows': BUILD, 'linux': BUILD}, **kwargs)
+        run(request={'windows': BUILD, 'linux': BUILD},
+            producer_changed='tests/prepare_release_draft.py\n'
+                             'docs/verification/0.2.28/acceptance-state.json\n'
+                             '.github/workflows/build.yml\n')
+
+    def test_other_run_cannot_pretend_to_be_the_producer(self):
+        # A non-producer evidence run whose jobs carry producer-style names
+        # still goes through the reuse path and fails its job-name contract.
+        pretending = {p: [{'id': 3000 + i, 'name': PRODUCER_JOB_NAMES[p],
+                           'status': 'completed', 'conclusion': 'success',
+                           'steps': PRODUCER_STEPS[p]}]
+                      for i, p in enumerate(('windows', 'linux'))}
+        with self.assertRaisesRegex(EvidenceRejected,
+                                    'evidence_job_ambiguous:windows'):
+            run(jobs=pretending)
+
+    def test_producer_required_steps_match_the_actual_build_recipe(self):
+        import yaml
+        workflow = yaml.safe_load((Path(__file__).resolve().parents[1]
+                                   / '.github' / 'workflows' / 'build.yml').read_text())
+        job = workflow['jobs']['build']
+        self.assertNotIn('name', job)  # default matrix naming keeps the exact names
+        include = str(job['strategy']['matrix']['include'])
+        for values in (('ubuntu-24.04', 'x86_64-unknown-linux-gnu', 'nexusbro-linux'),
+                       ('windows-latest', 'x86_64-pc-windows-msvc', 'nexusbro-windows')):
+            for value in values:
+                self.assertIn(value, include)
+        names = [s.get('name') for s in job['steps']]
+        for platform, titles in PRODUCER_REQUIRED.items():
+            self.assertEqual(len(set(titles)), len(titles), platform)
+            for title in titles:
+                self.assertEqual(names.count(title), 1, (platform, title))
+                condition = str(job['steps'][names.index(title)].get('if', ''))
+                if platform == 'windows':
+                    self.assertNotIn("matrix.os == 'ubuntu-24.04'", condition)
+                    self.assertNotIn("runner.os == 'Linux'", condition)
+                else:
+                    self.assertNotIn("matrix.os == 'windows-latest'", condition)
+                    self.assertNotIn("runner.os == 'Windows'", condition)
 
     def test_negatives(self):
         both_jobs = lambda **kw: {p: [dict({'id': i, 'name': JOB_NAMES[p],
