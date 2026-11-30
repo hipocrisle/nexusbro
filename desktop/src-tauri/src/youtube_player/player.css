@@ -5,3 +5,14 @@ select{background:#292b3b;color:#eee;border:1px solid #41445b;border-radius:8px;
 footer{display:flex;align-items:center;gap:18px;color:#a5a8bc;font-size:12px;flex-wrap:wrap}footer label{display:flex;align-items:center;gap:5px}a{color:#a9aaff;text-decoration:none}a:hover{text-decoration:underline}
 
 header{flex-wrap:wrap;row-gap:8px}header h1{min-width:120px;flex:1}#download-status,#caption-status{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+
+/* Fullscreen video uses the entire viewport; controls overlay the picture. */
+#player:fullscreen{width:100vw;height:100vh;padding:0;gap:0;display:block;background:#000;cursor:none}
+#player:fullscreen>header,#player:fullscreen>footer{display:none}
+#player:fullscreen>video{position:absolute;inset:0;width:100%;height:100%;border-radius:0;object-fit:contain}
+#player:fullscreen>#controls{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:36px 20px 16px;background:linear-gradient(transparent,#000d);opacity:0;pointer-events:none;transition:opacity .15s}
+#player:fullscreen.controls-visible{cursor:auto}
+#player:fullscreen.controls-visible>#controls,#player:fullscreen>#controls:hover{opacity:1;pointer-events:auto}
+#player:fullscreen>#status{display:none}
+#player:fullscreen>#status:not(:empty){display:block;position:absolute;z-index:1;left:50%;top:50%;transform:translate(-50%,-50%);max-width:80%;padding:12px 18px;border-radius:8px;background:#000b;text-align:center}
+@media(max-width:700px){#player:fullscreen>#controls{gap:6px;padding:24px 10px 10px}#player:fullscreen #volume{width:55px}#player:fullscreen #quality{max-width:110px}}

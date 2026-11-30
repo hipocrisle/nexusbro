@@ -85,12 +85,13 @@ fn decode(bytes: &[u8]) -> Reply {
         "caption_active",
         "caption_showing",
         "fullscreen",
+        "fullscreen_video_fills_viewport",
     ];
     if source.len() != FIELDS.len() || source.keys().any(|k| !FIELDS.contains(&k.as_str())) {
         return Err(FAILED);
     }
     let mut clean = serde_json::Map::new();
-    for field in ["configured", "disposed", "playing", "separate", "hidden", "video_paused", "audio_paused", "caption_showing", "fullscreen", "muted", "default_sink"] {
+    for field in ["configured", "disposed", "playing", "separate", "hidden", "video_paused", "audio_paused", "caption_showing", "fullscreen", "fullscreen_video_fills_viewport", "muted", "default_sink"] {
         clean.insert(
             field.into(),
             Value::Bool(source.get(field).and_then(Value::as_bool).ok_or(FAILED)?),
@@ -198,6 +199,7 @@ fn diagnose(bytes: &[u8]) -> &'static str {
         "caption_active",
         "caption_showing",
         "fullscreen",
+        "fullscreen_video_fills_viewport",
     ];
     if source.len() != FIELDS.len() || source.keys().any(|k| !FIELDS.contains(&k.as_str())) {
         return "snapshot_schema_mismatch";
@@ -348,7 +350,7 @@ impl Drop for Probe {
 mod tests {
     use super::*;
     fn data() -> Value {
-        json!({"configured":true,"disposed":false,"volume":1.0,"muted":false,"default_sink":true,"active_control":1,"quality_index":0,"quality_count":2,"caption_selected":-1,"caption_cues":0,"caption_active":0,"caption_showing":false,"fullscreen":false,"hidden":false,"video_paused":false,"audio_paused":false,"playing":true,"separate":true,"position":2.25,"duration":600,"skew":0.02,"decoded":66,"dropped":1,"audio_position":2.23,"video_width":1920,"video_height":1080})
+        json!({"configured":true,"disposed":false,"volume":1.0,"muted":false,"default_sink":true,"active_control":1,"quality_index":0,"quality_count":2,"caption_selected":-1,"caption_cues":0,"caption_active":0,"caption_showing":false,"fullscreen":false,"fullscreen_video_fills_viewport":false,"hidden":false,"video_paused":false,"audio_paused":false,"playing":true,"separate":true,"position":2.25,"duration":600,"skew":0.02,"decoded":66,"dropped":1,"audio_position":2.23,"video_width":1920,"video_height":1080})
     }
     fn envelope(value: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"result":{"type":"object","value":value}})).unwrap()

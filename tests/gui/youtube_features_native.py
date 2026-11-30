@@ -278,12 +278,13 @@ def run(args):
         # Feedback identifies the actual button; Space is the intended click.
         focus_control(client,device,tab,'fullscreen',diagnostics);keys(device,'space')
         wait_for(lambda:native_fullscreen(client,device)==(True,True) and snapshot(client,tab)['fullscreen'] and client.js('document.querySelector(".okno")?.classList.contains("youtube-fullscreen")'),'Actual OS fullscreen missing',15)
+        require(snapshot(client,tab).get('fullscreen_video_fills_viewport') is True,'Fullscreen video does not fill actual CEF viewport')
         keys(device,'Escape' if sys.platform!='win32' else 'esc')
         wait_for(lambda:native_fullscreen(client,device)==(False,False) and not snapshot(client,tab)['fullscreen'],'Fullscreen Escape restore failed',15)
         require(not client.js('document.querySelector(".okno")?.classList.contains("youtube-fullscreen")'),'Fullscreen browser chrome not restored')
         restored_geometry=native_geometry(device)
         require(all(abs(a-b)<=8 for a,b in zip(original_geometry,restored_geometry)),'Fullscreen original OS geometry not restored')
-        report['checks'].append({'name':'actual-native-fullscreen-and-escape','os_fullscreen':True,'cef_fullscreen':True,'restored':True})
+        report['checks'].append({'name':'actual-native-fullscreen-and-escape','os_fullscreen':True,'cef_fullscreen':True,'video_fills_viewport':True,'restored':True})
         with fixture.lock:
             media=[r for r in fixture.receipts if r.get('kind')=='media' and r.get('track')=='video']
             require({r.get('quality') for r in media}>={'low','high'} and all(r['lane']=='A' for r in media) and fixture.direct==0,'Feature native route bypass')

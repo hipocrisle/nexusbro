@@ -4,6 +4,7 @@
  */
 (() => {
   'use strict';
+  const player = document.getElementById('player');
   const video = document.getElementById('video');
   const audio = document.getElementById('audio');
   const button = document.getElementById('play');
@@ -43,6 +44,18 @@
   let segments = [];
   let configured = false, disposed = false, intended = false, separate = false;
   let epoch = 0, syncing = false, duration = 0, timer = null;
+  let controlsUntil = 0;
+  function showFullscreenControls() {
+    if (document.fullscreenElement !== player) return;
+    controlsUntil = Date.now() + 1800;
+    player.classList.add('controls-visible');
+  }
+  document.addEventListener('pointermove', showFullscreenControls, {passive:true});
+  document.addEventListener('keydown', showFullscreenControls);
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement === player) showFullscreenControls();
+    else player.classList.remove('controls-visible');
+  });
   // A real primary pointer gesture requests keyboard ownership only. Native
   // admission rechecks the exact nonce-bearing document and selected browser.
   document.addEventListener('pointerdown', event => {
@@ -142,6 +155,7 @@
   });
   function updateView() {
     if (disposed || !configured) return;
+    if (document.fullscreenElement === player) player.classList.toggle('controls-visible', Date.now() < controlsUntil);
     duration = Number.isFinite(video.duration) ? video.duration : 0;
     if (separate && Number.isFinite(audio.duration)) duration = Math.min(duration, audio.duration);
     seek.max = String(duration); seek.value = String(video.currentTime || 0);
@@ -240,7 +254,7 @@
       if (disposed || !configured || !data) return;
       if (Array.isArray(data.segments) && data.segments.length <= 500) {
         segments = data.segments.filter(s => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite) && s[0] >= 0 && s[1] > s[0] && s[1] <= 604800);
-        sponsor.title = `Сегменты SponsorBlock: ${segments.length}`;
+        sponsor.title = `Найдено рекламных вставок: ${segments.length} (SponsorBlock)`;
       } else { segments = []; sponsor.title = 'SponsorBlock временно недоступен'; }
       const ratings = document.getElementById('ratings');
       if (Number.isSafeInteger(data.dislikes) && data.dislikes >= 0) {
@@ -250,7 +264,9 @@
     },
     dispose,
     snapshot() {
-      return {configured, disposed, volume: (separate ? audio : video).volume, muted: (separate ? audio : video).muted, default_sink: (separate ? audio : video).sinkId === '', active_control: Math.max(0, ['', 'play', 'seek', 'quality', 'volume', 'fullscreen', 'captions', 'download-video', 'download-audio', 'download-cancel', 'sponsor', 'ordinary'].indexOf(document.activeElement?.id || '')), quality_index: quality.selectedIndex, quality_count: quality.options.length, caption_selected: Number.parseInt(captions.value, 10), caption_cues: textTrack?.cues?.length || 0, caption_active: textTrack?.activeCues?.length || 0, caption_showing: textTrack?.mode === 'showing', fullscreen: Boolean(document.fullscreenElement), hidden: document.hidden, video_paused: video.paused, audio_paused: audio.paused, playing: intended && !video.paused && (!separate || !audio.paused),
+      const bounds = document.fullscreenElement === player ? video.getBoundingClientRect() : null;
+      const fullscreenVideoFillsViewport = Boolean(bounds && Math.abs(bounds.left) <= 1 && Math.abs(bounds.top) <= 1 && Math.abs(bounds.width - innerWidth) <= 1 && Math.abs(bounds.height - innerHeight) <= 1);
+      return {configured, disposed, volume: (separate ? audio : video).volume, muted: (separate ? audio : video).muted, default_sink: (separate ? audio : video).sinkId === '', active_control: Math.max(0, ['', 'play', 'seek', 'quality', 'volume', 'fullscreen', 'captions', 'download-video', 'download-audio', 'download-cancel', 'sponsor', 'ordinary'].indexOf(document.activeElement?.id || '')), quality_index: quality.selectedIndex, quality_count: quality.options.length, caption_selected: Number.parseInt(captions.value, 10), caption_cues: textTrack?.cues?.length || 0, caption_active: textTrack?.activeCues?.length || 0, caption_showing: textTrack?.mode === 'showing', fullscreen: Boolean(document.fullscreenElement), fullscreen_video_fills_viewport: fullscreenVideoFillsViewport, hidden: document.hidden, video_paused: video.paused, audio_paused: audio.paused, playing: intended && !video.paused && (!separate || !audio.paused),
         position: video.currentTime || 0, audio_position: separate ? audio.currentTime || 0 : video.currentTime || 0, duration, separate,
         video_width: video.videoWidth || 0, video_height: video.videoHeight || 0,
         skew: separate ? Math.abs(audio.currentTime - video.currentTime) : 0,

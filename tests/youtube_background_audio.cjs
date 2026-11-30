@@ -9,12 +9,13 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../desktop/src-tauri/src/youtube_player/player.js'), 'utf8');
 function fixture(separate = true) {
   class Element {
-    constructor() { this.events = new Map(); this.paused = true; this.readyState = 4; this.currentTime = 12; this.duration = 120; this.options = []; this.value = ''; this.volume = 1; this.playCalls = 0; }
+    constructor() { const classes = new Set(); this.classList = {add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)}; this.events = new Map(); this.paused = true; this.readyState = 4; this.currentTime = 12; this.duration = 120; this.options = []; this.value = ''; this.volume = 1; this.playCalls = 0; }
     addEventListener(name, callback, options) {
       const entries = this.events.get(name) || []; entries.push({callback, once: options?.once}); this.events.set(name, entries);
     }
     removeEventListener(name, callback) { this.events.set(name, (this.events.get(name) || []).filter(x => x.callback !== callback)); }
     emit(name) { for (const entry of [...(this.events.get(name) || [])]) { if (entry.once) this.removeEventListener(name, entry.callback); entry.callback({target: this}); } }
+    getBoundingClientRect() { return {left:0,top:0,width:1280,height:720}; }
     play() { this.playCalls++; this.paused = false; return Promise.resolve(); }
     pause() { this.paused = true; }
     load() {}
@@ -24,11 +25,15 @@ function fixture(separate = true) {
   const elements = new Map(); const document = new Element(); document.hidden = false;
   document.getElementById = name => { if (!elements.has(name)) elements.set(name, new Element()); return elements.get(name); };
   document.createElement = () => new Element();
-  const window = new Element(); let timers = 0;
-  vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}}, setInterval() { timers++; return timers; }, clearInterval() {}, VTTCue: class {}});
+  const window = new Element(); let timers = 0, now = 0; const intervals = new Map();
+  vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}}, setInterval(callback) { timers++; intervals.set(timers,callback); return timers; }, clearInterval(id) { intervals.delete(id); }, Date: class extends Date { static now() { return now; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
   const video = document.getElementById('video'), audio = document.getElementById('audio');
   assert.equal(window.NB_LIGHT.configure({title: 'Fixture', video: 'https://fixture.googlevideo.com/videoplayback?video', ...(separate ? {audio: 'https://fixture.googlevideo.com/videoplayback?audio'} : {})}), true);
   return {video, audio, player: window.NB_LIGHT,
+    fullscreen(on) { document.fullscreenElement=on?document.getElementById('player'):null;document.emit('fullscreenchange'); },
+    controlsVisible() { return document.getElementById('player').classList.contains('controls-visible'); },
+    pointerMove() { document.emit('pointermove'); },
+    advance(ms) { now+=ms;for(const callback of intervals.values())callback(); },
     click() { document.getElementById('play').emit('click'); },
     visibility(hidden) { document.hidden = hidden; document.emit('visibilitychange'); },
     status() { return document.getElementById('status').textContent; }};
@@ -75,4 +80,14 @@ test('muxed background media keeps its own buffering guard', async () => {
   const f = fixture(false); f.click(); await settle(); f.visibility(true);
   f.video.readyState = 2; f.video.emit('waiting'); assert.equal(f.video.paused, true);
   f.video.readyState = 4; f.video.emit('canplay'); await settle(); assert.equal(f.video.paused, false);
+});
+
+test('fullscreen controls overlay, hide while playing and return on pointer movement', async () => {
+  const f=fixture();f.click();await settle();f.fullscreen(true);
+  assert.equal(f.controlsVisible(),true);
+  assert.equal(f.player.snapshot().fullscreen_video_fills_viewport,true);
+  f.advance(2000);assert.equal(f.controlsVisible(),false);
+  f.pointerMove();assert.equal(f.controlsVisible(),true);
+  f.fullscreen(false);assert.equal(f.controlsVisible(),false);
+  assert.equal(f.player.snapshot().fullscreen_video_fills_viewport,false);
 });
