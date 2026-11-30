@@ -750,7 +750,8 @@ class Fixture:
                     lane=self.connection_lane
                     policy=owner.stalls.get((lane,track))
                     receipt={'kind':'media','host':'googlevideo','lane':lane,'track':track,'range':ranged,
-                             'bytes':end-start+1,'privacy_marked':params.get('nb_privacy')==[owner.media_sentinel]}
+                             'bytes':end-start+1,'privacy_marked':params.get('nb_privacy')==[owner.media_sentinel],
+                             'transport_headers_match':self.headers.get('User-Agent')=='NexusBro-Playback-Fixture/1' and self.headers.get('Referer')=='https://www.youtube.com/'}
                     if track=='video':receipt['quality']=quality[0]
                     owner.receipts.append(receipt)
                 self.send_response(206 if ranged else 200)
@@ -1520,6 +1521,8 @@ def run(args):
                 with fixture.lock:
                     tracks={r['track'] for r in fixture.receipts if r['lane']==lane};direct=fixture.direct
                     range_count=sum(r['range'] for r in fixture.receipts if r['lane']==lane)
+                    matching_media=[r for r in fixture.receipts if r.get('kind')=='media' and r['lane']==lane]
+                    require(matching_media and all(r.get('transport_headers_match') is True for r in matching_media), 'Native playback transport headers differ from the validated format')
                 require(tracks=={'video','audio'} and direct==0,'Media bypassed actual selected route')
                 report['stage']='background-new-fixture-'+lane
                 browser_before=next(row['browser_id'] for row in rows(client,identifier)['vkladki'] if row['id']==tab)

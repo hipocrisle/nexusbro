@@ -67,7 +67,7 @@ fn secret_header(name: &str) -> bool {
 // Preserve the extractor's public transport identity, while Origin and fetch
 // metadata continue to describe the actual internal player document.
 fn transport_header(name: &str) -> bool {
-    ["user-agent", "accept", "accept-language", "referer"].iter().any(|n| name.eq_ignore_ascii_case(n))
+    ["user-agent", "accept", "accept-language"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 /// Invoke BEFORE route/ad-block admission. CONTINUE only means this privacy
 /// guard permits proceeding; it never overrides the existing route gate.
@@ -146,6 +146,13 @@ pub fn before_resource(
         return ReturnValue::CANCEL;
     }
     request.set_header_map(Some(&mut clean));
+    // CEF removes Referer from HeaderMap; it has a separate, validated API.
+    // https://cef-builds.spotifycdn.com/docs/156.0/classCefRequest.html
+    if let Some((_, referrer)) = media_headers.iter().find(|(name, _)| *name == "referer") {
+        request.set_referrer(Some(&CefString::from(referrer)), ReferrerPolicy::CLEAR_REFERRER_ON_TRANSITION_FROM_SECURE_TO_INSECURE);
+        let actual = Zeroizing::new(CefString::from(&request.referrer_url()).to_string());
+        if actual.as_str() != referrer { return ReturnValue::CANCEL; }
+    }
     for (name, value) in media_headers.iter().filter(|(name, _)| transport_header(name)) {
         let actual = Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string());
         if actual.as_str() != value { return ReturnValue::CANCEL; }
@@ -175,8 +182,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_public_transport_headers_can_override_engine_defaults() {
-        for name in ["User-Agent", "accept", "ACCEPT-LANGUAGE", "Referer"] { assert!(transport_header(name)); }
-        for name in ["Cookie", "Authorization", "Proxy-Authorization", "Origin", "Sec-Fetch-Mode", "Host", "Range"] { assert!(!transport_header(name)); }
+        for name in ["User-Agent", "accept", "ACCEPT-LANGUAGE"] { assert!(transport_header(name)); }
+        for name in ["Cookie", "Authorization", "Proxy-Authorization", "Referer", "Origin", "Sec-Fetch-Mode", "Host", "Range"] { assert!(!transport_header(name)); }
     }
     #[test]
     fn flags_disable_storage_not_just_validation_and_remove_credentials() {

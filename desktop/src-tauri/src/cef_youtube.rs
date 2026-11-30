@@ -468,7 +468,7 @@ fn open_fixture_inner(browser:&Browser,generation:u64,resume:Option<(crate::yout
     }
     let id = crate::youtube_light::VideoId::parse("BaW_jenozKc")
         .map_err(|_| "Диагностика недоступна")?;
-    let json = serde_json::json!({"id":id.as_str(),"title":"NexusBro controlled media fixture","uploader":"NexusBro CI","duration":120,"is_live":false,"formats":[
+    let json = serde_json::json!({"id":id.as_str(),"title":"NexusBro controlled media fixture","uploader":"NexusBro CI","duration":120,"is_live":false,"http_headers":{"User-Agent":"NexusBro-Playback-Fixture/1","Referer":"https://www.youtube.com/"},"formats":[
         {"format_id":"fixture-video","ext":"webm","vcodec":"vp9","acodec":"none","width":320,"height":180,"fps":12,"protocol":"https","url":"https://fixture.googlevideo.com/videoplayback?track=video"},
         {"format_id":"fixture-audio","ext":"webm","vcodec":"none","acodec":"opus","protocol":"https","url":"https://fixture.googlevideo.com/videoplayback?track=audio"}
     ]});
