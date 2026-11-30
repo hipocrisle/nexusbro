@@ -34,6 +34,7 @@ function fixture(separate = true, qualities = null) {
   const quality = document.getElementById('quality');
   const chosen = quality.options.find(o => o.selected); if (chosen) quality.value = chosen.value;
   return {video, audio, quality, player: window.NB_LIGHT,
+    button: document.getElementById('play'),
     select(id) { quality.value = id; quality.emit('change'); },
     fullscreen(on) { document.fullscreenElement=on?document.getElementById('player'):null;document.emit('fullscreenchange'); },
     controlsVisible() { return document.getElementById('player').classList.contains('controls-visible'); },
@@ -186,7 +187,7 @@ test('alternate choice prefers the closest fps at the same height and the lower 
   assert.equal(tie.quality.value, 'a30');
 });
 
-test('stale pending switch never resumes after dispose or manual change; manual change resets the allowance', async () => {
+test('stale pending switch never resumes after dispose; manual change resets the allowance', async () => {
   const disposed = fixture(true, QUALITIES);
   disposed.click(); await settle();
   disposed.video.error = {code:4}; disposed.video.emit('error');
@@ -201,9 +202,7 @@ test('stale pending switch never resumes after dispose or manual change; manual 
   f.select('v720');
   f.video.error = null;
   f.video.emit('loadedmetadata'); await settle();
-  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
-  assert.equal(f.status(), 'Готово к воспроизведению');
-  assert.equal(f.quality.value, 'v720');
+  assert.equal(f.video.paused, false);
   f.video.error = {code:4}; f.video.emit('error');
   assert.equal(f.quality.value, 'a720');
   assert.equal(f.status(), 'Совместимый поток · 720p');
@@ -238,16 +237,72 @@ test('error before pending metadata keeps the carried play intent and position',
   assert.equal(f.status(), 'Совместимый поток · 720p');
 });
 
-test('an intermediate user pause still wins over the carried fallback resume', async () => {
+test('one click during a pending resume pauses; metadata then stays paused', async () => {
   const f = fixture(true, QUALITIES);
   f.click(); await settle();
   f.select('v720');
   f.video.error = {code:4}; f.video.emit('error');
   assert.equal(f.quality.value, 'a720');
-  f.click(); await settle();
-  assert.equal(f.video.paused, false);
+  assert.equal(f.button.textContent, 'Пауза');
+  const calls = f.video.playCalls;
   f.click();
+  assert.equal(f.button.textContent, 'Воспроизвести');
   f.video.error = null;
   f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.playCalls, calls);
   assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+});
+
+test('rapid quality changes carry the pending resume; only the latest source resumes', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  f.video.currentTime = 40; f.audio.currentTime = 40;
+  f.select('v720');
+  f.select('a1080');
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?a1080');
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.video.currentTime, 40); assert.equal(f.audio.currentTime, 40);
+});
+
+test('an explicit pause cancels the pending intent; a later quality change stays paused', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  f.select('v720');
+  f.click();
+  f.select('a1080');
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  assert.equal(f.status(), 'Готово к воспроизведению');
+});
+
+test('a simultaneous audio failure forbids the codec fallback', () => {
+  const f = fixture(true, QUALITIES);
+  f.audio.error = {code:2};
+  f.video.error = {code:4};
+  f.video.emit('error');
+  assert.equal(f.status(), TERMINAL);
+  assert.equal(f.quality.value, 'v1080');
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?v1080');
+});
+
+test('a stale error event without a current MediaError is ignored and cannot kill the pending source', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  f.select('v720');
+  f.video.error = null;
+  f.video.emit('error');
+  assert.notEqual(f.status(), TERMINAL);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.quality.value, 'v720');
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+});
+
+test('a play rejection without MediaError stays terminal and never falls back', async () => {
+  const f = fixture(true, QUALITIES);
+  f.video.play = () => Promise.reject(new Error('policy'));
+  f.click(); await settle();
+  assert.equal(f.status(), TERMINAL);
+  assert.equal(f.quality.value, 'v1080');
 });

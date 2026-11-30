@@ -81,7 +81,12 @@
   // It must not become the readiness gate for background listening.
   const activeMedia = () => separate && document.hidden ? [audio] : media();
   const bufferReady = () => activeMedia().every(m => m.readyState >= 3);
-  function pause() { ++epoch; intended = false; syncing = false; clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
+  function pause() { ++epoch; intended = false; syncing = false; pendingSwitch = null; clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
+  // While a source switch is pending its carried resume IS the user's play
+  // intent: the Play/Pause toggle and the button label must honor it even
+  // though the internal pause() cleared the raw flag.
+  const effectiveIntended = () => intended
+    || (pendingSwitch !== null && pendingSwitch.epoch === epoch && pendingSwitch.resume);
   function error() { if (disposed) return; pause(); setStatus('Не удалось воспроизвести видео. Можно открыть обычный YouTube.'); }
   // ONE alternate-codec attempt at the SAME height (never another resolution):
   // closest fps wins, lower fps wins a tie. Only backend-validated metadata
@@ -105,6 +110,7 @@
       : (separate ? audio.currentTime : video.currentTime);
     pause(); const change = epoch; video.src = next;
     pendingSwitch = {epoch: change, resume, position};
+    button.textContent = resume ? 'Пауза' : 'Воспроизвести';
     setStatus(announce);
     video.addEventListener('loadedmetadata', () => {
       // A stale switch (user pause/dispose/manual change bumped the epoch)
@@ -120,7 +126,8 @@
   function videoFailed() {
     if (disposed) return;
     const code = video.error ? video.error.code : 0;
-    if (!fallbackUsed && (code === 2 || code === 3 || code === 4)) {
+    // A simultaneous audio failure is not codec-specific: never fall back.
+    if (!fallbackUsed && !(separate && audio.error) && (code === 2 || code === 3 || code === 4)) {
       const alt = alternateCodec(quality.value);
       if (alt) {
         const carry = pendingSwitch && pendingSwitch.epoch === epoch ? pendingSwitch : null;
@@ -165,7 +172,7 @@
     downloadVideo.disabled = true; downloadAudio.disabled = true; downloadCancel.hidden = true;
     setStatus('Плеер остановлен. Обновите вкладку, чтобы продолжить просмотр.');
   }
-  button.addEventListener('click', () => intended ? pause() : void play());
+  button.addEventListener('click', () => effectiveIntended() ? pause() : void play());
   seek.addEventListener('input', () => {
     if (!duration || !configured) return;
     const t = Math.min(duration, Math.max(0, Number(seek.value)));
@@ -173,9 +180,13 @@
   });
   quality.addEventListener('change', () => {
     // An explicit user selection is the only mid-session reset of the single
-    // fallback allowance besides configure().
+    // fallback allowance besides configure(). A rapid re-selection while the
+    // previous source is still pending carries that pending resume/position,
+    // unless an explicit pause already canceled it.
+    const carry = pendingSwitch !== null && pendingSwitch.epoch === epoch ? pendingSwitch : null;
     fallbackUsed = false; stickyStatus = '';
-    switchSource(quality.value, intended, 'Смена качества…');
+    switchSource(quality.value, carry ? carry.resume : intended, 'Смена качества…',
+                 carry ? carry.position : undefined);
   });
   document.getElementById('volume').addEventListener('input', event => {
     const v = Math.min(1, Math.max(0, Number(event.target.value)));
@@ -186,8 +197,10 @@
     p?.catch(() => setStatus('Полноэкранный режим недоступен'));
   });
   // Only a video-element failure may try the alternate codec; an audio error
-  // or an aborted (code 1) never does.
-  video.addEventListener('error', videoFailed);
+  // or an aborted (code 1) never does. A stale error EVENT from a replaced
+  // source arrives with video.error already null and must be ignored, while
+  // a play() rejection without MediaError stays terminal via videoFailed.
+  video.addEventListener('error', () => { if (video.error) videoFailed(); });
   audio.addEventListener('error', error);
   for (const m of [video, audio]) m.addEventListener('ended', () => { pause(); setStatus('Просмотр завершён'); });
   // Pause both clocks during a buffer stall; resume only the user's play intent.
