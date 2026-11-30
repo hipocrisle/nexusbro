@@ -130,7 +130,7 @@ jobs:
     if: inputs.youtube_consumer_package
     uses: ./.github/workflows/youtube-consumer-package.yml
   youtube-components-probe:
-    if: inputs.youtube_probe_only
+    if: inputs.youtube_probe_only && inputs.runtime_build == ''
     uses: ./.github/workflows/youtube-probe.yml
     with:
       diagnostic_public_key: ${{ inputs.youtube_probe_diagnostic_key }}
@@ -1244,7 +1244,7 @@ jobs:
           retention-days: 14
 
   runtime:
-    if: github.event_name == 'workflow_dispatch' && inputs.runtime_build != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.runtime_build != '' && !inputs.youtube_probe_only
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -1857,4 +1857,40 @@ jobs:
             .dev-check/publish/resource-acceptance.json
             .dev-check/publish/native-evidence.json
             .dev-check/publish/*.sig
+          retention-days: 14
+
+  clip-quality-diagnosis:
+    name: Collect native clip quality diagnosis
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.youtube_probe_only && inputs.runtime_build != '' &&
+      inputs.publish_tag == ''
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow pyautogui pywinauto psutil websocket-client cryptography
+      - name: Download producer Windows package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh run download ${{ inputs.runtime_build }} --repo ${{ github.repository }} --name nexusbro-windows --dir .dev-check/package
+      - name: Extract producer installer
+        run: |
+          $items = @(Get-ChildItem .dev-check/package -Recurse -Filter *.exe)
+          if ($items.Count -lt 1) { throw 'Producer installer missing' }
+          7z x -y $items[0].FullName "-o.dev-check/installed" | Out-Null
+      - name: Run clip quality diagnosis
+        run: python tests/gui/youtube_clip_quality_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/clip-diag
+      - name: Upload bounded diagnosis receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-quality-diagnosis-${{ github.run_attempt }}
+          path: .dev-check/clip-diag/result.json
           retention-days: 14
