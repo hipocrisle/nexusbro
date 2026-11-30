@@ -27,9 +27,9 @@ from youtube_paired_native import close_for_privacy, Blocked
 
 VIDEO_ID = 'Qmw2fD-bj1g'
 WATCH_URL = 'https://www.youtube.com/watch?v=' + VIDEO_ID
-SUPER = 'clip-diag'
+SUPER = 'features-a'  # hardcoded target of the reused focus/snapshot helpers
 OBSERVE_SECONDS = 10
-WALL_BUDGET = 180
+WALL_BUDGET = 180  # work budget; cleanup adds up to ~60s of helper-bounded exit
 
 
 def typed(value):
@@ -37,11 +37,53 @@ def typed(value):
         and all(c.isalnum() or c == '_' for c in value)
 
 
+BOOL_FIELDS = ('configured', 'playing', 'video_paused', 'audio_paused', 'hidden')
+NUM_FIELDS = ('position', 'audio_position', 'duration', 'decoded', 'dropped',
+              'video_width', 'video_height', 'quality_index', 'quality_count', 'skew')
+
+
 def safe_state(state):
-    keep = ('configured', 'playing', 'video_paused', 'audio_paused', 'position',
-            'audio_position', 'duration', 'decoded', 'dropped', 'video_width',
-            'video_height', 'quality_index', 'quality_count', 'skew', 'hidden')
-    return {k: state.get(k) for k in keep if k in state}
+    """Strict whitelist: booleans stay booleans, numbers must be finite;
+    anything else is dropped instead of being recorded unfiltered."""
+    import math
+    clean = {}
+    for key in BOOL_FIELDS:
+        if type(state.get(key)) is bool:
+            clean[key] = state[key]
+    for key in NUM_FIELDS:
+        value = state.get(key)
+        if type(value) in (int, float) and math.isfinite(value):
+            clean[key] = value
+    return clean
+
+
+def decode_probe(client, tab, deadline_left):
+    """Readonly native decode observation; shape-checked like the working
+    features fixture. Returns bounded facts or a typed unavailable marker."""
+    try:
+        call(client, 'obychnaya_komanda', id=SUPER,
+             komanda={'deystvie': 'youtube_decode_snapshot', 'id': tab,
+                      'video_id': VIDEO_ID})
+        event = wait_for(
+            lambda: client.js('window.__decodeObserved.find(e=>e.data?.id==='
+                              + str(tab) + ')||null'),
+            'decode_receipt_missing', min(10, deadline_left()))
+        data = event.get('data', {})
+        state = data.get('state')
+        if isinstance(state, dict):
+            facts = {}
+            for key in ('codec', 'decoder', 'decode_mode'):
+                if typed(state.get(key)):
+                    facts[key] = state[key]
+            if type(state.get('platform_decoder')) is bool:
+                facts['platform_decoder'] = state['platform_decoder']
+            if type(state.get('video_pipelines')) is int:
+                facts['video_pipelines'] = state['video_pipelines']
+            return facts or {'observed': False}
+        code = data.get('code')
+        return {'observed': False, 'code': code if typed(code) else 'unavailable'}
+    except Exception:
+        return {'observed': False}
 
 
 def observe_window(client, tab, seconds, deadline_left):
@@ -108,21 +150,22 @@ def main():
             {'avtoobnovleniya': False, 'apparatnoe_uskorenie': False}))
         report['stage'] = 'startup'
         client = device.start()
-        client.js('window.__playerObserved=[];window.__featureReady=false;'
+        client.js('window.__playerObserved=[];window.__decodeObserved=[];window.__featureReady=false;'
                   'const h=window.__TAURI_INTERNALS__.transformCallback(e=>{'
-                  'if(e.payload?.data?.tip==="youtube-state")window.__playerObserved.push(e.payload)});'
+                  'if(e.payload?.data?.tip==="youtube-state")window.__playerObserved.push(e.payload);'
+                  'if(e.payload?.data?.tip==="youtube-decode-state")window.__decodeObserved.push(e.payload)});'
                   'window.__TAURI_INTERNALS__.invoke("plugin:event|listen",'
                   '{event:"stranica-ui",target:{kind:"Window",label:"main"},handler:h})'
                   '.then(()=>window.__featureReady=true);true')
         wait_for(lambda: client.js('window.__featureReady') is True,
-                 'listener_missing', 10)
+                 'listener_missing', min(10, deadline_left()))
         switch_super(client, SUPER)
         session = wait_for(
             lambda: (lambda s: s if any(t.get('browser_id', 0) > 0
                                         and not t.get('zagruzka')
                                         for t in s['vkladki']) else None)(
                 rows(client, SUPER)),
-            'clip_tab_not_live', 60)
+            'clip_tab_not_live', min(60, deadline_left()))
         tab = session['aktivnaya']
         report['stage'] = 'light-configure'
         call(client, 'obychnaya_komanda', id=SUPER,
@@ -143,6 +186,7 @@ def main():
             and (vp9['position_delta'] or 0) >= OBSERVE_SECONDS - 4
             and (vp9['decoded_delta'] or 0) > 0)
         report['checks'].append('vp9_window_observed')
+        report['vp9_decode'] = decode_probe(client, tab, deadline_left)
 
         report['stage'] = 'quality-switch'
         state = observe(client, SUPER, tab)
@@ -158,7 +202,7 @@ def main():
         switched = wait_for(
             lambda: (lambda s: s if s.get('quality_index') == count - 1 else None)(
                 observe(client, SUPER, tab)),
-            'quality_switch_not_confirmed', 15)
+            'quality_switch_not_confirmed', min(15, deadline_left()))
         report['checks'].append('quality_switched_to_last')
         if switched.get('playing') is not True:
             physical(client, device, 'play', diagnostics)
@@ -170,20 +214,7 @@ def main():
             and (av1['position_delta'] or 0) >= OBSERVE_SECONDS - 4
             and (av1['decoded_delta'] or 0) > 0)
         report['checks'].append('av1_window_observed')
-        try:
-            call(client, 'obychnaya_komanda', id=SUPER,
-                 komanda={'deystvie': 'youtube_decode_snapshot', 'id': tab,
-                          'video_id': VIDEO_ID})
-            event = wait_for(
-                lambda: client.js('window.__decodeObserved&&window.__decodeObserved.find(e=>e.data?.id===' + str(tab) + ')||null'),
-                'decode_receipt_missing', 10)
-            decode = event.get('data', {}).get('state') or {}
-            report['av1_decode'] = {k: decode.get(k) for k in
-                                    ('codec', 'decoder', 'decode_mode',
-                                     'platform_decoder', 'video_pipelines')
-                                    if k in decode}
-        except Exception:
-            report['av1_decode'] = {'observed': False}
+        report['av1_decode'] = decode_probe(client, tab, deadline_left)
         report['stage'] = 'complete'
         report['completed'] = True
     except Exception as error:
