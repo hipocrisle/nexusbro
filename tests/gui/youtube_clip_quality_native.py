@@ -162,6 +162,10 @@ def main():
         wait_for(lambda: client.js('window.__featureReady') is True,
                  'listener_missing', min(10, deadline_left()))
         switch_super(client, SUPER)
+        selected = rows(client, SUPER)['aktivnaya']
+        call(client, 'obychnaya_komanda', id=SUPER,
+             komanda={'deystvie': 'vybrat', 'id': selected})
+        report['checks'].append('deferred_tab_explicitly_woken')
         session = wait_for(
             lambda: (lambda s: s if any(t.get('id') == s.get('aktivnaya')
                                         and t.get('browser_id', 0) > 0
