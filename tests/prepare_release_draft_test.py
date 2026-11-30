@@ -133,6 +133,37 @@ class Evidence(unittest.TestCase):
   with self.assertRaises(AssertionError):validate_functional_playback(self.functional_fixture(),SOURCE,'123','b'*64,expected_path='default_compatible_same_height')
   # The legacy default call stays byte-identical strict VP9.
   validate_functional_playback(self.functional_fixture(),SOURCE,'123','b'*64)
+ def test_verified_producer_output_feeds_validate_native_jobs(self):
+  # Cross-module integration: the actual verified_native_jobs output must
+  # satisfy the caller for producer, mixed and pure-reuse evidence, while a
+  # raw listing can never claim producer evidence.
+  import copy
+  from native_release_evidence import verified_native_jobs,JOB_NAMES
+  from native_release_evidence_test import make_invoke,EVIDENCE,BUILD,SOURCE,CURRENT_RUN
+  repo='owner/repo'
+  full_reuse={p:[{'id':1000+i,'name':JOB_NAMES[p],'status':'completed','conclusion':'success',
+                  'steps':[{'name':t,'status':'completed','conclusion':'success'} for t in NATIVE_REQUIRED[JOB_NAMES[p]]]}]
+              for i,p in enumerate(('windows','linux'))}
+  producer=verified_native_jobs(repo,BUILD,SOURCE,CURRENT_RUN,{'windows':BUILD,'linux':BUILD},invoke=make_invoke())
+  validate_native_jobs(producer,allow_producer=True)
+  mixed=verified_native_jobs(repo,BUILD,SOURCE,CURRENT_RUN,{'windows':BUILD,'linux':EVIDENCE['linux']},invoke=make_invoke(jobs=full_reuse))
+  validate_native_jobs(mixed,allow_producer=True)
+  reuse=verified_native_jobs(repo,BUILD,SOURCE,CURRENT_RUN,dict(EVIDENCE),invoke=make_invoke(jobs=full_reuse))
+  validate_native_jobs(reuse)
+  validate_native_jobs(reuse,allow_producer=True)
+  with self.assertRaisesRegex(AssertionError,'outside the verified path'):validate_native_jobs(producer)
+  bad_step=copy.deepcopy(producer)
+  bad_step[0]['steps']=[s for s in bad_step[0]['steps'] if s['name']!='Собрать']
+  with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(bad_step,allow_producer=True)
+  bad_skip=copy.deepcopy(producer)
+  bad_skip[1]['steps'][0]['conclusion']='skipped'
+  with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(bad_skip,allow_producer=True)
+  bad_name=copy.deepcopy(producer);bad_name[0]['name']='runtime'
+  with self.assertRaisesRegex(AssertionError,'unexpected job name'):validate_native_jobs(bad_name,allow_producer=True)
+  bad_flag=copy.deepcopy(producer);bad_flag[0]['producer_build']='yes'
+  with self.assertRaisesRegex(AssertionError,'Fresh native job incomplete'):validate_native_jobs(bad_flag,allow_producer=True)
+  renamed=copy.deepcopy(producer);renamed[0]['name']='build (windows-latest, x86_64-pc-windows-msvc, nexusbro-windows)-extra'
+  with self.assertRaisesRegex(AssertionError,'unexpected job name'):validate_native_jobs(renamed,allow_producer=True)
  def test_missing_or_diagnostic_paired_blocks_release(self):
   good=dict(accepted=True,source=SOURCE,build_run='123',diagnostic_only=False,comparison_valid=True,measurement_valid=True,order=['light','normal','normal','light'],normal_owned_exit_all=True,same_video_quality_decoder=True,raw_report_sha256='d'*64)
   validate_paired(good,SOURCE,'123')

@@ -101,8 +101,33 @@ NATIVE_REQUIRED={
  'runtime':('Extract installer and check actual Windows screen','Native Windows media playback lock and normal exit','Native Windows saved-download open and folder actions','Native Windows page save and offline MHTML reopen','Native Windows per-tab routes and trusted HTTPS'),
  'Native Linux from existing matching binary':('Verify native media and normal owned exit with typed diagnostics','Verify ordinary download status and saved-file actions','Verify native page save and offline MHTML reopen','Actual whole-Super sleep, guarded media, isolated profiles and wake (Linux reuse)','Native per-tab routes, isolated profiles and trusted HTTPS','Native encrypted vault, UI lock and two-device sync','Native browser essentials from exact existing binary'),
 }
-def validate_native_jobs(jobs):
+def validate_native_jobs(jobs, allow_producer=False):
+    """Reuse jobs keep the historical name+step contract. Verified producer
+    build jobs - only ever emitted by native_release_evidence.verified_native_jobs
+    after its strict source/GH checks - keep their REAL matrix names and are
+    validated against PRODUCER_REQUIRED per platform. A raw GHA listing can
+    never claim producer evidence: outside the verified path the flag itself
+    rejects, and a producer flag on any other job name rejects too."""
+    covered=set()
+    if allow_producer:
+        from native_release_evidence import JOB_NAMES,PRODUCER_JOB_NAMES,PRODUCER_REQUIRED
+        known=set(PRODUCER_JOB_NAMES.values())
+        assert all(j.get('name') in known for j in jobs if j.get('producer_build') is True),'Producer evidence with unexpected job name'
+        for platform,reuse_name in JOB_NAMES.items():
+            name=PRODUCER_JOB_NAMES[platform]
+            matches=[j for j in jobs if j.get('name')==name and j.get('producer_build') is True]
+            if not matches:continue
+            assert len(matches)==1,'Fresh native job incomplete: '+name
+            job=matches[0]
+            assert job.get('status')=='completed' and job.get('conclusion')=='success','Fresh native job incomplete: '+name
+            for title in PRODUCER_REQUIRED[platform]:
+                steps=[s for s in job.get('steps',[]) if s.get('name')==title]
+                assert len(steps)==1 and steps[0].get('status')=='completed' and steps[0].get('conclusion')=='success','Mandatory native check missing or skipped: '+title
+            covered.add(reuse_name)
+    else:
+        assert not any(j.get('producer_build') is True for j in jobs),'Producer evidence outside the verified path'
     for name,required in NATIVE_REQUIRED.items():
+        if name in covered:continue
         matches=[j for j in jobs if j.get('name')==name]
         assert len(matches)==1 and matches[0].get('status')=='completed' and matches[0].get('conclusion')=='success', 'Fresh native job incomplete: '+name
         for title in required:
@@ -241,7 +266,7 @@ def main():
         native=json.loads(gh('api',f'repos/{repo}/actions/runs/{current}/jobs?filter=latest&per_page=100'))
         assert native.get('total_count',101)<=100, 'Native job listing incomplete'
         native_jobs=native['jobs']
-    validate_native_jobs(native_jobs)
+    validate_native_jobs(native_jobs,allow_producer=bool(evidence_request))
     mode,need_abba,need_soak=release_gates(state)
     # Bind the measured ELF to the actual producer artifact, not just a SHA
     # string supplied by a report. This binding ALWAYS runs, in every mode.
