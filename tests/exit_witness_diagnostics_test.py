@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tests' / 'gui'))
@@ -132,6 +133,24 @@ def main():
     source = Path(ypn.__file__).read_text(encoding='utf-8')
     checks['receipt_guaranteed_in_finally'] = "report['exit_witness_error']=witness.error_info" in source
     checks['no_weakening'] = "require(not self.error,'Privacy process observation incomplete')" in source
+
+    # Linux procfs distinguishes open-time ENOENT and read-time ESRCH, but
+    # both mean the sampled process has exited. Other I/O failures stay fatal.
+    if sys.platform == 'linux':
+        for error in (FileNotFoundError(2, 'gone'), ProcessLookupError(3, 'gone')):
+            with patch('pathlib.Path.read_text', side_effect=error):
+                try:
+                    original_birth(4242, 'linux_ticks')
+                    checks[type(error).__name__ + '_mapped'] = False
+                except psutil.NoSuchProcess:
+                    checks[type(error).__name__ + '_mapped'] = True
+        for error in (PermissionError(13, 'denied'), OSError(5, 'io')):
+            with patch('pathlib.Path.read_text', side_effect=error):
+                try:
+                    original_birth(4242, 'linux_ticks')
+                    checks[type(error).__name__ + '_fatal'] = False
+                except type(error):
+                    checks[type(error).__name__ + '_fatal'] = True
 
     failed = [name for name, ok in checks.items() if not ok]
     print(json.dumps({'exit_witness_checks': 'PASS' if not failed else 'FAIL', 'failed': failed}))

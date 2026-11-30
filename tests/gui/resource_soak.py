@@ -74,7 +74,10 @@ def kernel_birth(pid, clock):
         finally: kernel.CloseHandle(handle)
     require(clock == 'linux_ticks', 'Wrong native process clock')
     try: raw = pathlib.Path('/proc').joinpath(str(pid),'stat').read_text()
-    except FileNotFoundError: raise psutil.NoSuchProcess(pid)
+    # procfs may return ESRCH when the task exits between opening stat and
+    # reading it. This is the same vanished identity as ENOENT; permission,
+    # malformed data and other I/O errors must still fail observation.
+    except (FileNotFoundError, ProcessLookupError): raise psutil.NoSuchProcess(pid)
     fields = raw[raw.rfind(')')+2:].split()
     require(len(fields)>19 and fields[19].isdigit(), 'Kernel process identity unavailable')
     return fields[19]
