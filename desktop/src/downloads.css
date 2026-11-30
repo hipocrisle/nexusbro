@@ -11,7 +11,9 @@
 .download-actions button{white-space:nowrap;}
 .download-actions .download-primary{font-weight:600;}
 
-/* Компактный индикатор текущих загрузок вне библиотеки. */
-.downloads-indicator{position:fixed;right:14px;bottom:14px;z-index:40;display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:16px;border:1px solid var(--kraj,#2a3550);background:var(--fon2,#141a2b);color:var(--tekst,#dbe2f4);font-size:13px;line-height:1;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)}
-.downloads-indicator:hover{background:var(--fon3,#1c2438)}
-.downloads-indicator:focus-visible{outline:2px solid var(--akcent,#5b9ee8);outline-offset:2px}
+/* Компактная кнопка текущих загрузок в адресной панели (перед сетью вкладки). */
+.downloads-status{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--tekst,#dbe2f4);font-size:13px;cursor:pointer}
+.downloads-status:hover{background:var(--fon3,#1c2438)}
+.downloads-status:focus-visible{outline:2px solid var(--akcent,#5b9ee8);outline-offset:1px}
+.downloads-status b{font-weight:600}
+.downloads-status i{font-style:normal;color:var(--tiho,#8fa0c0)}
