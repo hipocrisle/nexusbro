@@ -306,3 +306,28 @@ test('a play rejection without MediaError stays terminal and never falls back', 
   assert.equal(f.status(), TERMINAL);
   assert.equal(f.quality.value, 'v1080');
 });
+
+test('repeated failing switches keep a single pending source metadata callback', async () => {
+  const f = fixture(true, QUALITIES);
+  const base = f.video.events.get('loadedmetadata').length;
+  f.click(); await settle();
+  f.select('v720');
+  assert.equal(f.video.events.get('loadedmetadata').length, base + 1);
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.video.events.get('loadedmetadata').length, base + 1);
+  f.select('a1080');
+  assert.equal(f.video.events.get('loadedmetadata').length, base + 1);
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.video.events.get('loadedmetadata').length, base + 1);
+  f.click();
+  assert.equal(f.video.events.get('loadedmetadata').length, base);
+});
+
+test('dispose removes the pending source metadata callback', () => {
+  const f = fixture(true, QUALITIES);
+  const base = f.video.events.get('loadedmetadata').length;
+  f.select('v720');
+  assert.equal(f.video.events.get('loadedmetadata').length, base + 1);
+  f.player.dispose();
+  assert.equal(f.video.events.get('loadedmetadata').length, base - 1);
+});

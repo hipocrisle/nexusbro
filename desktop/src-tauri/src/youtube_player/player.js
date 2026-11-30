@@ -26,6 +26,15 @@
   const captionStatus = document.getElementById('caption-status');
   let textTrack = null;
   let restoreMetadata = null;
+  // At most ONE pending source-switch metadata callback exists at a time:
+  // failed sources never emit loadedmetadata, so a canceled switch (pause,
+  // new source, dispose) must detach its callback instead of accumulating.
+  let sourceMetadata = null;
+  function sourceMetadataClear() {
+    if (!sourceMetadata) return;
+    video.removeEventListener('loadedmetadata', sourceMetadata);
+    sourceMetadata = null;
+  }
   function restoreClear() {
     if (!restoreMetadata) return;
     video.removeEventListener('loadedmetadata', restoreMetadata);
@@ -81,7 +90,7 @@
   // It must not become the readiness gate for background listening.
   const activeMedia = () => separate && document.hidden ? [audio] : media();
   const bufferReady = () => activeMedia().every(m => m.readyState >= 3);
-  function pause() { ++epoch; intended = false; syncing = false; pendingSwitch = null; clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
+  function pause() { ++epoch; intended = false; syncing = false; pendingSwitch = null; sourceMetadataClear(); clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
   // While a source switch is pending its carried resume IS the user's play
   // intent: the Play/Pause toggle and the button label must honor it even
   // though the internal pause() cleared the raw flag.
@@ -112,7 +121,8 @@
     pendingSwitch = {epoch: change, resume, position};
     button.textContent = resume ? 'Пауза' : 'Воспроизвести';
     setStatus(announce);
-    video.addEventListener('loadedmetadata', () => {
+    sourceMetadata = () => {
+      sourceMetadata = null;
       // A stale switch (user pause/dispose/manual change bumped the epoch)
       // must never resume playback.
       if (disposed || epoch !== change) return;
@@ -120,7 +130,8 @@
       const t = Math.min(position, Number.isFinite(video.duration) ? video.duration : position);
       video.currentTime = t; if (separate) audio.currentTime = t;
       if (resume) void play(); else setStatus(stickyStatus || 'Готово к воспроизведению');
-    }, {once:true});
+    };
+    video.addEventListener('loadedmetadata', sourceMetadata, {once:true});
     video.load();
   }
   function videoFailed() {
