@@ -64,6 +64,11 @@ fn secret_header(name: &str) -> bool {
         "cookie" | "authorization" | "proxy-authorization"
     )
 }
+// Preserve the extractor's public transport identity, while Origin and fetch
+// metadata continue to describe the actual internal player document.
+fn transport_header(name: &str) -> bool {
+    ["user-agent", "accept", "accept-language", "referer"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
 /// Invoke BEFORE route/ad-block admission. CONTINUE only means this privacy
 /// guard permits proceeding; it never overrides the existing route gate.
 pub fn before_resource(
@@ -97,11 +102,13 @@ pub fn before_resource(
     if browser != *expected
         || frame != *expected_frame
         || crate::cef_youtube::privacy_binding(browser, &frame, &document) != Some(*operation)
-        || !crate::cef_youtube::privacy_media_url(browser, &frame, *operation, &url)
         || request.is_read_only() != 0
     {
         return ReturnValue::CANCEL;
     }
+    let Some(media_headers) = crate::cef_youtube::privacy_media_headers(browser, &frame, *operation, &url) else {
+        return ReturnValue::CANCEL;
+    };
     let flags = anonymous_flags(request.flags());
     request.set_flags(flags);
     if request.flags() != flags {
@@ -120,7 +127,8 @@ pub fn before_resource(
             if count > 128 || bytes > 65536 {
                 return ReturnValue::CANCEL;
             }
-            if secret_header(&name)
+            if (transport_header(&name) && media_headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(&name)))
+                || secret_header(&name)
                 || name.eq_ignore_ascii_case("cache-control")
                 || name.eq_ignore_ascii_case("pragma")
             {
@@ -131,10 +139,17 @@ pub fn before_resource(
             }
         }
     }
+    for (name, value) in media_headers.iter().filter(|(name, _)| transport_header(name)) {
+        if !clean.append(name, value) { return ReturnValue::CANCEL; }
+    }
     if !clean.append("Cache-Control", "no-store") || !clean.append("Pragma", "no-cache") {
         return ReturnValue::CANCEL;
     }
     request.set_header_map(Some(&mut clean));
+    for (name, value) in media_headers.iter().filter(|(name, _)| transport_header(name)) {
+        let actual = Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string());
+        if actual.as_str() != value { return ReturnValue::CANCEL; }
+    }
     for name in ["Cookie", "Authorization", "Proxy-Authorization"] {
         let value = Zeroizing::new(
             CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string(),
@@ -158,6 +173,11 @@ pub fn before_resource(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_public_transport_headers_can_override_engine_defaults() {
+        for name in ["User-Agent", "accept", "ACCEPT-LANGUAGE", "Referer"] { assert!(transport_header(name)); }
+        for name in ["Cookie", "Authorization", "Proxy-Authorization", "Origin", "Sec-Fetch-Mode", "Host", "Range"] { assert!(!transport_header(name)); }
+    }
     #[test]
     fn flags_disable_storage_not_just_validation_and_remove_credentials() {
         use cef::sys::cef_urlrequest_flags_t as F;
