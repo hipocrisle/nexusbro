@@ -27,11 +27,21 @@ source. Returned producer entries carry 'producer_build': True and are
 already step-validated against PRODUCER_REQUIRED; the caller must not
 re-validate them against the reuse-shaped NATIVE_REQUIRED table.
 
+Platform-scoped test surface: for WINDOWS evidence only, a diff since the
+evidence head may additionally contain the two exclusively-Linux x11 focus
+test files (proven Windows-unreachable by the import-surface test) and
+tests/gui/tab_routes.py when its Windows-executable AST is byte-identical
+between the evidence head and the current head (only exact
+`sys.platform ==/!= '<const>'` branches are collapsed; any parse failure or
+other difference refuses). Linux evidence never gets this allowance - its
+own test surface must be unchanged.
+
 The caller runs its own validate_native_jobs() over the returned reuse
 jobs. Only small metadata/job logs are fetched; packages are never
 downloaded here (the signature publisher still downloads and verifies them
 in CI).
 """
+import ast
 import json
 import os
 import re
@@ -106,6 +116,87 @@ PUBLICATION_ONLY_PREFIXES = ('docs/verification/',)
 # Release notes are publication metadata, never app/test surface: only the
 # exact docs/RELEASE-X.Y.Z.md name qualifies, nothing else under docs/.
 RELEASE_NOTES = re.compile(r'docs/RELEASE-[0-9]+\.[0-9]+\.[0-9]+\.md')
+# Exclusively-Linux test files: the x11 focus helper is imported only from
+# Windows-unreachable branches (the import-surface test in
+# native_release_evidence_test.py pins every site), so their diffs can never
+# change Windows native behavior. Windows evidence may ignore exactly these.
+LINUX_ONLY_TEST_FILES = frozenset({
+    'tests/gui/x11_owned_cef_focus.py',
+    'tests/x11_owned_cef_focus_test.py',
+})
+# The shared route driver runs on both platforms. A diff is acceptable for
+# Windows evidence only when the Windows-executable AST is unchanged, i.e.
+# the edit lives entirely inside branches that cannot execute on Windows.
+SHARED_PLATFORM_TEST = 'tests/gui/tab_routes.py'
+
+
+def _platform_verdict(test, platform='win32'):
+    """Truth of an exact `sys.platform ==/!= '<const>'` comparison (either
+    operand order) on the given platform; None for any other expression."""
+    def is_sys_platform(node):
+        return (isinstance(node, ast.Attribute) and node.attr == 'platform'
+                and isinstance(node.value, ast.Name) and node.value.id == 'sys')
+    if not (isinstance(test, ast.Compare) and len(test.ops) == 1
+            and len(test.comparators) == 1):
+        return None
+    left, op, right = test.left, test.ops[0], test.comparators[0]
+    if not isinstance(op, (ast.Eq, ast.NotEq)):
+        return None
+    if is_sys_platform(left) and isinstance(right, ast.Constant) \
+            and isinstance(right.value, str):
+        value = right.value
+    elif is_sys_platform(right) and isinstance(left, ast.Constant) \
+            and isinstance(left.value, str):
+        value = left.value
+    else:
+        return None
+    return (platform == value) if isinstance(op, ast.Eq) else (platform != value)
+
+
+class _PlatformView(ast.NodeTransformer):
+    """Collapse every recognizable platform `if` to the branch that executes
+    on the target platform; every other statement is preserved unchanged."""
+
+    def __init__(self, platform):
+        self.platform = platform
+
+    def visit_If(self, node):
+        self.generic_visit(node)
+        verdict = _platform_verdict(node.test, self.platform)
+        if verdict is True:
+            return node.body
+        if verdict is False:
+            return node.orelse
+        return node
+
+
+def windows_ast_equivalent(before, after):
+    """True only when both sources parse and their Windows-executable ASTs
+    are identical. Any parse failure or any non-platform difference is
+    False and the strict refusal applies - never a fallback."""
+    try:
+        one = ast.dump(_PlatformView('win32').visit(ast.parse(before)))
+        two = ast.dump(_PlatformView('win32').visit(ast.parse(after)))
+    except (SyntaxError, ValueError):
+        return False
+    return one == two
+
+
+def _change_allowed(invoke, platform, path, evidence_head, current_head):
+    if _allowed_change(path, platform):
+        return True
+    if platform != 'windows':
+        # Linux evidence stays strictly bound: its own test surface,
+        # including the x11 helper and the shared route driver, must be
+        # unchanged after the evidence head.
+        return False
+    if path in LINUX_ONLY_TEST_FILES:
+        return True
+    if path == SHARED_PLATFORM_TEST:
+        before = invoke(['git', 'show', f'{evidence_head}:{path}'])
+        after = invoke(['git', 'show', f'{current_head}:{path}'])
+        return windows_ast_equivalent(before, after)
+    return False
 LINUX_EXTRA_IGNORE = frozenset({'tests/gui/windows_physical.py'})
 RUN_ID = re.compile(r'^[1-9][0-9]{0,19}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')
@@ -246,7 +337,8 @@ def _producer_evidence(invoke, repo, build, source, producer, current_head,
     changed = invoke(['git', 'diff', '--name-only',
                       f'{source}..{current_head}'])
     for path in (line.strip() for line in changed.splitlines()):
-        if path and not _allowed_change(path, platform):
+        if path and not _change_allowed(invoke, platform, path, source,
+                                        current_head):
             raise EvidenceRejected(
                 'unexpected_change_since_evidence:' + platform + ':' + path)
     return {'name': name, 'status': 'completed', 'conclusion': 'success',
@@ -323,7 +415,8 @@ def verified_native_jobs(repo, build, source, current_run, request, invoke=None)
         changed = invoke(
             ['git', 'diff', '--name-only', f'{evidence_head}..{current_head}'])
         for path in (line.strip() for line in changed.splitlines()):
-            if path and not _allowed_change(path, platform):
+            if path and not _change_allowed(invoke, platform, path,
+                                            evidence_head, current_head):
                 raise EvidenceRejected(
                     'unexpected_change_since_evidence:' + platform + ':' + path)
         evidence_recipe = _recipe_block(

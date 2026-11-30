@@ -29,6 +29,21 @@ PRODUCER_STEPS = {p: [{'name': title, 'status': 'completed',
 TS = '2026-11-27T11:00:00.1234567Z   '
 WIN_LOG = TS + 'BUILD_RUN: ' + BUILD + '\n' + TS + 'other env\n'
 LINUX_LOG = TS + 'BUILD_RUN: ' + BUILD + '\n' + TS + 'REQUEST: ' + BUILD + '\n'
+TAB_ROUTES_BASE = (
+    "import sys\n"
+    "def run():\n"
+    "    if sys.platform=='win32':\n"
+    "        win_path()\n"
+    "    else:\n"
+    "        lin_path()\n"
+    "    shared()\n")
+TAB_ROUTES_LINUX_EDIT = TAB_ROUTES_BASE.replace(
+    "        lin_path()\n",
+    "        try:\n            lin_path()\n        except Exception:\n            raise\n")
+TAB_ROUTES_WIN_EDIT = TAB_ROUTES_BASE.replace("        win_path()\n",
+                                              "        win_path_v2()\n")
+TAB_ROUTES_SHARED_EDIT = TAB_ROUTES_BASE.replace("    shared()\n",
+                                                 "    shared_v2()\n")
 
 
 def make_producer_jobs(**overrides):
@@ -44,7 +59,9 @@ def make_producer_jobs(**overrides):
 def make_invoke(*, producer_head=SOURCE, producer_overrides=None,
                 producer_jobs=None, producer_changed='', evidence_meta=None,
                 jobs=None, logs=None, desktop_diff='', changed='',
-                recipes=None, current_overrides=None, fetches=None):
+                recipes=None, current_overrides=None, fetches=None,
+                tab_routes=None):
+    tab_routes = tab_routes or {}
     evidence_meta = evidence_meta or {}
     logs = logs or {'windows': WIN_LOG, 'linux': LINUX_LOG}
     jobs = jobs if jobs is not None else {
@@ -97,6 +114,9 @@ def make_invoke(*, producer_head=SOURCE, producer_overrides=None,
             return ''
         if command[:2] == ['git', 'show']:
             ref = command[2]
+            if ref.endswith(':tests/gui/tab_routes.py'):
+                head = ref.split(':', 1)[0]
+                return tab_routes.get(head, TAB_ROUTES_BASE)
             if ref.startswith(CURRENT_HEAD):
                 return recipes.get('current', RECIPE)
             if ref.startswith(SOURCE):
@@ -236,7 +256,7 @@ class NativeEvidenceTest(unittest.TestCase):
             ('unexpected_change_since_evidence:windows',
              dict(producer_changed='desktop/src/App.tsx\n')),
             ('unexpected_change_since_evidence:windows',
-             dict(producer_changed='tests/gui/tab_routes.py\n')),
+             dict(producer_changed='tests/gui/other_driver.py\n')),
         ]
         for expected, kwargs in cases:
             with self.subTest(expected=expected):
@@ -286,6 +306,145 @@ class NativeEvidenceTest(unittest.TestCase):
                 else:
                     self.assertNotIn("matrix.os == 'windows-latest'", condition)
                     self.assertNotIn("runner.os == 'Windows'", condition)
+
+    def test_windows_ast_equivalence_contract(self):
+        from native_release_evidence import windows_ast_equivalent as eq
+        self.assertTrue(eq(TAB_ROUTES_BASE, TAB_ROUTES_BASE))
+        self.assertTrue(eq(TAB_ROUTES_BASE, TAB_ROUTES_LINUX_EDIT))
+        self.assertTrue(eq(TAB_ROUTES_LINUX_EDIT, TAB_ROUTES_BASE))
+        alt = TAB_ROUTES_BASE.replace("sys.platform=='win32'",
+                                      "'win32' != sys.platform").replace(
+            "        win_path()\n    else:\n        lin_path()\n",
+            "        lin_path()\n    else:\n        win_path()\n")
+        self.assertTrue(eq(alt, alt.replace("lin_path()", "lin_path_v2()")))
+        self.assertFalse(eq(alt, alt.replace("win_path()", "win_path_v2()")))
+        self.assertFalse(eq(TAB_ROUTES_BASE, TAB_ROUTES_WIN_EDIT))
+        self.assertFalse(eq(TAB_ROUTES_BASE, TAB_ROUTES_SHARED_EDIT))
+        self.assertFalse(eq(TAB_ROUTES_BASE, 'import os\n' + TAB_ROUTES_BASE))
+        self.assertFalse(eq(TAB_ROUTES_BASE, 'def broken(:\n'))
+        generic = TAB_ROUTES_BASE.replace("sys.platform=='win32'", "flag")
+        self.assertFalse(eq(generic, generic.replace("lin_path()", "lin2()")))
+        self.assertTrue(eq(generic, generic))
+
+    def test_windows_evidence_ignores_proven_linux_only_test_changes(self):
+        changed = ('tests/gui/x11_owned_cef_focus.py\n'
+                   'tests/x11_owned_cef_focus_test.py\n')
+        result = run(changed={'windows': changed, 'linux': ''})
+        self.assertEqual(len(result), 2)
+        with self.assertRaisesRegex(EvidenceRejected,
+                                    'unexpected_change_since_evidence:linux'):
+            run(changed={'windows': '', 'linux': changed})
+
+    def test_shared_route_driver_needs_identical_windows_ast(self):
+        changed = 'tests/gui/tab_routes.py\n'
+        heads = {'windows': HEADS['windows'], 'linux': HEADS['linux']}
+        good = {HEADS['windows']: TAB_ROUTES_BASE, CURRENT_HEAD: TAB_ROUTES_LINUX_EDIT}
+        result = run(changed={'windows': changed, 'linux': ''}, tab_routes=good)
+        self.assertEqual(len(result), 2)
+        for bad in (TAB_ROUTES_WIN_EDIT, TAB_ROUTES_SHARED_EDIT, 'def broken(:\n'):
+            with self.subTest(bad=bad[:40]):
+                with self.assertRaisesRegex(
+                        EvidenceRejected,
+                        'unexpected_change_since_evidence:windows'):
+                    run(changed={'windows': changed, 'linux': ''},
+                        tab_routes={HEADS['windows']: TAB_ROUTES_BASE,
+                                    CURRENT_HEAD: bad})
+        with self.assertRaisesRegex(EvidenceRejected,
+                                    'unexpected_change_since_evidence:linux'):
+            run(changed={'windows': '', 'linux': changed}, tab_routes=good)
+
+    def test_producer_windows_admits_the_actual_linux_focus_fix_diff(self):
+        # The real shape after 5c021e6: Windows evidence is the producer at
+        # the older source, Linux evidence is a reuse run at the fixed head,
+        # and the producer-side diff carries two Linux-only x11 files plus a
+        # non-Windows-branch-only edit of the shared route driver.
+        changed = ('tests/gui/x11_owned_cef_focus.py\n'
+                   'tests/x11_owned_cef_focus_test.py\n'
+                   'tests/gui/tab_routes.py\n')
+        result = verified_native_jobs(
+            REPO, BUILD, SOURCE, CURRENT_RUN,
+            {'windows': BUILD, 'linux': EVIDENCE['linux']},
+            invoke=make_invoke(producer_changed=changed,
+                               tab_routes={SOURCE: TAB_ROUTES_BASE,
+                                           CURRENT_HEAD: TAB_ROUTES_LINUX_EDIT}))
+        self.assertEqual(len(result), 2)
+        self.assertIs(result[0].get('producer_build'), True)
+        with self.assertRaisesRegex(
+                EvidenceRejected, 'unexpected_change_since_evidence:windows'):
+            verified_native_jobs(
+                REPO, BUILD, SOURCE, CURRENT_RUN,
+                {'windows': BUILD, 'linux': EVIDENCE['linux']},
+                invoke=make_invoke(producer_changed=changed,
+                                   tab_routes={SOURCE: TAB_ROUTES_BASE,
+                                               CURRENT_HEAD: TAB_ROUTES_WIN_EDIT}))
+
+    def test_x11_import_surface_is_windows_unreachable(self):
+        import ast
+        from native_release_evidence import _platform_verdict
+        gui = Path(__file__).resolve().parents[1] / 'tests' / 'gui'
+
+        def scan(node, reachable, func, found, calls):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                module = getattr(node, 'module', None)
+                if module == 'x11_owned_cef_focus' or any(
+                        a.name == 'x11_owned_cef_focus' for a in node.names):
+                    found.append((node.lineno, reachable, func))
+                return
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id == 'focus_normal_cef':
+                calls.append((node.lineno, reachable))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                scan_block(node.body, reachable, node.name, found, calls)
+                return
+            if isinstance(node, ast.If):
+                verdict = _platform_verdict(node.test)
+                scan_block(node.body, reachable and verdict is not False, func, found, calls)
+                scan_block(node.orelse, reachable and verdict is not True, func, found, calls)
+                return
+            for child in ast.iter_child_nodes(node):
+                scan(child, reachable, func, found, calls)
+
+        def scan_block(stmts, reachable, func, found, calls):
+            for stmt in stmts:
+                scan(stmt, reachable, func, found, calls)
+                # `if sys.platform!='linux': raise ...` отсекает Windows для
+                # всех последующих операторов блока.
+                if reachable and isinstance(stmt, ast.If) and not stmt.orelse \
+                        and _platform_verdict(stmt.test) is True \
+                        and len(stmt.body) == 1 and isinstance(stmt.body[0], ast.Raise):
+                    reachable = False
+
+        importers, all_calls = {}, []
+        for path in sorted(gui.glob('*.py')):
+            found, calls = [], []
+            scan_block(ast.parse(path.read_text()).body, True, None, found, calls)
+            if found:
+                importers[path.name] = found
+            all_calls.extend((path.name, *c) for c in calls)
+        # Только известные импортёры; новый сайт обязан провалить тест.
+        self.assertEqual(set(importers), {'tab_routes.py', 'page_save_native.py',
+                                          'youtube_paired_native.py'})
+        for name, found in importers.items():
+            for line, reachable, func in found:
+                # Единственный непокрытый сайт — тело focus_normal_cef;
+                # каждый его вызов в tests/gui сам Windows-unreachable.
+                self.assertFalse(
+                    reachable and func != 'focus_normal_cef',
+                    f'Windows-reachable x11 import at {name}:{line}')
+        self.assertTrue(all(func == 'focus_normal_cef'
+                            for name, found in importers.items()
+                            for _, reachable, func in found if reachable))
+        home_only = {'youtube_manual_ui_setup.py', 'youtube_local_startup_native.py'}
+        workflow = (Path(__file__).resolve().parents[1] / '.github' / 'workflows'
+                    / 'build.yml').read_text()
+        for entry in all_calls:
+            name, line, reachable = entry
+            if reachable and name not in home_only:
+                self.fail(f'Windows-reachable focus_normal_cef call at {name}:{line}')
+        for name in home_only:
+            self.assertNotIn(name, workflow)
+        self.assertNotIn('x11_owned_cef_focus_test.py', workflow)
+        self.assertNotIn('x11_owned_cef_focus.py', workflow)
 
     def test_negatives(self):
         both_jobs = lambda **kw: {p: [dict({'id': i, 'name': JOB_NAMES[p],
