@@ -255,7 +255,7 @@ def capture_owned_linux_dialog(device,out,report):
 
 
 def backtabs(*,busy=False,audio=False):
-    # Offline assertion against the SHIPPED HTML, including both footer links.
+    # Offline assertion against the SHIPPED HTML, after removal of the optional service links.
     # Actual key delivery remains physical; no CEF DOM actions are injected.
     class Focus(HTMLParser):
         def __init__(self):super().__init__();self.order=[]
@@ -265,7 +265,7 @@ def backtabs(*,busy=False,audio=False):
             elif tag=='a' and attrs.get('href') in ('https://sponsor.ajay.app/','https://returnyoutubedislike.com/'):
                 self.order.append('sponsor-link' if 'sponsor.ajay' in attrs['href'] else 'ratings-link')
     parser=Focus();parser.feed((Path(__file__).resolve().parents[2]/'desktop/src-tauri/src/youtube_player/player.html').read_text(encoding='utf-8'))
-    require(parser.order==['download-video','download-audio','download-cancel','sponsor','sponsor-link','ratings-link','play'],'Shipped player focus order changed')
+    require(parser.order==['download-video','download-audio','download-cancel','sponsor','play'],'Shipped player focus order changed')
     active=[name for name in parser.order if name not in ({'download-video','download-audio'} if busy else {'download-cancel'})]
     target='download-cancel' if busy else 'download-audio' if audio else 'download-video'
     return active.index('play')-active.index(target)
@@ -888,7 +888,7 @@ def run(args):
 def self_test():
     import inspect
     inspect.signature(Fixture).bind(Path("cert"),Path("key"),Path("video"),Path("audio"))
-    require(backtabs()==5 and backtabs(audio=True)==4 and backtabs(busy=True)==4,'Shipped physical focus sequence mismatch')
+    require(backtabs()==3 and backtabs(audio=True)==2 and backtabs(busy=True)==2,'Shipped physical focus sequence mismatch')
     require(full_native_selection('file.webm',True,0,9),'Full native selection rejected')
     require(full_native_selection('a😀',True,0,3),'UTF16 selection length mismatch')
     require(not full_native_selection('a😀',True,0,2),'Partial UTF16 selection accepted')
