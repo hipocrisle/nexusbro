@@ -91,7 +91,7 @@ def run(args):
     exe=validate_inside_root(args.exe,root,'exe');cef=validate_inside_root(args.cef,root,'cef')
     require(digest(exe)==args.exe_sha256,'Candidate binary mismatch')
     require(len(args.desktop_source)==40 and all(c in '0123456789abcdef' for c in args.desktop_source),'Source invalid')
-    require(args.video_id in ('M7lc1UVf-VE','js_0wjzuMfc','5nXmq1PsoJ0','cyIZ1qFN0aw'),'Only predeclared public samples admitted')
+    require(args.video_id in ('M7lc1UVf-VE','js_0wjzuMfc','5nXmq1PsoJ0','cyIZ1qFN0aw','Qmw2fD-bj1g'),'Only predeclared public samples admitted')
     require(args.video_id=='M7lc1UVf-VE' or args.normal_reference_preflight or args.light_reference_preflight,'Alternative samples are diagnostic-only until release protocol is declared')
     require(math.isfinite(args.expected_duration) and args.expected_duration>=180 and 1<=args.expected_fps<=120,'Expected media metadata invalid')
     require(1<=args.width<=16384 and 1<=args.height<=16384 and 256<=args.memory_cap_mib<=4096,'Geometry or memory budget invalid')
