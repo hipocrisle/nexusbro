@@ -61,11 +61,13 @@ def decode_probe(client, tab, deadline_left):
     """Readonly native decode observation; shape-checked like the working
     features fixture. Returns bounded facts or a typed unavailable marker."""
     try:
+        client.js('window.__decodeObserved=[];true')
         call(client, 'obychnaya_komanda', id=SUPER,
              komanda={'deystvie': 'youtube_decode_snapshot', 'id': tab,
                       'video_id': VIDEO_ID})
         event = wait_for(
-            lambda: client.js('window.__decodeObserved.find(e=>e.data?.id==='
+            lambda: client.js('window.__decodeObserved.find(e=>e.super_id==='
+                              + json.dumps(SUPER) + '&&e.data?.id==='
                               + str(tab) + ')||null'),
             'decode_receipt_missing', min(10, deadline_left()))
         data = event.get('data', {})
