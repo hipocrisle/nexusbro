@@ -220,3 +220,34 @@ test('initial preload failure may select the alternative but never autoplays', a
   assert.equal(f.video.playCalls, 0);
   assert.equal(f.status(), 'Совместимый поток · 1080p');
 });
+
+test('error before pending metadata keeps the carried play intent and position', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  assert.equal(f.video.paused, false);
+  f.video.currentTime = 50; f.audio.currentTime = 50;
+  f.select('v720');
+  f.video.error = {code:4, message:'private'};
+  f.video.emit('error');
+  assert.equal(f.quality.value, 'a720');
+  assert.equal(f.status(), 'Совместимый поток · 720p');
+  f.video.error = null;
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.video.currentTime, 50); assert.equal(f.audio.currentTime, 50);
+  assert.equal(f.status(), 'Совместимый поток · 720p');
+});
+
+test('an intermediate user pause still wins over the carried fallback resume', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  f.select('v720');
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a720');
+  f.click(); await settle();
+  assert.equal(f.video.paused, false);
+  f.click();
+  f.video.error = null;
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+});

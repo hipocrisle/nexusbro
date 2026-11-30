@@ -49,6 +49,12 @@
   // disables the fallback; it never widens URL authority.
   const qualityMeta = new Map();
   let fallbackUsed = false, stickyStatus = '';
+  // In-flight source switch: a failing source can error BEFORE its metadata,
+  // when pause() has already cleared `intended`. The user's carried play
+  // intent and position live here under the epoch until metadata consumes
+  // them; any later pause/dispose/manual choice bumps the epoch and makes
+  // the carried state stale.
+  let pendingSwitch = null;
   let controlsUntil = 0;
   function showFullscreenControls() {
     if (document.fullscreenElement !== player) return;
@@ -93,15 +99,18 @@
     }
     return best;
   }
-  function switchSource(id, resume, announce) {
+  function switchSource(id, resume, announce, carriedPosition) {
     const next = qualities.get(id); if (!next || disposed) return;
-    const position = separate ? audio.currentTime : video.currentTime;
+    const position = carriedPosition !== undefined ? carriedPosition
+      : (separate ? audio.currentTime : video.currentTime);
     pause(); const change = epoch; video.src = next;
+    pendingSwitch = {epoch: change, resume, position};
     setStatus(announce);
     video.addEventListener('loadedmetadata', () => {
       // A stale switch (user pause/dispose/manual change bumped the epoch)
       // must never resume playback.
       if (disposed || epoch !== change) return;
+      pendingSwitch = null;
       const t = Math.min(position, Number.isFinite(video.duration) ? video.duration : position);
       video.currentTime = t; if (separate) audio.currentTime = t;
       if (resume) void play(); else setStatus(stickyStatus || 'Готово к воспроизведению');
@@ -114,10 +123,12 @@
     if (!fallbackUsed && (code === 2 || code === 3 || code === 4)) {
       const alt = alternateCodec(quality.value);
       if (alt) {
+        const carry = pendingSwitch && pendingSwitch.epoch === epoch ? pendingSwitch : null;
         fallbackUsed = true;
         stickyStatus = 'Совместимый поток · ' + alt.height + 'p';
         quality.value = alt.id;
-        switchSource(alt.id, intended, stickyStatus);
+        switchSource(alt.id, carry ? carry.resume : intended, stickyStatus,
+                     carry ? carry.position : undefined);
         return;
       }
     }
@@ -149,6 +160,7 @@
   function dispose() {
     disposed = true; ++epoch; pause(); sourcesClear();
     restoreClear(); qualities.clear(); qualityMeta.clear(); segments = []; captionsClear();
+    pendingSwitch = null;
     clearInterval(timer); button.disabled = true; quality.disabled = true; captions.disabled = true;
     downloadVideo.disabled = true; downloadAudio.disabled = true; downloadCancel.hidden = true;
     setStatus('Плеер остановлен. Обновите вкладку, чтобы продолжить просмотр.');
