@@ -1,6 +1,6 @@
 [package]
 name = "nexusbro"
-version = "0.2.27"
+version = "0.2.28"
 description = "NexusBro — браузер с супер-вкладками поверх ungoogled-chromium"
 authors = ["hipogas"]
 edition = "2021"

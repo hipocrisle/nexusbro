@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "version": "0.2.28",
+  "published": false,
+  "machine_acceptance_complete": false,
+  "candidate": {
+    "status": "awaiting_final_source_native_acceptance"
+  },
+  "release_policy": {
+    "mode": "functional",
+    "performance_claim": false,
+    "memory_process_changed": false,
+    "playback_path": "default_compatible_same_height",
+    "reason": "UI regressions and bounded same-resolution compatible-format recovery; no new performance claim or engine lifecycle policy."
+  },
+  "public_youtube": {
+    "playback_accepted": false,
+    "vp9_root_cause_resolved": false,
+    "compatible_recovery": "prepared_not_native_accepted",
+    "prior_diagnostics_do_not_accept_candidate": true
+  }
+}
