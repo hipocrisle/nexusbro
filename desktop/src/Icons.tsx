@@ -1,5 +1,6 @@
 import { CSSProperties } from "react";
 const paths: Record<string, string> = {
+  download: "M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5",
   globe: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c4 4 4 14 0 18-4-4-4-14 0-18Z",
   chevronDown: "m7 10 5 5 5-5",
   plus: "M12 5v14M5 12h14", close: "m6 6 12 12M18 6 6 18", chevron: "m9 5 7 7-7 7",

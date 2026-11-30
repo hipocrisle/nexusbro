@@ -17,3 +17,5 @@
 .downloads-status:focus-visible{outline:2px solid var(--akcent,#5b9ee8);outline-offset:1px}
 .downloads-status b{font-weight:600}
 .downloads-status i{font-style:normal;color:var(--tiho,#8fa0c0)}
+
+.navigaciya .downloads-status{width:auto;min-width:30px;height:30px;flex-shrink:0;white-space:nowrap}
