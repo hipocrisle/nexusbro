@@ -19,6 +19,8 @@ struct Grant {
     generation: u64,
     fixture: bool,
     resources:ResourceCounts,
+    network:crate::youtube_media_network_facts::Facts,
+    network_identity:[u8;4],
     document_frame:Option<String>,
     document: String,
     config: Option<zeroize::Zeroizing<String>>,
@@ -58,6 +60,8 @@ impl PlayerDocuments {
                 generation,
                 fixture:false,
                 resources:ResourceCounts::default(),
+                network:crate::youtube_media_network_facts::Facts::default(),
+                network_identity:[0;4],
                 document_frame:None,
                 document: document.clone(),
                 config: None,
@@ -441,8 +445,8 @@ pub fn poll_probes() {
         probes.borrow_mut().retain_mut(|(tab,browser,sender,probe)|{
             let Some(result)=probe.poll() else{return true;};
             let data=match result {
-                Ok(state)=>serde_json::json!({"tip":"youtube-state","id":tab,"state":state,"resources":resource_counts(*browser)}),
-                Err(code)=>serde_json::json!({"tip":"youtube-state","id":tab,"error":"Состояние плеера недоступно","code":code,"resources":resource_counts(*browser)}),
+                Ok(state)=>serde_json::json!({"tip":"youtube-state","id":tab,"state":state,"resources":resource_counts(*browser),"media_network":network_counts(*browser)}),
+                Err(code)=>serde_json::json!({"tip":"youtube-state","id":tab,"error":"Состояние плеера недоступно","code":code,"resources":resource_counts(*browser),"media_network":network_counts(*browser)}),
             };
             let _=sender.send(crate::cef_vkladki::Sobytie::Sluzhebnoe(data));
             false
@@ -643,4 +647,36 @@ pub fn privacy_media_headers(browser:i32,frame:&str,operation:u64,request_url:&s
 
 pub fn privacy_media_url(browser:i32,frame:&str,operation:u64,request_url:&str)->bool{
     privacy_media_headers(browser,frame,operation,request_url).is_some()
+}
+
+// Numeric, per-operation facts only. Request URLs are compared transiently
+// against the existing native media grant and are never retained here.
+pub fn record_media_response(browser:i32,frame:&str,operation:u64,request_url:&str,status:i32,mime:&str,origin:&str,referrer:&str,user_agent:&str) {
+    use crate::youtube_media_network_facts::Track;
+    let Ok(mut grants)=documents().0.lock() else{return;};
+    let Some(grant)=grants.get_mut(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame)) else{return;};
+    let track_and_ua=grant.media.as_ref().and_then(|media|media.formats.iter().find(|f|f.url.as_str()==request_url)).and_then(|f|{
+        let ua=f.headers.iter().find(|(name,_)|*name=="user-agent").map(|(_,value)|u8::from(value==user_agent)).unwrap_or(2);
+        let track=if f.kind==crate::youtube_light_extract::MediaKind::AudioOnly {Some(Track::Audio)}
+            else {match f.vcodec.as_deref(){Some(c) if c=="av1"||c.starts_with("av01")=>Some(Track::Av1),Some(c) if c.starts_with("vp9")||c.starts_with("vp09")=>Some(Track::Vp9),_=>None}};
+        track.map(|track|(track,ua))
+    });
+    if let Some((track,ua))=track_and_ua {
+        if grant.network.record_response(track,status,mime) {
+            let role=match track{Track::Vp9=>1,Track::Av1=>2,Track::Audio=>3};
+            let origin=match origin{""=>0,"https://www.youtube.com"=>1,"nb-lite://player"=>2,"null"=>3,_=>4};
+            let referrer=if referrer.is_empty(){0}else if referrer=="https://www.youtube.com/"{1}else if referrer.starts_with("https://www.youtube.com/watch?v="){2}else if referrer.starts_with("nb-lite://player/"){3}else{4};
+            grant.network_identity=[role,ua,origin,referrer];
+        }
+    }
+}
+pub fn record_media_refusal(browser:i32,frame:&str,operation:u64,reason:u8) {
+    let Ok(mut grants)=documents().0.lock() else{return;};
+    if let Some(grant)=grants.get_mut(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame)) {grant.network.record_refusal(reason);}
+}
+fn network_counts(browser:i32)->serde_json::Value {
+    documents().0.lock().ok().and_then(|all|all.get(&browser).map(|g|{
+        let s=g.network.snapshot();
+        serde_json::json!({"vp9_status":s.vp9_status,"av1_status":s.av1_status,"audio_status":s.audio_status,"vp9_mime":s.vp9_mime,"av1_mime":s.av1_mime,"audio_mime":s.audio_mime,"refused":s.refused,"last_refusal":s.last_refusal,"process_unbound_refused":crate::cef_youtube_privacy::unbound_refusals(),"last_track":g.network_identity[0],"transport_ua_match":g.network_identity[1],"origin_class":g.network_identity[2],"referrer_class":g.network_identity[3]})
+    })).unwrap_or(serde_json::Value::Null)
 }

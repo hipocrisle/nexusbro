@@ -274,6 +274,14 @@ pub fn vklyuchena() -> bool {
 wrap_resource_request_handler! {
     struct ResursStranicy { privacy:crate::cef_youtube_privacy::Scope, id: u64, navigaciya: bool, tx:Sender<Sobytie>,privatnaya:bool }
     impl ResourceRequestHandler {
+        fn on_resource_redirect(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,response:Option<&mut Response>,_new_url:Option<&mut CefString>) {
+            crate::cef_youtube_privacy::observe_response(&self.privacy,browser.as_deref(),frame.as_deref(),request.as_deref(),response.as_deref());
+        }
+        fn on_resource_response(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,response:Option<&mut Response>)->i32 {
+            crate::cef_youtube_privacy::observe_response(&self.privacy,browser.as_deref(),frame.as_deref(),request.as_deref(),response.as_deref());
+            0
+        }
+
         fn on_before_resource_load(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
             request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue {
             if crate::cef_youtube_privacy::before_resource(&self.privacy,_browser.as_deref(),_frame.as_deref(),request.as_deref())==ReturnValue::CANCEL{return ReturnValue::CANCEL;}

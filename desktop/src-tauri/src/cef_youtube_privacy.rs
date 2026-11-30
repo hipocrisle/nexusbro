@@ -71,17 +71,19 @@ fn transport_header(name: &str) -> bool {
 }
 /// Invoke BEFORE route/ad-block admission. CONTINUE only means this privacy
 /// guard permits proceeding; it never overrides the existing route gate.
-pub fn before_resource(
+fn before_resource_impl(
     scope: &Scope,
     browser: Option<&Browser>,
     frame: Option<&Frame>,
     request: Option<&Request>,
+    reason: &mut u8,
 ) -> ReturnValue {
+    let mut refused = |code| { *reason = code; ReturnValue::CANCEL };
     if matches!(&scope.0, Kind::Normal) {
         return ReturnValue::CONTINUE;
     }
     let Some(request) = request else {
-        return ReturnValue::CANCEL;
+        return refused(2);
     };
     let url = Zeroizing::new(CefString::from(&request.url()).to_string());
     // These public resources have their own nonce/browser/main-frame factory.
@@ -94,25 +96,25 @@ pub fn before_resource(
         operation,
     } = &scope.0
     else {
-        return ReturnValue::CANCEL;
+        return refused(1);
     };
     let Some((browser, frame, document)) = native_identity(browser, frame) else {
-        return ReturnValue::CANCEL;
+        return refused(3);
     };
     if browser != *expected
         || frame != *expected_frame
         || crate::cef_youtube::privacy_binding(browser, &frame, &document) != Some(*operation)
-        || request.is_read_only() != 0
     {
-        return ReturnValue::CANCEL;
+        return refused(4);
     }
+    if request.is_read_only() != 0 { return refused(15); }
     let Some(media_headers) = crate::cef_youtube::privacy_media_headers(browser, &frame, *operation, &url) else {
-        return ReturnValue::CANCEL;
+        return refused(5);
     };
     let flags = anonymous_flags(request.flags());
     request.set_flags(flags);
     if request.flags() != flags {
-        return ReturnValue::CANCEL;
+        return refused(6);
     }
     let mut original = CefStringMultimap::new();
     request.header_map(Some(&mut original));
@@ -125,7 +127,7 @@ pub fn before_resource(
             count += 1;
             bytes += name.len() + value.len();
             if count > 128 || bytes > 65536 {
-                return ReturnValue::CANCEL;
+                return refused(7);
             }
             if (transport_header(&name) && media_headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(&name)))
                 || secret_header(&name)
@@ -135,15 +137,15 @@ pub fn before_resource(
                 continue;
             }
             if !clean.append(&name, &value) {
-                return ReturnValue::CANCEL;
+                return refused(8);
             }
         }
     }
     for (name, value) in media_headers.iter().filter(|(name, _)| transport_header(name)) {
-        if !clean.append(name, value) { return ReturnValue::CANCEL; }
+        if !clean.append(name, value) { return refused(8); }
     }
     if !clean.append("Cache-Control", "no-store") || !clean.append("Pragma", "no-cache") {
-        return ReturnValue::CANCEL;
+        return refused(8);
     }
     request.set_header_map(Some(&mut clean));
     // CEF removes Referer from HeaderMap; it has a separate, validated API.
@@ -151,18 +153,18 @@ pub fn before_resource(
     if let Some((_, referrer)) = media_headers.iter().find(|(name, _)| *name == "referer") {
         request.set_referrer(Some(&CefString::from(referrer)), ReferrerPolicy::CLEAR_REFERRER_ON_TRANSITION_FROM_SECURE_TO_INSECURE);
         let actual = Zeroizing::new(CefString::from(&request.referrer_url()).to_string());
-        if actual.as_str() != referrer { return ReturnValue::CANCEL; }
+        if actual.as_str() != referrer { return refused(9); }
     }
     for (name, value) in media_headers.iter().filter(|(name, _)| transport_header(name)) {
         let actual = Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string());
-        if actual.as_str() != value { return ReturnValue::CANCEL; }
+        if actual.as_str() != value { return refused(10); }
     }
     for name in ["Cookie", "Authorization", "Proxy-Authorization"] {
         let value = Zeroizing::new(
             CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string(),
         );
         if !value.is_empty() {
-            return ReturnValue::CANCEL;
+            return refused(11);
         }
     }
     if CefString::from(&request.header_by_name(Some(&CefString::from("Cache-Control")))).to_string()
@@ -170,10 +172,10 @@ pub fn before_resource(
         || CefString::from(&request.header_by_name(Some(&CefString::from("Pragma")))).to_string()
             != "no-cache"
     {
-        return ReturnValue::CANCEL;
+        return refused(12);
     }
     if crate::cef_youtube::privacy_binding(browser, &frame, &document) != Some(*operation) {
-        return ReturnValue::CANCEL;
+        return refused(13);
     }
     ReturnValue::CONTINUE
 }
@@ -214,4 +216,41 @@ mod tests {
         assert!(secret_header("Proxy-Authorization"));
         assert!(!secret_header("Range"));
     }
+}
+
+static UNBOUND_REFUSALS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn unbound_refusals()->u32 { UNBOUND_REFUSALS.load(std::sync::atomic::Ordering::Relaxed) }
+/// A diagnostic only: never authorizes, redirects or changes a request.
+pub fn note_refusal(scope:&Scope,browser:Option<&Browser>,frame:Option<&Frame>,reason:u8) {
+    match &scope.0 {
+        Kind::Normal=>{},
+        Kind::Player{browser,frame,operation}=>crate::cef_youtube::record_media_refusal(*browser,frame,*operation,reason),
+        Kind::Blocked=>{
+            if let Some((browser,frame,document))=native_identity(browser,frame) {
+                if let Some(operation)=crate::cef_youtube::privacy_binding(browser,&frame,&document) {
+                    crate::cef_youtube::record_media_refusal(browser,&frame,operation,reason);
+                    return;
+                }
+            }
+            let _=UNBOUND_REFUSALS.fetch_update(std::sync::atomic::Ordering::Relaxed,std::sync::atomic::Ordering::Relaxed,|value|Some(value.saturating_add(1).min(10000)));
+        }
+    }
+}
+pub fn before_resource(scope:&Scope,browser:Option<&Browser>,frame:Option<&Frame>,request:Option<&Request>)->ReturnValue {
+    let mut reason=0;
+    let result=before_resource_impl(scope,browser,frame,request,&mut reason);
+    if result==ReturnValue::CANCEL {note_refusal(scope,browser,frame,reason);}
+    result
+}
+/// Called for ordinary responses AND redirects; no response/request mutation.
+pub fn observe_response(scope:&Scope,browser:Option<&Browser>,frame:Option<&Frame>,request:Option<&Request>,response:Option<&Response>) {
+    let Kind::Player{browser:expected,frame:expected_frame,operation}=&scope.0 else{return;};
+    let (Some(request),Some(response),Some((browser,frame,document)))=(request,response,native_identity(browser,frame)) else{return;};
+    if browser!=*expected||frame!=*expected_frame||crate::cef_youtube::privacy_binding(browser,&frame,&document)!=Some(*operation) {return;}
+    let url=Zeroizing::new(CefString::from(&request.url()).to_string());
+    let mime=CefString::from(&response.mime_type()).to_string();
+    let origin=Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from("Origin")))).to_string());
+    let referrer=Zeroizing::new(CefString::from(&request.referrer_url()).to_string());
+    let user_agent=Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from("User-Agent")))).to_string());
+    crate::cef_youtube::record_media_response(browser,&frame,*operation,&url,response.status(),&mime,&origin,&referrer,&user_agent);
 }
