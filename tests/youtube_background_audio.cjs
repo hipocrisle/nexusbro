@@ -7,9 +7,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../desktop/src-tauri/src/youtube_player/player.js'), 'utf8');
-function fixture(separate = true) {
+function fixture(separate = true, qualities = null) {
   class Element {
     constructor() { const classes = new Set(); this.classList = {add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)}; this.events = new Map(); this.paused = true; this.readyState = 4; this.currentTime = 12; this.duration = 120; this.options = []; this.value = ''; this.volume = 1; this.playCalls = 0; }
+    get selectedIndex() { return this.options.findIndex(o => o.value === this.value); }
     addEventListener(name, callback, options) {
       const entries = this.events.get(name) || []; entries.push({callback, once: options?.once}); this.events.set(name, entries);
     }
@@ -28,8 +29,12 @@ function fixture(separate = true) {
   const window = new Element(); let timers = 0, now = 0; const intervals = new Map();
   vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}}, setInterval(callback) { timers++; intervals.set(timers,callback); return timers; }, clearInterval(id) { intervals.delete(id); }, Date: class extends Date { static now() { return now; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
   const video = document.getElementById('video'), audio = document.getElementById('audio');
-  assert.equal(window.NB_LIGHT.configure({title: 'Fixture', video: 'https://fixture.googlevideo.com/videoplayback?video', ...(separate ? {audio: 'https://fixture.googlevideo.com/videoplayback?audio'} : {})}), true);
-  return {video, audio, player: window.NB_LIGHT,
+  const config = {title: 'Fixture', video: qualities ? qualities[0].url : 'https://fixture.googlevideo.com/videoplayback?video', ...(separate ? {audio: 'https://fixture.googlevideo.com/videoplayback?audio'} : {}), ...(qualities ? {qualities} : {})};
+  assert.equal(window.NB_LIGHT.configure(config), true);
+  const quality = document.getElementById('quality');
+  const chosen = quality.options.find(o => o.selected); if (chosen) quality.value = chosen.value;
+  return {video, audio, quality, player: window.NB_LIGHT,
+    select(id) { quality.value = id; quality.emit('change'); },
     fullscreen(on) { document.fullscreenElement=on?document.getElementById('player'):null;document.emit('fullscreenchange'); },
     controlsVisible() { return document.getElementById('player').classList.contains('controls-visible'); },
     pointerMove() { document.emit('pointermove'); },
@@ -101,4 +106,117 @@ test('media failure snapshot reports bounded codes without private error text', 
   assert.equal(state.video_error,4);assert.equal(state.audio_error,2);
   assert.equal(state.video_network,3);assert.equal(state.video_ready,0);
   assert.equal(JSON.stringify(state).includes('private'),false);
+});
+
+// Bounded same-height codec fallback. Fake elements only: these tests prove
+// controller logic, never native playback or a real VP9/AV1 fix.
+const QUALITIES = [
+  {id:'v1080', label:'1080p', url:'https://fixture.googlevideo.com/videoplayback?v1080', height:1080, fps:60, codec:'vp9'},
+  {id:'a1080', label:'1080p · AV1', url:'https://fixture.googlevideo.com/videoplayback?a1080', height:1080, fps:60, codec:'av1'},
+  {id:'v720', label:'720p', url:'https://fixture.googlevideo.com/videoplayback?v720', height:720, fps:60, codec:'vp9'},
+  {id:'a720', label:'720p · AV1', url:'https://fixture.googlevideo.com/videoplayback?a720', height:720, fps:60, codec:'av1'},
+];
+const TERMINAL = 'Не удалось воспроизвести видео. Можно открыть обычный YouTube.';
+
+test('video error switches once to the same-height alternate codec and resumes with a persistent status', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  assert.equal(f.video.paused, false);
+  f.video.currentTime = 33; f.audio.currentTime = 33;
+  f.video.error = {code:4, message:'private signed URL'};
+  f.video.emit('error');
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.quality.selectedIndex, 1);
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?a1080');
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
+  f.video.error = null;
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.video.currentTime, 33); assert.equal(f.audio.currentTime, 33);
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
+});
+
+test('a second failure after the fallback stops with the existing error, no pingpong', async () => {
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a1080');
+  f.video.emit('loadedmetadata'); await settle();
+  f.video.error = {code:3}; f.video.emit('error');
+  assert.equal(f.status(), TERMINAL);
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?a1080');
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+});
+
+test('audio errors and aborted video never fall back', () => {
+  const f = fixture(true, QUALITIES);
+  f.audio.error = {code:2}; f.audio.emit('error');
+  assert.equal(f.status(), TERMINAL);
+  assert.equal(f.quality.value, 'v1080');
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?v1080');
+  const g = fixture(true, QUALITIES);
+  g.video.error = {code:1}; g.video.emit('error');
+  assert.equal(g.status(), TERMINAL);
+  assert.equal(g.quality.value, 'v1080');
+});
+
+test('no same-height candidate or invalid metadata keeps the existing error behavior', () => {
+  const noAlt = fixture(true, [QUALITIES[0], QUALITIES[3]]);
+  noAlt.video.error = {code:4}; noAlt.video.emit('error');
+  assert.equal(noAlt.status(), TERMINAL); assert.equal(noAlt.quality.value, 'v1080');
+  const badFps = fixture(true, [QUALITIES[0], {...QUALITIES[1], fps:'60'}]);
+  badFps.video.error = {code:4}; badFps.video.emit('error');
+  assert.equal(badFps.status(), TERMINAL); assert.equal(badFps.quality.value, 'v1080');
+  const noCodec = fixture(true, [QUALITIES[0], {id:'x', label:'x', url:'https://fixture.googlevideo.com/videoplayback?x', height:1080, fps:60}]);
+  noCodec.video.error = {code:4}; noCodec.video.emit('error');
+  assert.equal(noCodec.status(), TERMINAL); assert.equal(noCodec.quality.value, 'v1080');
+});
+
+test('alternate choice prefers the closest fps at the same height and the lower fps on a tie', () => {
+  const same = fixture(true, [QUALITIES[0],
+    {...QUALITIES[1], id:'a30', url:'https://fixture.googlevideo.com/videoplayback?a30', fps:30},
+    QUALITIES[1]]);
+  same.video.error = {code:4}; same.video.emit('error');
+  assert.equal(same.quality.value, 'a1080');
+  const tie = fixture(true, [{...QUALITIES[0], fps:48},
+    {...QUALITIES[1], id:'a66', url:'https://fixture.googlevideo.com/videoplayback?a66', fps:66},
+    {...QUALITIES[1], id:'a30', url:'https://fixture.googlevideo.com/videoplayback?a30', fps:30}]);
+  tie.video.error = {code:4}; tie.video.emit('error');
+  assert.equal(tie.quality.value, 'a30');
+});
+
+test('stale pending switch never resumes after dispose or manual change; manual change resets the allowance', async () => {
+  const disposed = fixture(true, QUALITIES);
+  disposed.click(); await settle();
+  disposed.video.error = {code:4}; disposed.video.emit('error');
+  disposed.player.dispose();
+  const calls = disposed.video.playCalls;
+  disposed.video.emit('loadedmetadata'); await settle();
+  assert.equal(disposed.video.playCalls, calls);
+  assert.equal(disposed.video.paused, true);
+  const f = fixture(true, QUALITIES);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  f.select('v720');
+  f.video.error = null;
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  assert.equal(f.status(), 'Готово к воспроизведению');
+  assert.equal(f.quality.value, 'v720');
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a720');
+  assert.equal(f.status(), 'Совместимый поток · 720p');
+});
+
+test('initial preload failure may select the alternative but never autoplays', async () => {
+  const f = fixture(true, QUALITIES);
+  f.video.error = {code:3}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
+  f.video.error = null;
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  assert.equal(f.video.playCalls, 0);
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
 });

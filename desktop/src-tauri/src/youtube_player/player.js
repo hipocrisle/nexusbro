@@ -44,6 +44,11 @@
   let segments = [];
   let configured = false, disposed = false, intended = false, separate = false;
   let epoch = 0, syncing = false, duration = 0, timer = null;
+  // Optional backend-admitted per-quality metadata (height/fps/codec) enables
+  // ONE bounded same-height codec fallback. Invalid or missing metadata only
+  // disables the fallback; it never widens URL authority.
+  const qualityMeta = new Map();
+  let fallbackUsed = false, stickyStatus = '';
   let controlsUntil = 0;
   function showFullscreenControls() {
     if (document.fullscreenElement !== player) return;
@@ -72,6 +77,52 @@
   const bufferReady = () => activeMedia().every(m => m.readyState >= 3);
   function pause() { ++epoch; intended = false; syncing = false; clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
   function error() { if (disposed) return; pause(); setStatus('Не удалось воспроизвести видео. Можно открыть обычный YouTube.'); }
+  // ONE alternate-codec attempt at the SAME height (never another resolution):
+  // closest fps wins, lower fps wins a tie. Only backend-validated metadata
+  // and the already admitted config URLs are used.
+  function alternateCodec(currentId) {
+    const current = qualityMeta.get(currentId);
+    if (!current) return null;
+    const want = current.codec === 'vp9' ? 'av1' : 'vp9';
+    let best = null;
+    for (const [id, meta] of qualityMeta) {
+      if (id === currentId || meta.codec !== want || meta.height !== current.height || !qualities.has(id)) continue;
+      if (!best) { best = {id, ...meta}; continue; }
+      const distance = Math.abs(meta.fps - current.fps), bestDistance = Math.abs(best.fps - current.fps);
+      if (distance < bestDistance || (distance === bestDistance && meta.fps < best.fps)) best = {id, ...meta};
+    }
+    return best;
+  }
+  function switchSource(id, resume, announce) {
+    const next = qualities.get(id); if (!next || disposed) return;
+    const position = separate ? audio.currentTime : video.currentTime;
+    pause(); const change = epoch; video.src = next;
+    setStatus(announce);
+    video.addEventListener('loadedmetadata', () => {
+      // A stale switch (user pause/dispose/manual change bumped the epoch)
+      // must never resume playback.
+      if (disposed || epoch !== change) return;
+      const t = Math.min(position, Number.isFinite(video.duration) ? video.duration : position);
+      video.currentTime = t; if (separate) audio.currentTime = t;
+      if (resume) void play(); else setStatus(stickyStatus || 'Готово к воспроизведению');
+    }, {once:true});
+    video.load();
+  }
+  function videoFailed() {
+    if (disposed) return;
+    const code = video.error ? video.error.code : 0;
+    if (!fallbackUsed && (code === 2 || code === 3 || code === 4)) {
+      const alt = alternateCodec(quality.value);
+      if (alt) {
+        fallbackUsed = true;
+        stickyStatus = 'Совместимый поток · ' + alt.height + 'p';
+        quality.value = alt.id;
+        switchSource(alt.id, intended, stickyStatus);
+        return;
+      }
+    }
+    error();
+  }
   function align() {
     // Chromium may suspend muted hidden video while audio keeps playing.
     // Seeking that suspended element repeatedly defeats the native saving.
@@ -89,15 +140,15 @@
       align(); await Promise.all(activeMedia().map(m => m.play()));
       if (run !== epoch) return;
       if (disposed || !intended) { media().forEach(m => m.pause()); return; }
-      button.textContent = 'Пауза'; setStatus(''); tick(false);
-    } catch (_) { if (run === epoch && intended && !syncing) error(); }
+      button.textContent = 'Пауза'; setStatus(stickyStatus); tick(false);
+    } catch (_) { if (run === epoch && intended && !syncing) videoFailed(); }
   }
   function sourcesClear() {
     for (const m of [video, audio]) { m.pause(); m.removeAttribute('src'); m.load(); }
   }
   function dispose() {
     disposed = true; ++epoch; pause(); sourcesClear();
-    restoreClear(); qualities.clear(); segments = []; captionsClear();
+    restoreClear(); qualities.clear(); qualityMeta.clear(); segments = []; captionsClear();
     clearInterval(timer); button.disabled = true; quality.disabled = true; captions.disabled = true;
     downloadVideo.disabled = true; downloadAudio.disabled = true; downloadCancel.hidden = true;
     setStatus('Плеер остановлен. Обновите вкладку, чтобы продолжить просмотр.');
@@ -109,17 +160,10 @@
     video.currentTime = t; if (separate) audio.currentTime = t; tick(false);
   });
   quality.addEventListener('change', () => {
-    const next = qualities.get(quality.value); if (!next || disposed) return;
-    const resume = intended, position = separate ? audio.currentTime : video.currentTime;
-    pause(); const change = epoch; video.src = next;
-    setStatus('Смена качества…');
-    video.addEventListener('loadedmetadata', () => {
-      if (disposed || epoch !== change) return;
-      const t = Math.min(position, Number.isFinite(video.duration) ? video.duration : position);
-      video.currentTime = t; if (separate) audio.currentTime = t;
-      if (resume) void play(); else setStatus('Готово к воспроизведению');
-    }, {once:true});
-    video.load();
+    // An explicit user selection is the only mid-session reset of the single
+    // fallback allowance besides configure().
+    fallbackUsed = false; stickyStatus = '';
+    switchSource(quality.value, intended, 'Смена качества…');
   });
   document.getElementById('volume').addEventListener('input', event => {
     const v = Math.min(1, Math.max(0, Number(event.target.value)));
@@ -129,7 +173,10 @@
     const p = document.fullscreenElement ? document.exitFullscreen() : document.getElementById('player').requestFullscreen();
     p?.catch(() => setStatus('Полноэкранный режим недоступен'));
   });
-  for (const m of [video, audio]) m.addEventListener('error', error);
+  // Only a video-element failure may try the alternate codec; an audio error
+  // or an aborted (code 1) never does.
+  video.addEventListener('error', videoFailed);
+  audio.addEventListener('error', error);
   for (const m of [video, audio]) m.addEventListener('ended', () => { pause(); setStatus('Просмотр завершён'); });
   // Pause both clocks during a buffer stall; resume only the user's play intent.
   for (const m of [video, audio]) {
@@ -201,10 +248,16 @@
       for (const item of config.qualities || []) {
         if (qualities.has(item.id)) continue;
         qualities.set(item.id, item.url);
+        if (Number.isInteger(item.height) && item.height >= 1 && item.height <= 16384
+            && typeof item.fps === 'number' && Number.isFinite(item.fps) && item.fps >= 0 && item.fps <= 240
+            && (item.codec === 'vp9' || item.codec === 'av1')) {
+          qualityMeta.set(item.id, {height: item.height, fps: item.fps, codec: item.codec});
+        }
         const option = document.createElement('option'); option.value = item.id; option.textContent = item.label.slice(0,80);
         option.selected = item.url === config.video; quality.append(option);
       }
       quality.hidden = qualities.size < 2;
+      fallbackUsed = false; stickyStatus = '';
       document.getElementById('title').textContent = config.title.slice(0, 512);
       document.title = config.title.slice(0, 512) + ' — Лёгкий YouTube';
       let restored = false;
