@@ -329,6 +329,7 @@ def main():
         session = wait_for(
             lambda: (lambda s: s if any(t.get('id') == s.get('aktivnaya')
                                         and t.get('browser_id', 0) > 0
+                                        and not t.get('zagruzka')
                                         and not t.get('route_pending')
                                         for t in s['vkladki']) else None)(
                 rows(client, SUPER)),
