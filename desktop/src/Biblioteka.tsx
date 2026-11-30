@@ -32,6 +32,26 @@ export default function Biblioteka({superId,superName}:{superId:string|null;supe
  const input=useRef<HTMLInputElement>(null);
  const current=useRef<Razdel|null>(null),request=useRef(0),opening=useRef(0),inflight=useRef<number|null>(null);
  const [loading,setLoading]=useState(false),[removing,setRemoving]=useState<string|null>(null);
+ const [indicator,setIndicator]=useState<{count:number;percent:number|null}>({count:0,percent:null});
+ // Компактный индикатор текущих загрузок вне библиотеки: читает только
+ // реальный backend-список (никакого выдуманного прогресса) и молчит при
+ // ошибках — их показывает открытая библиотека. Приватные загрузки дают
+ // только число/процент, без имён и адресов.
+ useEffect(()=>{let alive=true;
+  const probe=async()=>{
+   if(document.visibilityState!=='visible')return;
+   try{
+    const rows=await invoke<Download[]>('zagruzki_spisok');
+    if(!alive)return;
+    const active=rows.filter(downloadActive);
+    const known=active.filter(d=>d.total>0&&d.percent>=0);
+    setIndicator({count:active.length,percent:known.length?Math.round(known.reduce((sum,d)=>sum+d.percent,0)/known.length):null});
+   }catch{/* открытая библиотека покажет ошибку */}
+  };
+  void probe();
+  const timer=setInterval(()=>void probe(),2000);
+  return()=>{alive=false;clearInterval(timer);};
+ },[]);
  function select(section:Razdel){opening.current++;if(current.current===section){setQuery('');return;}current.current=section;request.current++;inflight.current=null;setItems([]);setDownloads([]);setQuery('');setError('');setInfo('');setImportOpen(false);setLoading(true);setRemoving(null);setOpen(section);}
  async function show(section:Razdel){
   if(!Object.prototype.hasOwnProperty.call(titles,section)||!claimModal("library",".library-panel,.clear-data-panel",{replacePending:true}))return;
@@ -85,7 +105,7 @@ export default function Biblioteka({superId,superName}:{superId:string|null;supe
   finally{if(current.current==='zagruzki')setRemoving(null);}
  }
  async function downloadAction(d:Download,action:string){try{await invoke('zagruzka_deystvie',{superId:d.super_id,id:d.id,action});await refresh();}catch(e){setError(String(e));}}
- return <>
+ return <>  {!open&&indicator.count>0&&<button type="button" className="downloads-indicator" title="Текущие загрузки" aria-label={`Текущие загрузки: ${indicator.count}`} onClick={()=>void show('zagruzki')}><span aria-hidden="true">↓</span> {indicator.count}{indicator.percent!==null?` · ${indicator.percent}%`:'…'}</button>}
   {clearOpen&&<ClearBrowsingData superId={superId} superName={superName} onClose={()=>void closeClear()}/>}
 
   {open&&<div className="zatemnenie" onClick={()=>void close()}><section className="dialog library-panel" role="dialog" aria-label={titles[open]} onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape')void close();}}>

@@ -55,17 +55,51 @@ fn zapisat(m:&HashMap<String,Zapis>){
     let items:Vec<_>=m.values().filter(|i|!i.privatnaya).collect();let path=put();if let Some(p)=path.parent(){let _=std::fs::create_dir_all(p);}let tmp=path.with_extension("tmp");
     if let Ok(b)=serde_json::to_vec(&items){if std::fs::write(&tmp,b).is_ok(){let _=std::fs::rename(tmp,path);}}
 }
-pub fn obnovit(super_id:&str,data:&Value){
-    let mut data=data.clone();let Some(dl)=data["download_id"].as_u64()else{return};let Some(pid)=data["engine_pid"].as_u64()else{return};
+/// Чистая часть obnovit: подготовка идентичности и десериализация события
+/// on_download_updated. CEF может очистить suggested_file_name после
+/// завершения — фактическое имя сохранённого файла имеет приоритет.
+fn parse_zapis(super_id:&str,data:&Value)->Option<Zapis>{
+    let mut data=data.clone();
+    let dl=data["download_id"].as_u64()?;let pid=data["engine_pid"].as_u64()?;
     data["super_id"]=json!(super_id);data["id"]=json!(format!("{super_id}:{pid}:{dl}"));
-    if let Ok(mut item)=serde_json::from_value::<Zapis>(data){
+    let mut item=serde_json::from_value::<Zapis>(data).ok()?;
+    if let Some(name)=std::path::Path::new(&item.path).file_name().filter(|s|!s.is_empty()){
+        item.name=name.to_string_lossy().into_owned();
+    }
+    Some(item)
+}
+pub fn obnovit(super_id:&str,data:&Value){
+    if let Some(mut item)=parse_zapis(super_id,data){
         let mut m=spisok().lock().unwrap();
-        // CEF может очистить suggested_file_name после завершения. Показываем
-        // фактическое имя сохранённого файла, затем прежнее известное имя.
-        if let Some(name)=std::path::Path::new(&item.path).file_name().filter(|s|!s.is_empty()){
-            item.name=name.to_string_lossy().into_owned();
-        }else if item.name.is_empty(){item.name=m.get(&item.id).map(|old|old.name.clone()).unwrap_or_default();}
+        if item.name.is_empty(){item.name=m.get(&item.id).map(|old|old.name.clone()).unwrap_or_default();}
         let persist=!m.contains_key(&item.id)||!["Загружается","Приостановлена"].contains(&item.status.as_str());m.insert(item.id.clone(),item);if persist{zapisat(&m);}
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn event()->Value{json!({"tip":"download","tab_id":1,"download_id":7,"engine_pid":42,"name":"a.bin","url":"https://example.test/a","path":"/tmp/a.bin","percent":35,"received":350,"total":1000,"speed":50,"status":"Загружается","privatnaya":false})}
+    #[test]
+    fn full_download_event_deserializes_with_stable_identity(){
+        let z=parse_zapis("s1",&event()).unwrap();
+        assert_eq!(z.id,"s1:42:7");assert_eq!(z.percent,35);assert_eq!(z.status,"Загружается");assert_eq!(z.name,"a.bin");
+    }
+    #[test]
+    fn save_as_event_with_unknown_total_deserializes(){
+        let mut e=event();e["percent"]=json!(-1);e["total"]=json!(-1);
+        let z=parse_zapis("s1",&e).unwrap();assert_eq!(z.percent,-1);assert_eq!(z.total,-1);
+    }
+    #[test]
+    fn finished_event_with_cleared_name_uses_saved_file_name(){
+        let mut e=event();e["name"]=json!("");e["status"]=json!("Готово");
+        assert_eq!(parse_zapis("s1",&e).unwrap().name,"a.bin");
+    }
+    #[test]
+    fn event_without_required_fields_is_rejected(){
+        for field in ["download_id","engine_pid","status","percent"]{
+            let mut e=event();e.as_object_mut().unwrap().remove(field);
+            assert!(parse_zapis("s1",&e).is_none(),"{field}");
+        }
     }
 }
 pub fn ochistit_privatnye(super_id:&str){let mut m=spisok().lock().unwrap();m.retain(|_,i|!(i.privatnaya&&i.super_id==super_id));}
