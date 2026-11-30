@@ -718,6 +718,24 @@ def clean_output(directory):
     return not any(p.name.startswith('.nexusbro-download-') or p.name.endswith('.part') for p in directory.iterdir())
 
 
+# The controlled fixture in cef_youtube.rs declares these validated
+# extractor headers; the native reqwest downloader applies them to every
+# ranged request (youtube_light_download.rs), so since 5c81aea its requests
+# CARRY this User-Agent instead of none. Chromium media fetches may carry
+# the same UA (playback transport override) but always send Fetch Metadata
+# headers, which reqwest never does - that is the discriminator now.
+FIXTURE_DOWNLOADER_UA='NexusBro-Playback-Fixture/1'
+
+
+def native_downloader_request(get_header):
+    """True only for the fixture's native downloader: no Chromium Fetch
+    Metadata marker and either no User-Agent at all or exactly the
+    validated fixture UA. The witness is not weakened: any Chromium marker
+    or foreign UA keeps the request excluded."""
+    ua=get_header('User-Agent')
+    return (not ua or ua==FIXTURE_DOWNLOADER_UA) and not get_header('Sec-Fetch-Dest')
+
+
 def run(args):
     require(os.environ.get('GITHUB_ACTIONS')=='true','Disposable GHA runner required')
     out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
@@ -729,10 +747,11 @@ def run(args):
         thumb=certificates(root/'tls');trust=Trust(root,root/'tls'/'ca.crt',thumb);trust.install()
         fixture=Fixture(root/'tls'/'server.crt',root/'tls'/'server.key',Path(args.video_webm),Path(args.audio_webm))
         # Instrument this owned HTTP fixture, not production code: distinguish
-        # the fixture's anonymous native downloader from Chromium's UA requests.
+        # the fixture's native downloader (validated fixture UA or none, never
+        # Fetch Metadata) from Chromium's media requests (always Sec-Fetch-*).
         native=[];origin=fixture.servers[0].RequestHandlerClass;original=origin.do_GET
         def instrument(handler):
-            is_native=not handler.headers.get('User-Agent')
+            is_native=native_downloader_request(handler.headers.get)
             if is_native:
                 track=urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query).get('track',[''])[0]
                 with fixture.lock:native.append({'lane':getattr(handler,'connection_lane','Direct'),'ranged':bool(handler.headers.get('Range')),'track':track if track in ('video','audio') else 'unknown'})
@@ -888,6 +907,16 @@ def run(args):
 def self_test():
     import inspect
     inspect.signature(Fixture).bind(Path("cert"),Path("key"),Path("video"),Path("audio"))
+    def headers(values):
+        lowered={k.lower():v for k,v in values.items()}
+        return lambda name:lowered.get(name.lower())
+    require(native_downloader_request(headers({})),'UA-less native downloader rejected')
+    require(native_downloader_request(headers({'User-Agent':FIXTURE_DOWNLOADER_UA})),'Fixture-UA native downloader rejected')
+    require(native_downloader_request(headers({'user-agent':FIXTURE_DOWNLOADER_UA,'Range':'bytes=0-1'})),'Ranged fixture downloader rejected')
+    require(not native_downloader_request(headers({'User-Agent':FIXTURE_DOWNLOADER_UA,'Sec-Fetch-Dest':'video'})),'Chromium media fetch with fixture UA misclassified')
+    require(not native_downloader_request(headers({'User-Agent':'Mozilla/5.0 (Windows NT 10.0) Chrome/156'})),'Chromium UA misclassified')
+    require(not native_downloader_request(headers({'Sec-Fetch-Dest':'audio'})),'UA-less Chromium fetch misclassified')
+    require(not native_downloader_request(headers({'User-Agent':'curl/8.0'})),'Foreign UA misclassified')
     require(backtabs()==3 and backtabs(audio=True)==2 and backtabs(busy=True)==2,'Shipped physical focus sequence mismatch')
     require(full_native_selection('file.webm',True,0,9),'Full native selection rejected')
     require(full_native_selection('a😀',True,0,3),'UTF16 selection length mismatch')
