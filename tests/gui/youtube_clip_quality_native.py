@@ -129,8 +129,13 @@ def typed(value):
 
 
 BOOL_FIELDS = ('configured', 'playing', 'video_paused', 'audio_paused', 'hidden')
+# video_error/audio_error/video_network/video_ready are OPTIONAL: the P1 probe
+# (Root 4213bc7) emits them as bounded ints; the packaged v27 player does not,
+# and safe_state simply omits absent fields, so both binaries stay readable.
 NUM_FIELDS = ('position', 'audio_position', 'duration', 'decoded', 'dropped',
-              'video_width', 'video_height', 'quality_index', 'quality_count', 'skew')
+              'video_width', 'video_height', 'quality_index', 'quality_count',
+              'skew', 'video_error', 'audio_error', 'video_network',
+              'video_ready')
 
 
 def safe_state(state):
