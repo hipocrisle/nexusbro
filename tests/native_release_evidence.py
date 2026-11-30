@@ -103,6 +103,9 @@ PUBLICATION_ONLY = frozenset({
     'tests/native_release_evidence_test.py',
 })
 PUBLICATION_ONLY_PREFIXES = ('docs/verification/',)
+# Release notes are publication metadata, never app/test surface: only the
+# exact docs/RELEASE-X.Y.Z.md name qualifies, nothing else under docs/.
+RELEASE_NOTES = re.compile(r'docs/RELEASE-[0-9]+\.[0-9]+\.[0-9]+\.md')
 LINUX_EXTRA_IGNORE = frozenset({'tests/gui/windows_physical.py'})
 RUN_ID = re.compile(r'^[1-9][0-9]{0,19}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')
@@ -201,6 +204,7 @@ def _allowed_change(path, platform):
         allowed |= LINUX_EXTRA_IGNORE
     return (path in allowed
             or any(path.startswith(p) for p in PUBLICATION_ONLY_PREFIXES)
+            or RELEASE_NOTES.fullmatch(path) is not None
             or path == '.github/workflows/build.yml')
 
 

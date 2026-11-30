@@ -171,7 +171,15 @@ class NativeEvidenceTest(unittest.TestCase):
     def test_publication_only_and_docs_changes_are_allowed(self):
         run(changed='tests/prepare_release_draft.py\n'
                     'docs/verification/0.2.27/acceptance-state.json\n'
+                    'docs/RELEASE-0.2.28.md\n'
                     '.github/workflows/build.yml\n')
+        for bad in ('docs/RELEASE-0.2.28.md.py\n', 'docs/RELEASE-notes.md\n',
+                    'docs/RELEASE-0.2.28.txt\n', 'docs/RELEASE-0.2.28.mdx\n',
+                    'docs/other.md\n', 'docs/scripts/publish.py\n'):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(EvidenceRejected,
+                                            'unexpected_change_since_evidence'):
+                    run(changed=bad)
 
     def test_producer_build_jobs_are_accepted_when_evidence_is_producer(self):
         result = run(request={'windows': BUILD, 'linux': BUILD})
@@ -237,7 +245,12 @@ class NativeEvidenceTest(unittest.TestCase):
         run(request={'windows': BUILD, 'linux': BUILD},
             producer_changed='tests/prepare_release_draft.py\n'
                              'docs/verification/0.2.28/acceptance-state.json\n'
+                             'docs/RELEASE-0.2.28.md\n'
                              '.github/workflows/build.yml\n')
+        with self.assertRaisesRegex(EvidenceRejected,
+                                    'unexpected_change_since_evidence'):
+            run(request={'windows': BUILD, 'linux': BUILD},
+                producer_changed='docs/RELEASE-0.2.28.md.py\n')
 
     def test_other_run_cannot_pretend_to_be_the_producer(self):
         # A non-producer evidence run whose jobs carry producer-style names
