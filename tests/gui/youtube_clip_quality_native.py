@@ -163,8 +163,9 @@ def main():
                  'listener_missing', min(10, deadline_left()))
         switch_super(client, SUPER)
         session = wait_for(
-            lambda: (lambda s: s if any(t.get('browser_id', 0) > 0
-                                        and not t.get('zagruzka')
+            lambda: (lambda s: s if any(t.get('id') == s.get('aktivnaya')
+                                        and t.get('browser_id', 0) > 0
+                                        and not t.get('route_pending')
                                         for t in s['vkladki']) else None)(
                 rows(client, SUPER)),
             'clip_tab_not_live', min(60, deadline_left()))
