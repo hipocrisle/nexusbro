@@ -1376,7 +1376,14 @@ def run(args):
             # CEF identity, not only a successful HTTP receipt or shell PID.
             from x11_owned_cef_focus import focus_selected_cef,NativeX11
             from resource_soak import kernel_birth
-            report['draft_focus_setup']=focus_selected_cef(client,device,'routes-a')
+            try:
+                report['draft_focus_setup']=focus_selected_cef(client,device,'routes-a')
+            except Exception as error:
+                # Bounded typed candidate facts (roles/geometry only) when the
+                # helper refuses; never titles, paths or raw window data.
+                facts=getattr(error,'candidates',None)
+                if facts is not None:report['draft_focus_candidates']=facts
+                raise
             point=painted_interaction_point(client,offset=(50,30),color=(227,242,253))
             client.mouse(*point)
             def focused_selected_engine():

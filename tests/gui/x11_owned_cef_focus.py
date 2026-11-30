@@ -146,6 +146,16 @@ class NativeX11:
         x.XTranslateCoordinates.restype = ctypes.c_int
         x.XGetWindowAttributes.argtypes = [Display, Window, ctypes.POINTER(_Attributes)]
         x.XGetWindowAttributes.restype = ctypes.c_int
+        x.XInternAtom.argtypes = [Display, ctypes.c_char_p, ctypes.c_int]
+        x.XInternAtom.restype = ctypes.c_ulong
+        x.XGetWindowProperty.argtypes = [Display, Window, ctypes.c_ulong,
+                                         ctypes.c_long, ctypes.c_long, ctypes.c_int,
+                                         ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+                                         ctypes.POINTER(ctypes.c_int),
+                                         ctypes.POINTER(ctypes.c_ulong),
+                                         ctypes.POINTER(ctypes.c_ulong),
+                                         ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte))]
+        x.XGetWindowProperty.restype = ctypes.c_int
         x.XSetInputFocus.argtypes = [Display, Window, ctypes.c_int, ctypes.c_ulong]
         x.XGetInputFocus.argtypes = [Display, ctypes.POINTER(Window), ctypes.POINTER(ctypes.c_int)]
         x.XSync.argtypes = [Display, ctypes.c_int]
@@ -233,7 +243,37 @@ class NativeX11:
             raise FocusBlocked('attributes_failed')
         self._check_error()
         return {'x': dx.value, 'y': dy.value, 'w': w.value, 'h': h.value,
-                'viewable': attrs.map_state == IS_VIEWABLE}
+                'viewable': attrs.map_state == IS_VIEWABLE,
+                'override_redirect': bool(attrs.override_redirect)}
+
+    def is_tooltip(self, xid):
+        """True only for a PROVEN _NET_WM_WINDOW_TYPE_TOOLTIP window. An
+        absent/unreadable type property is NOT a tooltip: the strict shell
+        uniqueness below still sees that window as a candidate."""
+        x = self._x
+        type_atom = x.XInternAtom(self.display, b'_NET_WM_WINDOW_TYPE', 0)
+        tooltip_atom = x.XInternAtom(self.display, b'_NET_WM_WINDOW_TYPE_TOOLTIP', 0)
+        if not type_atom or not tooltip_atom:
+            raise FocusBlocked('window_type_unavailable')
+        actual = ctypes.c_ulong(); fmt = ctypes.c_int()
+        count = ctypes.c_ulong(); after = ctypes.c_ulong()
+        prop = ctypes.POINTER(ctypes.c_ubyte)()
+        # AnyPropertyType (0); the value must come back as XA_ATOM (4) with
+        # 32-bit items - a window may carry several type atoms.
+        status = x.XGetWindowProperty(self.display, xid, type_atom, 0, 16, 0, 0,
+                                      ctypes.byref(actual), ctypes.byref(fmt),
+                                      ctypes.byref(count), ctypes.byref(after),
+                                      ctypes.byref(prop))
+        if status != 0:
+            raise FocusBlocked('window_type_unavailable')
+        try:
+            if actual.value != 4 or fmt.value != 32 or count.value > 16 or not prop:
+                return False
+            atoms = ctypes.cast(prop, ctypes.POINTER(ctypes.c_ulong))
+            return any(atoms[i] == tooltip_atom for i in range(count.value))
+        finally:
+            if prop:
+                x.XFree(ctypes.cast(prop, ctypes.c_void_p))
 
     def pid_of(self, xid):
         r = self._r
@@ -352,6 +392,26 @@ def inspect_tree(display, shell_xid):
         x11.close()
 
 
+def shell_from_candidates(candidates):
+    """Pure shell pick: exactly one viewable owned NON-tooltip candidate.
+    A mapped owned GTK tooltip carries the app name (g_get_prgname) and
+    matches the pid+title search - it is never the shell, so it is excluded
+    by its proven window type. Everything else stays strict: zero or two
+    real shells still refuse, with bounded typed candidate facts attached
+    (roles/geometry/override-redirect only, never titles or paths)."""
+    shells = [c for c in candidates if c.get('tooltip') is not True]
+    if len(shells) == 1:
+        return shells[0]['xid']
+    code = 'shell_window_missing' if not shells else 'shell_window_ambiguous'
+    error = FocusBlocked(code)
+    error.candidates = [{'role': 'tooltip' if c.get('tooltip') is True else 'toplevel',
+                         'w': min(int(c.get('w') or 0), 32768),
+                         'h': min(int(c.get('h') or 0), 32768),
+                         'override_redirect': bool(c.get('override_redirect'))}
+                        for c in candidates[:8]]
+    raise error
+
+
 def focus_selected_cef(client, device, super_id):
     """Bind the selected native engine without requiring a WM/EWMH list."""
     import os
@@ -412,13 +472,19 @@ def focus_selected_cef(client, device, super_id):
     require(len(windows) <= 8 and held_alive(), 'shell_unavailable')
     native = NativeX11(device.display)
     try:
-        shells = [window for window in windows
-                  if native.pid_of(window) == main.pid
-                  and native.geometry(window)['viewable']]
+        candidates = []
+        for window in windows:
+            if native.pid_of(window) != main.pid:
+                continue
+            geo = native.geometry(window)
+            if not geo['viewable']:
+                continue
+            candidates.append({'xid': window, 'tooltip': native.is_tooltip(window),
+                               'w': geo['w'], 'h': geo['h'],
+                               'override_redirect': geo['override_redirect']})
     finally:
         native.close()
-    require(bool(shells), 'shell_window_missing')
-    require(len(shells) == 1, 'shell_window_ambiguous')
+    shell = shell_from_candidates(candidates)
     label = client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
     origin = client.command('plugin:window|inner_position', label=label)
     viewport = client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();'
@@ -426,5 +492,5 @@ def focus_selected_cef(client, device, super_id):
     area = (round(origin['x'] + viewport['x'] * viewport['k']),
             round(origin['y'] + viewport['y'] * viewport['k']),
             round(viewport['w'] * viewport['k']), round(viewport['h'] * viewport['k']))
-    return focus_cef(device.display, shells[0], area,
+    return focus_cef(device.display, shell, area,
                      {engine_pid: engine_birth}, held_alive)

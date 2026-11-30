@@ -56,6 +56,39 @@ def main():
     checks['ambiguous_siblings'] = expect_blocked(
         lambda: m.select_cef_candidate(siblings, VIEW, ENGINE), 'ambiguous_siblings')
 
+    # --- pure shell pick (mapped owned GTK tooltip regression 464310) ---
+    normal = {'xid': 11, 'tooltip': False, 'w': 1280, 'h': 820, 'override_redirect': False}
+    tip = {'xid': 22, 'tooltip': True, 'w': 470, 'h': 90, 'override_redirect': True}
+    checks['shell_single_normal'] = m.shell_from_candidates([normal]) == 11
+    checks['shell_tooltip_excluded'] = m.shell_from_candidates([normal, tip]) == 11
+    checks['shell_only_tooltip_missing'] = expect_blocked(
+        lambda: m.shell_from_candidates([tip]), 'shell_window_missing')
+    checks['shell_two_normals_ambiguous'] = expect_blocked(
+        lambda: m.shell_from_candidates([normal, dict(normal, xid=33)]), 'shell_window_ambiguous')
+    checks['shell_empty_missing'] = expect_blocked(
+        lambda: m.shell_from_candidates([]), 'shell_window_missing')
+    try:
+        m.shell_from_candidates([normal, tip, dict(normal, xid=33)])
+    except m.FocusBlocked as error:
+        facts = getattr(error, 'candidates', None)
+        checks['shell_facts_typed_bounded'] = (
+            str(error) == 'shell_window_ambiguous' and isinstance(facts, list)
+            and len(facts) == 3
+            and facts[1] == {'role': 'tooltip', 'w': 470, 'h': 90, 'override_redirect': True}
+            and facts[0]['role'] == 'toplevel'
+            and all(set(f) == {'role', 'w', 'h', 'override_redirect'} for f in facts)
+            and not any(isinstance(v, str) and v not in ('tooltip', 'toplevel')
+                        for f in facts for v in f.values()))
+    else:
+        checks['shell_facts_typed_bounded'] = False
+    many = [dict(normal, xid=100 + i) for i in range(12)]
+    try:
+        m.shell_from_candidates(many)
+    except m.FocusBlocked as error:
+        checks['shell_facts_capped_8'] = len(getattr(error, 'candidates', [])) == 8
+    else:
+        checks['shell_facts_capped_8'] = False
+
     # --- flow with fake X11 ---
     class FakeX11:
         def __init__(self, nodes, focus_after=None, pid_changes=False):
@@ -187,7 +220,9 @@ def main():
                     XQueryTree=lambda *a: 1, XFree=lambda p: None,
                     XGetGeometry=lambda *a: 1, XTranslateCoordinates=translate,
                     XGetWindowAttributes=lambda *a: 1, XSetInputFocus=lambda *a: None,
-                    XGetInputFocus=lambda *a: None, XSync=lambda *a: None)
+                    XGetInputFocus=lambda *a: None, XSync=lambda *a: None,
+                    XInternAtom=lambda d, name, only: 33 if name == b'_NET_WM_WINDOW_TYPE' else 34,
+                    XGetWindowProperty=lambda *a: 1)
         r = FakeLib(XResQueryVersion=query_version, XResQueryClientIds=query_client_ids,
                     XResGetClientPid=get_pid, XResClientIdsDestroy=destroy)
         inst._bind(x, r, ':99')
@@ -210,7 +245,9 @@ def main():
                            XQueryTree=lambda *a: 1, XFree=lambda p: None, XGetGeometry=lambda *a: 1,
                            XTranslateCoordinates=lambda *a: 1, XGetWindowAttributes=lambda *a: 1,
                            XSetInputFocus=lambda *a: None, XGetInputFocus=lambda *a: None,
-                           XSync=lambda *a: None),
+                           XSync=lambda *a: None,
+                           XInternAtom=lambda d, name, only: 33 if name == b'_NET_WM_WINDOW_TYPE' else 34,
+                           XGetWindowProperty=lambda *a: 1),
                    FakeLib(XResQueryVersion=lambda d, ma, mi: 0,
                            XResQueryClientIds=lambda *a: 0, XResGetClientPid=lambda v: 1,
                            XResClientIdsDestroy=lambda *a: None), ':99')
