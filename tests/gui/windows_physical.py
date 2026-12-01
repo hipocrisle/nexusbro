@@ -1348,7 +1348,22 @@ try:
                 receipt['receipt']='unavailable'
             return receipt
         def recovery_lock():
-            focus_ui('Адрес страницы',['Edit','ComboBox'])
+            address=focus_ui('Адрес страницы',['Edit','ComboBox'])
+            # UIA HasKeyboardFocus describes its node, not the native input
+            # window. The earlier shell shortcut test already checks this root;
+            # retain the same OS prerequisite across the recovery restart too.
+            info=GuiThreadInfo();info.cbSize=ctypes.sizeof(info)
+            assert u.GetGUIThreadInfo(0,ctypes.byref(info))
+            root_before=focus_root_facts(info)
+            if not root_before['focus_root_is_main']:
+                box=address.rectangle()
+                gui.click((box.left+box.right)//2,(box.top+box.bottom)//2)
+                time.sleep(.15)
+                assert u.GetGUIThreadInfo(0,ctypes.byref(info))
+            root_ready=focus_root_facts(info)
+            results.append({'recovery_native_focus_root':{'stage':recovery_stage,
+                'before':root_before,'ready':root_ready}})
+            assert root_ready['focus_root_is_main'],'Recovery shortcut keyboard focus root is not the main window'
             before=receipt=recovery_focus_receipt()
             gui.hotkey('ctrl','shift','l',interval=.05)
             try:
