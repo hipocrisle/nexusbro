@@ -47,7 +47,8 @@ def page_still_painted(client,device):
  from PIL import ImageGrab
  label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
  origin=call(client,'plugin:window|inner_position',label=label)
- point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {x:r.x+300,y:r.y+200,k:devicePixelRatio||1}})()')
+ point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {x:r.x+16,y:r.bottom-16,k:devicePixelRatio||1}})()')
+ require(point['y']>500,'Owned page too short for unobscured bottom-edge pixel probe')
  x=round(origin['x']+point['x']*point['k']);y=round(origin['y']+point['y']*point['k'])
  image=ImageGrab.grab(bbox=(x,y,x+1,y+1),**({'xdisplay':device.display} if sys.platform!='win32' else {}))
  pixel=image.getpixel((0,0))[:3]

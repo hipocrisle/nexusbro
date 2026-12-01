@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {listenWindow as listen} from "./windowEvents";
 import Icon from "./Icons";
+import {editableTarget} from "./addressSelection";
 import {openDownloadsPanel} from "./nativeMenu";
 import type {DownloadRow} from "./DownloadPanel";
 import "./downloads.css";
@@ -31,7 +32,7 @@ export default function DownloadStatusButton({superId}:{superId:string|null}){
    const fresh=initialized&&result.some(d=>!seenDownloads.has(d.id)&&d.super_id===scope.current&&(!!d.path||d.received>0));
    for(const d of result)if(d.path||d.received>0||!activeRow(d))seenDownloads.add(d.id);
    initialized=true;
-   if(fresh&&!document.querySelector('.zatemnenie,[role="dialog"]'))void show();
+   if(fresh&&!editableTarget(document.activeElement)&&!document.querySelector('.zatemnenie,[role="dialog"]'))void show();
   }}
   catch{/* ошибки списка показывает открытая библиотека */}
   finally{inflight.current=false;if(pending.current&&alive.current){pending.current=false;void refresh();}}
