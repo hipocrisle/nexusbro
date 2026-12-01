@@ -168,6 +168,7 @@ WAIT_MESSAGES = {
     'Known/unknown real popup progress mismatch': 'popup_progress_kind_mismatch',
     'Visible popup percentage did not advance': 'popup_percent_stall',
     'Downloads popup does not own real focus': 'popup_focus_missing',
+    'Downloads popup did not take real focus after a physical header click': 'popup_focus_after_click_missing',
     'Popup surface is not painted with its theme': 'popup_surface_not_painted',
     'Popup theme --fon2 unavailable': 'popup_theme_unavailable',
     'Popup theme --fon2 unparsable': 'popup_theme_unparsable',
@@ -301,6 +302,23 @@ def popup_raster_known_bar(popup, device, identity, name):
     return {'bar_value': fact['value'], 'bar_filled_rgb': filled, 'bar_empty_rgb': empty}
 
 
+def focus_popup_physically(popup, device, identity, timeout):
+    """Before testing keyboard dismissal, give the visible panel real user
+    focus with one physical click on its blank header. Automatic appearance
+    and progress are verified BEFORE this click, so input activation cannot
+    manufacture their success. Geometry belongs to the unique owned PID;
+    document.hasFocus() and physical Escape remain mandatory afterwards.
+    """
+    x, y, w, h = popup_window_rect(device, identity)
+    k = popup.js('devicePixelRatio||1') or 1
+    subprocess.run(['xdotool', 'mousemove', str(x + w // 2), str(y + round(16 * k)),
+                    'click', '1'], env={**os.environ, 'DISPLAY': device.display},
+                   check=True, timeout=5)
+    wait_for(lambda: popup.js('document.hasFocus()') or None,
+             'Downloads popup did not take real focus after a physical header click',
+             timeout)
+
+
 def run(args):
     report = initial_report(); device = wm = None; root = None; client = None; identity = None
     fixture = Fixture(); close_attempted = False; identifier = None; tab = None; origin = None
@@ -428,6 +446,7 @@ def run(args):
             'note.txt did not complete with a real file', remaining(30))
         def first_panel(popup):
             raster = popup_raster_header(popup, device, identity, remaining(6))
+            focus_popup_physically(popup, device, identity, remaining(5))
             close_panel(popup, device)
             return {'note_popup': raster}
         report.setdefault('popup_raster', []).append(popup_session(first_panel))
@@ -447,6 +466,7 @@ def run(args):
                 if expect_percent:
                     wait_for(lambda:popup_progress(popup,name,True,remaining(3))['value']>first['value'],'Visible popup percentage did not advance',remaining(8))
                     raster['bar']=popup_raster_known_bar(popup,device,identity,name)
+                focus_popup_physically(popup,device,identity,remaining(5))
                 close_panel(popup,device)
                 return raster
             report.setdefault('popup_raster', []).append(popup_session(observe))
