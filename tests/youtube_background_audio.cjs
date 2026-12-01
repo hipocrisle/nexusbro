@@ -26,13 +26,14 @@ function fixture(separate = true, qualities = null, extra = null) {
   const elements = new Map(); const document = new Element(); document.hidden = false;
   document.getElementById = name => { if (!elements.has(name)) elements.set(name, new Element()); return elements.get(name); };
   document.createElement = () => new Element();
-  const window = new Element(); let timers = 0, now = 0; const intervals = new Map(); const timeouts = new Map(); const timeoutLog = [];
+  const window = new Element(); let timers = 0, now = 0, wallOffset = 0; const intervals = new Map(); const timeouts = new Map(); const timeoutLog = [];
   vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}},
     setInterval(callback) { timers++; intervals.set(timers,callback); return timers; },
     clearInterval(id) { intervals.delete(id); },
     setTimeout(callback, delay) { timers++; timeouts.set(timers,{callback,at:now+(delay||0)}); timeoutLog.push({id:timers,callback}); return timers; },
     clearTimeout(id) { timeouts.delete(id); },
-    Date: class extends Date { static now() { return now; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
+    performance: {now: () => now},
+    Date: class extends Date { static now() { return now + wallOffset; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
   const video = document.getElementById('video'), audio = document.getElementById('audio');
   const config = {title: 'Fixture', video: qualities ? qualities[0].url : 'https://fixture.googlevideo.com/videoplayback?video', ...(separate ? {audio: 'https://fixture.googlevideo.com/videoplayback?audio'} : {}), ...(qualities ? {qualities} : {}), ...(extra || {})};
   assert.equal(window.NB_LIGHT.configure(config), true);
@@ -40,6 +41,7 @@ function fixture(separate = true, qualities = null, extra = null) {
   const chosen = quality.options.find(o => o.selected); if (chosen) quality.value = chosen.value;
   return {video, audio, quality, player: window.NB_LIGHT, timeoutLog,
     button: document.getElementById('play'),
+    shiftWall(ms) { wallOffset += ms; },
     select(id) { quality.value = id; quality.emit('change'); },
     fullscreen(on) { document.fullscreenElement=on?document.getElementById('player'):null;document.emit('fullscreenchange'); },
     controlsVisible() { return document.getElementById('player').classList.contains('controls-visible'); },
@@ -714,5 +716,16 @@ test('ordinary ready-3 recovery is not limited by the kick cooldown', async () =
   f.audio.readyState = 3;                  // ordinary canplay-equivalent state
   f.audio.buffered = {length: 1, start: () => 11, end: () => 11.5};
   f.advance(250); await settle();          // bufferReady path, no cooldown
+  assert.equal(f.audio.paused, false);
+});
+
+test('audio recovery cooldown uses monotonic time across wall-clock corrections', async () => {
+  const f = fixture(); f.click(); await settle();
+  audioStall(f, 1637); f.advance(250); await settle();
+  assert.equal(f.audio.paused, false);
+  audioStall(f, 1637);
+  f.shiftWall(3600000); f.advance(250); await settle();
+  assert.equal(f.audio.paused, true);
+  f.shiftWall(-7200000); f.advance(750); await settle();
   assert.equal(f.audio.paused, false);
 });

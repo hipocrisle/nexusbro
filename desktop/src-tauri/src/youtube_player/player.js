@@ -339,7 +339,7 @@
     else if (syncing && intended && separate && audio.paused
              && audio.readyState === 2 && bufferedAheadMs(audio) >= 1000
              && (document.hidden || video.readyState >= 3)) {
-      const now = Date.now();
+      const now = performance.now();
       if (lastBufferedResumeAt === null || now - lastBufferedResumeAt >= 1000) {
         lastBufferedResumeAt = now;
         syncing = false; align(); void play();
