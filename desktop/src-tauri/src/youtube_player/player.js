@@ -148,13 +148,18 @@
   }
   function scheduleRetry(id, resume, position) {
     pause();
+    const run = epoch;
     retryPending = {id, resume, position};
     button.textContent = resume ? 'Пауза' : 'Воспроизвести';
     setStatus('Повторное подключение…');
     retryTimer = setTimeout(() => {
+      // A stale callback (a later pause/dispose/new choice bumped the epoch)
+      // must return BEFORE touching retryTimer/retryPending, so it can never
+      // consume a newer retry generation.
+      if (disposed || epoch !== run) return;
       retryTimer = null;
       const pending = retryPending; retryPending = null;
-      if (disposed || !pending) return;
+      if (!pending) return;
       // SAME already admitted URL, one reload, carried intent/position; the
       // normal epoch guards of switchSource apply from here on.
       switchSource(pending.id, pending.resume, 'Повторное подключение…', pending.position);
@@ -162,6 +167,11 @@
   }
   function videoFailed() {
     if (disposed) return;
+    // While the retry timer is pending no new request exists yet: a repeated
+    // video 'error' is a stale duplicate from the old source and must not
+    // burn the alternate cap or cancel the timer. An audio error keeps its
+    // own path (error() -> pause() cancels the retry).
+    if (retryTimer !== null) return;
     const code = video.error ? video.error.code : 0;
     // A simultaneous audio failure is not codec-specific: never retry or
     // fall back. Decoder errors (3) skip the transport retry - the same
@@ -238,9 +248,11 @@
   quality.addEventListener('change', () => {
     // An explicit user selection is the only mid-session reset of the single
     // fallback allowance besides configure(). A rapid re-selection while the
-    // previous source is still pending carries that pending resume/position,
-    // unless an explicit pause already canceled it.
-    const carry = pendingSwitch !== null && pendingSwitch.epoch === epoch ? pendingSwitch : null;
+    // previous source is still pending - or while a transport retry waits for
+    // its timer - carries that pending resume/position, unless an explicit
+    // pause already canceled it.
+    const carry = pendingSwitch !== null && pendingSwitch.epoch === epoch ? pendingSwitch
+      : (retryTimer !== null && retryPending !== null ? retryPending : null);
     fallbackUsed = false; retryUsed = false; stickyStatus = '';
     switchSource(quality.value, carry ? carry.resume : intended, 'Смена качества…',
                  carry ? carry.position : undefined);

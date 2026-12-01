@@ -26,11 +26,11 @@ function fixture(separate = true, qualities = null, extra = null) {
   const elements = new Map(); const document = new Element(); document.hidden = false;
   document.getElementById = name => { if (!elements.has(name)) elements.set(name, new Element()); return elements.get(name); };
   document.createElement = () => new Element();
-  const window = new Element(); let timers = 0, now = 0; const intervals = new Map(); const timeouts = new Map();
+  const window = new Element(); let timers = 0, now = 0; const intervals = new Map(); const timeouts = new Map(); const timeoutLog = [];
   vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}},
     setInterval(callback) { timers++; intervals.set(timers,callback); return timers; },
     clearInterval(id) { intervals.delete(id); },
-    setTimeout(callback, delay) { timers++; timeouts.set(timers,{callback,at:now+(delay||0)}); return timers; },
+    setTimeout(callback, delay) { timers++; timeouts.set(timers,{callback,at:now+(delay||0)}); timeoutLog.push({id:timers,callback}); return timers; },
     clearTimeout(id) { timeouts.delete(id); },
     Date: class extends Date { static now() { return now; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
   const video = document.getElementById('video'), audio = document.getElementById('audio');
@@ -38,7 +38,7 @@ function fixture(separate = true, qualities = null, extra = null) {
   assert.equal(window.NB_LIGHT.configure(config), true);
   const quality = document.getElementById('quality');
   const chosen = quality.options.find(o => o.selected); if (chosen) quality.value = chosen.value;
-  return {video, audio, quality, player: window.NB_LIGHT,
+  return {video, audio, quality, player: window.NB_LIGHT, timeoutLog,
     button: document.getElementById('play'),
     select(id) { quality.value = id; quality.emit('change'); },
     fullscreen(on) { document.fullscreenElement=on?document.getElementById('player'):null;document.emit('fullscreenchange'); },
@@ -468,4 +468,72 @@ test('config without the flag keeps the previous alternate-first behavior', () =
   assert.equal(f.status(), 'Совместимый поток · 1080p');
   f.advance(3000);
   assert.equal(f.quality.value, 'a1080');
+});
+
+test('a stale retry callback invoked after pause or a new choice consumes nothing', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.timeoutLog.length, 1);
+  const stale = f.timeoutLog[0].callback;
+  f.click();                                    // explicit pause cancels the retry
+  const calls = f.video.playCalls;
+  stale();                                      // manual stale invocation
+  assert.equal(f.video.playCalls, calls);
+  assert.equal(f.video.paused, true);
+  const g = fixture(true, QUALITIES, RETRY);
+  g.click(); await settle();
+  g.video.error = {code:4}; g.video.emit('error');
+  const stale2 = g.timeoutLog[0].callback;
+  g.select('v720');                             // new explicit choice, epoch bumped
+  g.video.error = null;
+  g.video.emit('loadedmetadata'); await settle();
+  assert.equal(g.video.paused, false);
+  g.video.error = {code:2}; g.video.emit('error');   // NEW retry generation pending
+  assert.equal(g.status(), RECONNECT);
+  assert.equal(g.timeoutLog.length, 2);
+  stale2();                                     // stale callback of the old generation
+  assert.equal(g.status(), RECONNECT);          // must not consume the new pending retry
+  g.video.error = null;
+  g.advance(1500);
+  assert.equal(g.video.src, 'https://fixture.googlevideo.com/videoplayback?v720');
+  g.video.emit('loadedmetadata'); await settle();
+  assert.equal(g.video.paused, false);          // the new generation resumed normally
+});
+
+test('explicit choice during a pending retry carries its resume and position', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.currentTime = 40; f.audio.currentTime = 40;
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.status(), RECONNECT);
+  f.select('v720');                             // while the 1500ms timer waits
+  assert.equal(f.quality.value, 'v720');
+  assert.equal(f.status(), 'Смена качества…');
+  f.video.error = null;
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.video.currentTime, 40); assert.equal(f.audio.currentTime, 40);
+  f.advance(3000);                              // cancelled timer never fires a reload
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?v720');
+  f.video.error = {code:2}; f.video.emit('error');   // budget was reset by the choice
+  assert.equal(f.status(), RECONNECT);
+});
+
+test('duplicate stale video errors during a pending retry are ignored', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.status(), RECONNECT);
+  f.video.error = {code:4}; f.video.emit('error');   // stale duplicate, old source
+  f.video.error = {code:2}; f.video.emit('error');   // another duplicate
+  assert.equal(f.status(), RECONNECT);
+  assert.equal(f.quality.value, 'v1080');            // no format flip, timer alive
+  assert.equal(f.timeoutLog.length, 1);              // still exactly one timer
+  f.video.error = null;
+  f.advance(1500);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false);
+  f.video.error = {code:4}; f.video.emit('error');   // real post-retry failure
+  assert.equal(f.quality.value, 'a1080');            // alternate cap as contracted
 });
