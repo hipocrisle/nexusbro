@@ -1,0 +1,43 @@
+{
+  "desktop_source": "c2429b582e6813ef7eeecd98c419078d028a8867",
+  "producer_run": "46643631856",
+  "binary_sha256": "ae9cceffdf13e9d8fce07509beec27351643ad029695615a6e4b868fb3a8a2e2",
+  "completed": true,
+  "playing_observed": true,
+  "extraction_completed": true,
+  "decoded_frames_advanced": true,
+  "position_delta_seconds": 120.3321,
+  "first_light_state": {
+    "position": 11.327,
+    "duration": 2053.567,
+    "decoded": 685,
+    "dropped": 0,
+    "video_width": 1920,
+    "video_height": 1080,
+    "playing": true
+  },
+  "last_light_state": {
+    "position": 131.6591,
+    "duration": 2053.567,
+    "decoded": 7905,
+    "dropped": 0,
+    "video_width": 1920,
+    "video_height": 1080,
+    "playing": true
+  },
+  "owned_exit": {
+    "parent_normal_exit": true,
+    "native_members_observed": 9,
+    "os_identities_observed": 14,
+    "all_known_native_executions_exited": true,
+    "native_members_complete": true,
+    "scope": "bounded_owned_fixture_not_universal_noescape_proof",
+    "harness_kill_used_for_acceptance": false,
+    "clean_shutdown_receipt_verified": false,
+    "receipt_unavailable_in_local_mode": true,
+    "actual_app_identity_bound": true,
+    "launcher_is_actual_app": false,
+    "actual_app_execution_exited": true,
+    "launcher_exit_zero": true
+  }
+}

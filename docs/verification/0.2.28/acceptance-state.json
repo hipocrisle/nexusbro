@@ -4,10 +4,10 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "awaiting_finite_audio_range_native_and_real_youtube_acceptance",
+    "status": "real_youtube_and_seven_qualities_accepted_native_ci_pending",
     "previous_native_evidence": "native-ci-summary.json",
-    "source": "e0efeead804701b7277b2da8df65dbe3062d93dc",
-    "build_run": "46632537649"
+    "source": "c2429b582e6813ef7eeecd98c419078d028a8867",
+    "build_run": "46643631856"
   },
   "release_policy": {
     "mode": "functional",
@@ -17,12 +17,9 @@
     "reason": "UI regressions and bounded same-resolution compatible-format recovery; no new performance claim or engine lifecycle policy."
   },
   "public_youtube": {
-    "playback_accepted": false,
-    "vp9_root_cause_resolved": false,
-    "compatible_recovery": "finite_audio_ranges_prepared_not_native_accepted",
+    "playback_accepted": true,
+    "compatible_recovery": "original_signed_urls_with_bounded_http_headers_real_youtube_accepted",
     "prior_diagnostics_do_not_accept_candidate": true,
-    "observed_initial_response": 403,
-    "observed_same_source_manual_retry_response": 206,
     "transport_diagnostics": {
       "diagnostic_only": true,
       "light_controller_not_required_to_reproduce": true,
@@ -31,7 +28,47 @@
       "finite_query_audio_media_seconds_in_35_wall": 34.61949,
       "open_query_audio_media_seconds_in_35_wall": 17.659002,
       "finite_query_bytes": 2097152,
-      "not_candidate_acceptance": true
+      "not_candidate_acceptance": true,
+      "prior_finite_query_candidate_failed_at_media_seconds": 104.5164,
+      "query_slice_changed_reported_entity_size": true,
+      "stable_full_entity_prototype_seek_seconds": 150,
+      "stable_full_entity_prototype_last_audio_seconds": 174.896619,
+      "stable_full_entity_prototype_range_requests": 3,
+      "prior_audio_only_source": "ff305a39e1d2677f15457550f54e5b039297b09c",
+      "prior_audio_only_default_played_seconds": 120.0386,
+      "prior_audio_only_default_wall_seconds": 120.13876,
+      "prior_audio_only_default_buffer_events": 0,
+      "prior_audio_only_quality_0_failed": true,
+      "video_144p_prototype_seek_seconds": 150,
+      "video_144p_prototype_last_seconds": 174.9933,
+      "video_144p_prototype_decoded_frames": 1120,
+      "prior_query_video_candidate_http_403": true,
+      "query_mutation_not_required_by_isolated_prototype": true,
+      "original_uri_audio_prototype_seek_last_seconds": 174.907579,
+      "original_uri_video_prototype_seek_last_seconds": 175.4936
+    },
+    "vp9_playback_verified": true,
+    "real_acceptance": {
+      "source": "c2429b582e6813ef7eeecd98c419078d028a8867",
+      "producer_run": "46643631856",
+      "binary_sha256": "ae9cceffdf13e9d8fce07509beec27351643ad029695615a6e4b868fb3a8a2e2",
+      "played_media_seconds": 120.3321,
+      "wall_seconds": 120.43706837799982,
+      "buffer_events": 0,
+      "dropped_frames": 0,
+      "requested_quality_cases_passed": 7,
+      "all_requested_quality_cases_kept_vp9": true,
+      "owned_normal_exit": true,
+      "proof": "light-functional-home-summary.json"
+    },
+    "automatic_same_source_retry_observed": {
+      "http_status_sequence": [
+        403,
+        206
+      ],
+      "quality_index": 11,
+      "codec": "vp9",
+      "owner_intervention": false
     }
   }
 }
