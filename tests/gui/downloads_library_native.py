@@ -212,6 +212,76 @@ def initial_report():
             'windows_explorer_path': 'unclosed_criterion', 'cleanup_completed': False}
 
 
+def popup_window_rect(device, identity):
+    """Единственное видимое popup-окно нашего PID (xdotool по own PID и
+    имени «…меню»); экранные координаты private Xvfb. Чужие окна исключены
+    PID-фильтром, неуникальность — отказ."""
+    env = {**os.environ, 'DISPLAY': device.display}
+    found = subprocess.run(['xdotool', 'search', '--all', '--onlyvisible',
+                            '--pid', str(identity['pid']), '--name', 'меню$'],
+                           env=env, capture_output=True, text=True, timeout=5)
+    ids = [w for w in found.stdout.split() if w.strip()]
+    require(found.returncode == 0 and len(ids) == 1,
+            'Owned downloads popup window is not unique')
+    geo = subprocess.run(['xdotool', 'getwindowgeometry', '--shell', ids[0]],
+                         env=env, capture_output=True, text=True, timeout=5)
+    values = dict(line.split('=', 1) for line in geo.stdout.split() if '=' in line)
+    rect = tuple(int(values[k]) for k in ('X', 'Y', 'WIDTH', 'HEIGHT'))
+    require(rect[2] > 200 and rect[3] > 100, 'Owned popup geometry invalid')
+    return rect
+
+
+def raster_patch(device, x, y, half=3):
+    """Средний RGB малого патча реального экрана own Xvfb."""
+    from PIL import ImageGrab
+    img = ImageGrab.grab(bbox=(x - half, y - half, x + half + 1, y + half + 1),
+                         xdisplay=device.display).convert('RGB')
+    px = list(img.getdata()); n = len(px)
+    return [sum(p[i] for p in px) // n for i in range(3)]
+
+
+def popup_fon2(popup):
+    raw = popup.js("getComputedStyle(document.documentElement).getPropertyValue('--fon2').trim()")
+    require(isinstance(raw, str) and raw, 'Popup theme --fon2 unavailable')
+    nums = [int(t) for t in ''.join(c if c.isdigit() else ' ' for c in raw).split()][:3]
+    require(len(nums) == 3, 'Popup theme --fon2 unparsable')
+    return nums
+
+
+def popup_raster_header(popup, device, identity, timeout):
+    """Поверхность popup реально отрисована: центр пустого заголовка окна
+    совпадает с темой --fon2 (непрорисованная белая поверхность ~245 при
+    тёмной теме ~12-36 не проходит). DOM для этого недостаточен."""
+    expected = popup_fon2(popup)
+    def sample():
+        x, y, w, h = popup_window_rect(device, identity)
+        k = popup.js('devicePixelRatio||1') or 1
+        got = raster_patch(device, x + w // 2, y + round(16 * k))
+        return {'header_rgb': got, 'fon2_rgb': expected} if \
+            max(abs(a - b) for a, b in zip(got, expected)) <= 8 else None
+    return wait_for(sample, 'Popup surface is not painted with its theme', timeout)
+
+
+def popup_raster_known_bar(popup, device, identity, name):
+    """Заливка known-бара реально нарисована: середина заполненной и пустой
+    частей фактических DOM-границ progress различаются по RGB."""
+    fact = popup.js(
+        "(()=>{const row=Array.from(document.querySelectorAll('.downloads-panel article'))"
+        ".find(e=>e.querySelector('.download-filename')?.textContent===" + json.dumps(name) + ");"
+        "const p=row?.querySelector('progress');if(!p||!p.hasAttribute('value'))return null;"
+        "const r=p.getBoundingClientRect();"
+        "return {x:r.x,y:r.y,w:r.width,h:r.height,value:Number(p.value),k:devicePixelRatio||1}})()")
+    require(fact and 0 < fact['value'] < 100, 'Known progress mid-range sample unavailable')
+    x, y, w, h = popup_window_rect(device, identity)
+    k = fact['k']; frac = fact['value'] / 100.0
+    ymid = y + round((fact['y'] + fact['h'] / 2) * k)
+    filled = raster_patch(device, x + round((fact['x'] + fact['w'] * frac * 0.5) * k), ymid)
+    empty = raster_patch(device, x + round((fact['x'] + fact['w'] * (frac + (1 - frac) * 0.5)) * k), ymid)
+    require(max(abs(a - b) for a, b in zip(filled, empty)) >= 24,
+            'Known progress fill is not rasterized')
+    return {'bar_value': fact['value'], 'bar_filled_rgb': filled, 'bar_empty_rgb': empty}
+
+
 def run(args):
     report = initial_report(); device = wm = None; root = None; client = None; identity = None
     fixture = Fixture(); close_attempted = False; identifier = None; tab = None; origin = None
@@ -269,8 +339,9 @@ def run(args):
             popup = None
             try:
                 popup = connect_popup(device, remaining(10))
-                body(popup)
+                result = body(popup)
                 popup = None  # close_panel уже закрыл popup-клиент
+                return result
             finally:
                 if popup is not None:
                     try: popup.close()
@@ -336,7 +407,11 @@ def run(args):
         wait_download(client, 'note.txt',
             lambda d: d.get('status') == 'Готово' and (download_dir / 'note.txt').is_file(),
             'note.txt did not complete with a real file', remaining(30))
-        popup_session(lambda popup: close_panel(popup, device))
+        def first_panel(popup):
+            raster = popup_raster_header(popup, device, identity, remaining(6))
+            close_panel(popup, device)
+            return {'note_popup': raster}
+        report.setdefault('popup_raster', []).append(popup_session(first_panel))
         def toolbar_open(expect_percent):
             def toolbar_ready():
                 return client.js("(()=>{const b=document.querySelector('.downloads-status'),p=document.querySelector('.pole');if(!b||!p)return false;const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom<=p.getBoundingClientRect().top&&parseInt(b.querySelector('b')?.textContent||'0',10)>0&&Boolean(b.querySelector('i'))==="+('true' if expect_percent else 'false')+";})()") is True
@@ -349,10 +424,13 @@ def run(args):
             name='file-known.bin' if expect_percent else 'file-unknown.bin'
             def observe(popup):
                 first=popup_progress(popup,name,expect_percent,remaining(8))
+                raster={'header':popup_raster_header(popup,device,identity,remaining(6))}
                 if expect_percent:
                     wait_for(lambda:popup_progress(popup,name,True,remaining(3))['value']>first['value'],'Visible popup percentage did not advance',remaining(8))
+                    raster['bar']=popup_raster_known_bar(popup,device,identity,name)
                 close_panel(popup,device)
-            popup_session(observe)
+                return raster
+            report.setdefault('popup_raster', []).append(popup_session(observe))
             require(client.js('!document.querySelector(".library-panel")'),'Small popup unexpectedly opened full library')
             report['checks'].append('real_toolbar_known_progress' if expect_percent else 'real_toolbar_unknown_indeterminate')
 
