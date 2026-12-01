@@ -1,8 +1,9 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './PopupMenu.css';
+import DownloadPanel from './DownloadPanel';
 import {shortcutKey} from './shortcuts';
-type Payload={items:({text:string;enabled:boolean}|null)[];theme:{colors:Record<string,[number,number,number]>;font_family:string;font_size:number}};
+type Payload={view?:string;items:({text:string;enabled:boolean}|null)[];theme:{colors:Record<string,[number,number,number]>;font_family:string;font_size:number}};
 export default function PopupMenu(){
  const [menu,setMenu]=useState<Payload|null>(null),[error,setError]=useState('');
  const panel=useRef<HTMLDivElement>(null),chosen=useRef(false);
@@ -33,9 +34,10 @@ export default function PopupMenu(){
   }).catch(()=>{});
   return()=>{cancelled=true;};
  },[menu]);
- return <div ref={panel} className="nexus-popup-menu" tabIndex={-1} role="menu" aria-label="Меню NexusBro" onContextMenu={e=>e.preventDefault()} onKeyDown={e=>{
+ return <div ref={panel} className={menu?.view==='downloads'?'downloads-panel':'nexus-popup-menu'} tabIndex={-1} role={menu?.view==='downloads'?'dialog':'menu'} aria-label={menu?.view==='downloads'?'Загрузки':'Меню NexusBro'} onContextMenu={e=>e.preventDefault()} onKeyDown={e=>{
   if(e.ctrlKey&&e.shiftKey&&!e.altKey&&shortcutKey(e)==='l'){e.preventDefault();void invoke('popup_menu_lock');return;}
-  if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();void dismiss(true);return;}
+  if(e.key==='Escape'||(e.key==='Tab'&&menu?.view!=='downloads')){e.preventDefault();void dismiss(true);return;}
+  if(menu?.view==='downloads')return;
   const buttons=Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]);
   if(!buttons.length)return;
   const current=buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -46,7 +48,7 @@ export default function PopupMenu(){
   else if(e.key==='End')next=buttons.length-1;
   if(next!==undefined){e.preventDefault();buttons[next]?.focus();buttons[next]?.scrollIntoView({block:'nearest'});}
  }}>
- {menu?.items.map((item,index)=>item?<button type="button" role="menuitem" aria-label={item.text.split('\t')[0]} key={index} disabled={!item.enabled} onClick={()=>void select(index)}><span>{item.text.split('\t')[0]}</span>{item.text.includes('\t')&&<kbd aria-hidden="true">{item.text.split('\t').slice(1).join(' ')}</kbd>}</button>:<div key={index} role="separator" className="nexus-popup-separator"/>)}
+ {menu?.view==='downloads'?<DownloadPanel onAll={()=>void select(0)}/>:menu?.items.map((item,index)=>item?<button type="button" role="menuitem" aria-label={item.text.split('\t')[0]} key={index} disabled={!item.enabled} onClick={()=>void select(index)}><span>{item.text.split('\t')[0]}</span>{item.text.includes('\t')&&<kbd aria-hidden="true">{item.text.split('\t').slice(1).join(' ')}</kbd>}</button>:<div key={index} role="separator" className="nexus-popup-separator"/>)}
  {error&&<span role="alert">{error}</span>}
  </div>;
 }

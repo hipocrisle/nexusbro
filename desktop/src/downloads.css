@@ -19,3 +19,24 @@
 .downloads-status i{font-style:normal;color:var(--tiho,#8fa0c0)}
 
 .navigaciya .downloads-status{width:auto;min-width:30px;height:30px;flex-shrink:0;white-space:nowrap}
+
+.downloads-status-icon{position:relative;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px}
+.download-ring{position:absolute;inset:-3px;width:32px;height:32px;fill:none;stroke:var(--akcent);stroke-width:2.5;transform:rotate(-90deg)}
+.download-ring .download-ring-track{stroke:var(--kraj)}
+.download-ring.indeterminate{animation:download-spin 1.4s linear infinite}
+@keyframes download-spin{to{transform:rotate(270deg)}}
+@media(prefers-reduced-motion:reduce){.download-ring.indeterminate{animation:none}}
+.downloads-panel{height:100%;box-sizing:border-box;display:flex;flex-direction:column;background:var(--fon2);color:var(--tekst);font-family:var(--font-ui);font-size:var(--font-size-ui);border:1px solid var(--kraj);border-radius:9px;overflow:hidden}
+.downloads-panel header,.downloads-panel footer{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;flex-shrink:0}
+.downloads-panel header{border-bottom:1px solid var(--kraj)}
+.downloads-panel footer{border-top:1px solid var(--kraj)}
+.downloads-panel button{border:0;border-radius:6px;padding:6px 9px;background:var(--fon3);color:var(--tekst);font:inherit;cursor:pointer}
+.downloads-panel button:hover{color:var(--akcent)}
+.downloads-panel button:focus-visible{outline:2px solid var(--akcent);outline-offset:1px}
+.downloads-panel button:disabled{opacity:.5;cursor:default}
+.downloads-panel-list{flex:1;min-height:0;overflow:auto;padding:0 14px;scrollbar-width:thin}
+.downloads-panel-list article{padding:14px 0;border-bottom:1px solid var(--kraj);gap:8px}
+.download-filename{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.downloads-panel small{color:var(--tiho);line-height:1.5}
+.downloads-panel progress{display:block;width:100%;height:7px;accent-color:var(--akcent)}
+.downloads-panel-error{color:#e08a8a;margin:6px 14px;overflow-wrap:anywhere;font-size:.9em}

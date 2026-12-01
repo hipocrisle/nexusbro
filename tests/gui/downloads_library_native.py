@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from security_native import require, wait_for
 from download_fixture_target import fixture_target
+from download_popup_probe import connect_popup, progress as popup_progress, close_panel, page_still_painted
 from download_startup_facts import collect_startup_facts, owned_failure_screenshot
 from download_page_input import (TILES, tile_center, url_kind, tab_facts,
     painted_tile, trusted_tile_click, wait_counter)
@@ -302,13 +303,22 @@ def run(args):
         wait_download(client, 'note.txt',
             lambda d: d.get('status') == 'Готово' and (download_dir / 'note.txt').is_file(),
             'note.txt did not complete with a real file', remaining(30))
+        popup=connect_popup(device,remaining(10))
+        close_panel(popup,device)
         def toolbar_open(expect_percent):
             def toolbar_ready():
                 return client.js("(()=>{const b=document.querySelector('.downloads-status'),p=document.querySelector('.pole');if(!b||!p)return false;const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom<=p.getBoundingClientRect().top&&parseInt(b.querySelector('b')?.textContent||'0',10)>0&&Boolean(b.querySelector('i'))==="+('true' if expect_percent else 'false')+";})()") is True
             wait_for(toolbar_ready,'Live download indicator missing from actual browser chrome',remaining(10))
             require(native_app_identity_alive(device,identity),'Download toolbar owner changed')
-            foreground(device)
-            click_control(client,'.downloads-status',remaining(10))
+            # The panel must have opened automatically, not only after clicking.
+            popup=connect_popup(device,remaining(10))
+            name='file-known.bin' if expect_percent else 'file-unknown.bin'
+            first=popup_progress(popup,name,expect_percent,remaining(8))
+            require(page_still_painted(client,device),'Underlying page missing')
+            if expect_percent:
+                wait_for(lambda:popup_progress(popup,name,True,remaining(3))['value']>first['value'],'Visible popup percentage did not advance',remaining(8))
+            close_panel(popup,device)
+            require(client.js('!document.querySelector(".library-panel")'),'Small popup unexpectedly opened full library')
             report['checks'].append('real_toolbar_known_progress' if expect_percent else 'real_toolbar_unknown_indeterminate')
 
         trusted_download('known', 'known')
@@ -319,10 +329,7 @@ def run(args):
             'Known-length download did not report real progress', remaining(40))
         report['checks'].append('known_length_progress_real')
         toolbar_open(True)
-        wait_for(lambda:client.js('Array.from(document.querySelectorAll(".download-row")).some(r=>r.textContent.includes("file-known.bin")&&r.textContent.includes("Загружается")&&!!r.querySelector("progress[value]"))'),'Known progress not visible in the real library',remaining(10))
-        report['checks'].append('known_progress_visible_in_library')
-        click_control(client,'.library-panel header button[aria-label="Закрыть библиотеку"]',remaining(10))
-        wait_for(lambda:not client.js('!!document.querySelector(".library-panel")'),'Library did not close',remaining(10))
+        report['checks'].append('known_progress_visible_in_owned_popup')
         wait_download(client, 'file-known.bin',
             lambda d: d.get('status') == 'Готово' and (download_dir / 'file-known.bin').is_file(),
             'file-known.bin did not complete with a real file', remaining(60))
@@ -332,10 +339,7 @@ def run(args):
             'Unknown-length download did not report unknown total', remaining(40))
         report['checks'].append('unknown_length_indeterminate_state')
         toolbar_open(False)
-        wait_for(lambda:client.js('Array.from(document.querySelectorAll(".download-row")).some(r=>r.textContent.includes("file-unknown.bin")&&r.textContent.includes("размер неизвестен")&&!!r.querySelector("progress:not([value])"))'),'Unknown progress not visible in the real library',remaining(10))
         report['checks'].append('unknown_progress_visible_indeterminate')
-        click_control(client,'.library-panel header button[aria-label="Закрыть библиотеку"]',remaining(10))
-        wait_for(lambda:not client.js('!!document.querySelector(".library-panel")'),'Library did not close',remaining(10))
         first_received = active_unknown['received']
         wait_download(client, 'file-unknown.bin',
             lambda d: (d.get('received') or 0) > first_received,

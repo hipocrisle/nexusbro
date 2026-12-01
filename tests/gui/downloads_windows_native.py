@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from security_native import require, wait_for
 from download_fixture_target import fixture_target
+from download_popup_probe import connect_popup, progress as popup_progress, close_panel, page_still_painted
 from tab_routes import WindowsDevice
 from youtube_paired_native import (
     rows, switch_super, click_control, Blocked, super_record, call, close_for_privacy,
@@ -49,11 +50,22 @@ class Fixture:
             def do_GET(self):
                 path,_form = fixture_target(self.path,outer.origin)
                 if path == '/page.html':
-                    body = b'<!doctype html><meta charset="utf-8"><title>dl win fixture</title>page'
+                    body = b'<!doctype html><meta charset="utf-8"><title>dl win fixture</title><style>html,body{background:#123456;height:100%;margin:0}</style>page'
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/html; charset=utf-8')
                     self.send_header('Content-Length', str(len(body)))
                     self.end_headers(); self.wfile.write(body); return
+                if path == '/slow.bin':
+                    self.send_response(200)
+                    self.send_header('Content-Type','application/octet-stream')
+                    self.send_header('Content-Disposition','attachment; filename="slow.bin"')
+                    self.send_header('Content-Length',str(24*65536))
+                    self.end_headers()
+                    try:
+                        for _ in range(24):
+                            self.wfile.write(b'x'*65536);self.wfile.flush();time.sleep(1)
+                    except (BrokenPipeError,ConnectionResetError):pass
+                    return
                 if path == '/note.txt':
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/plain')
@@ -208,6 +220,19 @@ def run(args):
                         'note.txt did not complete with a real file', remaining(60))
         require(target.read_bytes() == TXT_BODY, 'downloaded bytes mismatch')
         report['checks'].append('real_download_completed')
+        report['stage'] = 'active-popup'
+        popup=connect_popup(device,remaining(10));close_panel(popup,device)
+        call(client,'obychnaya_komanda',id=identifier,
+             komanda={'deystvie':'pereyti','id':tab,'adres':origin+'/slow.bin'})
+        popup=connect_popup(device,remaining(10))
+        first=popup_progress(popup,'slow.bin',True,remaining(8))
+        require(page_still_painted(client,device),'Underlying Windows page missing')
+        wait_for(lambda:popup_progress(popup,'slow.bin',True,remaining(3))['value']>first['value'],
+                 'Windows visible popup percentage did not advance',remaining(10))
+        require(client.js('!document.querySelector(".library-panel")'),'Automatic popup opened full library')
+        require(client.js('!!document.querySelector(".download-ring circle[stroke-dasharray]")'),'Windows toolbar progress ring missing')
+        close_panel(popup,device)
+        report['checks'].append('windows_real_active_auto_popup_percentage_advances')
         report['stage'] = 'library-ui'
         foreground(device)
         # A real click binds WebContents keyboard focus, rather than merely

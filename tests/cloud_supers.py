@@ -80,7 +80,7 @@ def color_kind(locator, expected):
 
 def super_hint(tab,name):
  # Native title popups can intercept clicks in the embedded Linux shell.
- # Require the actual DOM hint; absence is a regression, never an empty fallback.
+ # Keep state metadata and the accessible name, without painting technical text.
  hint=tab.get_attribute('data-super-hint')
  assert isinstance(hint,str) and hint.startswith(name),hint
  assert tab.get_attribute('title') is None
@@ -88,9 +88,7 @@ def super_hint(tab,name):
  aria=tab.get_attribute('aria-label')
  assert isinstance(aria,str) and aria.startswith(name),aria
  paint=tab.evaluate("e=>{const p=getComputedStyle(e,'::after');return {content:p.content,pointer:p.pointerEvents,background:p.backgroundColor}}")
- assert name in paint['content'],paint
- assert paint['pointer']=='none',paint
- assert paint['background'] not in ('transparent','rgba(0, 0, 0, 0)'),paint
+ assert paint['content'] in ('none','normal','""'),paint
  return hint
 
 def compact_header(page):
@@ -151,10 +149,9 @@ try:
   dialog.get_by_role('button',name='Закрыть',exact=True).click()
   page.wait_for_function('!document.querySelector(".security-panel")&&window.__args.filter(c=>c.cmd==="pokazat_dvizhki").at(-1)?.args.vidno===true')
   page.evaluate('window.requestAnimationFrame=window.__restoreFrame;delete window.__restoreFrame')
-  # The actual shipped pseudo-tooltip paints on hover without a native TITLE
-  # or an input-catching DOM layer. This changes no cloud state or IPC.
+  # Hover must not bring back the technical pseudo-tooltip or native TITLE.
   opened.hover()
-  page.wait_for_function("(()=>{const e=document.querySelector('.vkladka[data-super-id=cloud-open]'),p=e&&getComputedStyle(e,'::after');return p?.visibility==='visible'&&Number(p.opacity)>.99})()")
+
   super_hint(opened,'Облачная открытая')
   heading_sync=page.get_by_role('button',name='Синхронизировать выбранные данные',exact=True)
   selection_before=page.evaluate('JSON.stringify(window.__selection)')

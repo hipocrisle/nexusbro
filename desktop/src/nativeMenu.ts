@@ -8,12 +8,24 @@ function rgb(value:string):number[]{
  const match=v.match(/^rgba?\(\s*([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)/i);
  return match?match.slice(1,4).map(n=>Math.max(0,Math.min(255,Math.round(Number(n))))):[20,25,35];
 }
-// Only safe labels/theme cross IPC; executable actions stay in the owner window.
-export async function popupMenu(items:NativeEntry[],x:number,y:number,onError:(message:string)=>void){
+function popupTheme(){
  const root=getComputedStyle(document.documentElement),body=getComputedStyle(document.body);
  const theme={colors:Object.fromEntries(colors.map(k=>[k,rgb(root.getPropertyValue(k))])),font_family:body.fontFamily,font_size:Math.max(10,Math.min(24,parseFloat(body.fontSize)||14))};
+ return theme;
+}
+// Only safe labels/theme cross IPC; executable actions stay in the owner window.
+export async function popupMenu(items:NativeEntry[],x:number,y:number,onError:(message:string)=>void){
+ const theme=popupTheme();
  const selected=await invoke<number|null>('popup_menu_open',{items:items.map(item=>item?{text:item.text,enabled:item.enabled!==false}:null),theme,x,y});
  if(selected===null)return;
  const item=items[selected];if(!item||item.enabled===false)return;
  try{await item.action();}catch(error){onError(String(error));}
+}
+
+export async function openDownloadsPanel(anchor:DOMRect){
+ const selected=await invoke<number|null>('popup_menu_open',{
+  items:[{text:'Все загрузки',enabled:true}],theme:popupTheme(),
+  x:Math.max(0,anchor.right-416),y:anchor.bottom+6,view:'downloads',
+ });
+ if(selected===0)window.dispatchEvent(new CustomEvent('nexusbro-library',{detail:'zagruzki'}));
 }

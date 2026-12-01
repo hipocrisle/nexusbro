@@ -2,8 +2,13 @@ import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {listenWindow as listen} from "./windowEvents";
 import Icon from "./Icons";
+import {openDownloadsPanel} from "./nativeMenu";
+import type {DownloadRow} from "./DownloadPanel";
+import "./downloads.css";
 
-type Row={id:string;percent:number;received:number;total:number;status:string};
+type Row=DownloadRow;
+const seenDownloads=new Set<string>();
+let initialized=false;
 const activeRow=(d:Row)=>d.status==='Загружается'||d.status==='Приостановлена';
 
 /** Компактная кнопка текущих загрузок в адресной панели. Показывает только
@@ -11,14 +16,23 @@ const activeRow=(d:Row)=>d.status==='Загружается'||d.status==='При
  * активных известен размер (взвешенно по байтам), иначе без процента.
  * Обновления — по событию zagruzki-izmenilis и при возврате видимости;
  * никакого фонового опроса. */
-export default function DownloadStatusButton(){
+export default function DownloadStatusButton({superId}:{superId:string|null}){
+ const button=useRef<HTMLButtonElement>(null),opened=useRef(false),scope=useRef(superId);
+ scope.current=superId;
+ async function show(){if(opened.current||!button.current)return;opened.current=true;try{await openDownloadsPanel(button.current.getBoundingClientRect());}catch(e){console.error("Панель загрузок:",e);}finally{opened.current=false;}}
  const [rows,setRows]=useState<Row[]>([]);
  const inflight=useRef(false),pending=useRef(false),alive=useRef(true);
  async function refresh(){
   if(!alive.current||document.visibilityState!=='visible')return;
   if(inflight.current){pending.current=true;return;}
   inflight.current=true;
-  try{const result=await invoke<Row[]>('zagruzki_spisok');if(alive.current)setRows(result);}
+  try{const result=await invoke<Row[]>('zagruzki_spisok');if(alive.current){
+   setRows(result);
+   const fresh=initialized&&result.some(d=>!seenDownloads.has(d.id)&&d.super_id===scope.current&&(!!d.path||d.received>0));
+   for(const d of result)if(d.path||d.received>0||!activeRow(d))seenDownloads.add(d.id);
+   initialized=true;
+   if(fresh&&!document.querySelector('.zatemnenie,[role="dialog"]'))void show();
+  }}
   catch{/* ошибки списка показывает открытая библиотека */}
   finally{inflight.current=false;if(pending.current&&alive.current){pending.current=false;void refresh();}}
  }
@@ -35,10 +49,10 @@ export default function DownloadStatusButton(){
  const totalBytes=active.reduce((sum,d)=>sum+Math.max(0,d.total),0);
  const receivedBytes=active.reduce((sum,d)=>sum+Math.max(0,d.received),0);
  const percent=known&&totalBytes>0?Math.min(100,Math.round(receivedBytes*100/totalBytes)):null;
- return <button type="button" className="downloads-status" title={active.length?'Текущие загрузки':'Загрузки'}
+ return <button ref={button} type="button" className="downloads-status" title={active.length?'Текущие загрузки':'Загрузки'}
   aria-label={!active.length?'Загрузки':percent===null?`Текущие загрузки: ${active.length}`:`Текущие загрузки: ${active.length}, ${percent}%`}
-  onClick={()=>window.dispatchEvent(new CustomEvent('nexusbro-library',{detail:'zagruzki'}))}>
-  <Icon name="download" size={17}/>{active.length>0&&<b>{active.length}</b>}
+  onClick={()=>void show()}>
+  <span className="downloads-status-icon"><Icon name="download" size={17}/>{active.length>0&&<svg className={percent===null?'download-ring indeterminate':'download-ring'} viewBox="0 0 32 32" aria-hidden="true"><circle className="download-ring-track" cx="16" cy="16" r="14"/><circle cx="16" cy="16" r="14" pathLength="100" strokeDasharray={`${percent===null?28:percent} 100`}/></svg>}</span>{active.length>0&&<b>{active.length}</b>}
   {active.length>0&&percent!==null&&<i aria-hidden="true">{percent}%</i>}
  </button>;
 }

@@ -3,5 +3,5 @@
   "identifier": "popup-menu",
   "description": "Изолированное окно меню NexusBro; команды проверяются по владельцу в backend",
   "windows": ["menu-*"],
-  "permissions": []
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

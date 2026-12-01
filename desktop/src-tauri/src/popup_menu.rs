@@ -28,6 +28,7 @@ pub struct Theme {
 }
 #[derive(Clone, Serialize)]
 pub struct MenuData {
+    view: Option<String>,
     items: Vec<Option<Entry>>,
     theme: Theme,
 }
@@ -96,7 +97,12 @@ pub async fn popup_menu_open(
     theme: Theme,
     x: f64,
     y: f64,
+    view: Option<String>,
 ) -> Result<Option<usize>, String> {
+    if view.as_deref().is_some_and(|v| v != "downloads") {
+        return Err("Неизвестный вид панели".into());
+    }
+    let downloads = view.as_deref() == Some("downloads");
     if !registered(&app, &window) {
         return Err("Окно не может открыть меню".into());
     }
@@ -166,9 +172,9 @@ pub async fn popup_menu_open(
         .map(|e| e.text.chars().count())
         .max()
         .unwrap_or(16) as f64;
-    let width =
+    let mut width =
         ((longest * theme.font_size * 0.57 + 48.).clamp(230., 460.) * monitor_scale).min(max_w);
-    let height = ((items
+    let mut height = ((items
         .iter()
         .map(|e| {
             if e.is_some() {
@@ -181,6 +187,10 @@ pub async fn popup_menu_open(
         + 14.)
         * monitor_scale)
         .min(max_h);
+    if downloads {
+        width = (416. * monitor_scale).min(max_w);
+        height = (470. * monitor_scale).min(max_h);
+    }
     let left = anchor_x.clamp(
         area_position.x as f64 + margin,
         area_position.x as f64 + margin + (area_size.width as f64 - 2. * margin - width).max(0.),
@@ -197,7 +207,7 @@ pub async fn popup_menu_open(
         label.clone(),
         Pending {
             owner: owner.clone(),
-            data: MenuData { items, theme },
+            data: MenuData { items, theme, view },
             ready: false,
             seen_focus: false,
             sender,
@@ -290,7 +300,7 @@ pub async fn popup_menu_open(
         }
         _ => {}
     });
-    let result = tokio::time::timeout(Duration::from_secs(120), async {
+    let result = tokio::time::timeout(Duration::from_secs(if downloads { 3600 } else { 120 }), async {
         loop {
             tokio::select! {
                 result = &mut receiver => break result.unwrap_or(None),
@@ -482,4 +492,26 @@ pub fn popup_menu_lock(app: tauri::AppHandle, window: WebviewWindow) -> Result<(
     }
     crate::browser_lock::request_lock(app);
     Ok(())
+}
+
+// Popup commands resolve the registered owner, never a caller-supplied window or path.
+fn download_owner(app: &tauri::AppHandle, window: &WebviewWindow) -> Result<WebviewWindow, String> {
+    if crate::browser_lock::locked_global() { return Err("Браузер заблокирован".into()); }
+    let owner = app.state::<PopupMenuState>().menus.lock().unwrap()
+        .get(window.label()).filter(|p| p.data.view.as_deref() == Some("downloads"))
+        .map(|p| p.owner.clone()).ok_or("Панель загрузок закрыта")?;
+    app.get_webview_window(&owner).ok_or_else(|| "Родительское окно закрыто".into())
+}
+#[tauri::command]
+pub async fn popup_downloads_list(app: tauri::AppHandle, window: WebviewWindow) -> Result<Vec<crate::zagruzki::Zapis>, String> {
+    download_owner(&app, &window)?;
+    Ok(crate::zagruzki::zagruzki_spisok().await)
+}
+#[tauri::command]
+pub async fn popup_download_action(app: tauri::AppHandle, window: WebviewWindow, super_id: String, id: String, action: String) -> Result<(), String> {
+    let owner = download_owner(&app, &window)?;
+    if !matches!(action.as_str(), "open" | "folder" | "pause" | "resume" | "cancel" | "retry") {
+        return Err("Неизвестное действие загрузки".into());
+    }
+    crate::zagruzki::zagruzka_deystvie(app.clone(), owner, app.state::<crate::Sostoyanie>(), super_id, id, action).await
 }

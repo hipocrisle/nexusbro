@@ -35,7 +35,7 @@ class InspectorNoRedirect(urllib.request.HTTPRedirectHandler):
 
 class WindowsClient(Client):
     """WebView2 inspector reads shell IPC; all UI clicks are physical input."""
-    def __init__(self, inspector, diagnostic=None):
+    def __init__(self, inspector, diagnostic=None, required_label_prefix=None):
         self.seq = 0
         diagnostic = diagnostic if diagnostic is not None else {}
         diagnostic['stage'] = 'http_target_list'
@@ -70,7 +70,7 @@ class WindowsClient(Client):
             self.ws = candidate
             diagnostic['stage'] = 'shell_ipc_probe'
             try:
-                if self.js('!!window.__TAURI_INTERNALS__?.invoke'):
+                if self.js('!!window.__TAURI_INTERNALS__?.invoke') and (required_label_prefix is None or str(self.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')).startswith(required_label_prefix)):
                     diagnostic['stage'] = 'ready'
                     return
                 diagnostic['shell_ipc_present'] = False
