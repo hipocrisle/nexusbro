@@ -953,17 +953,26 @@ try:
     assert firefox_source.execute('SELECT count(*) FROM moz_bookmarks').fetchone()==(2,)
     results.append({'native_browser_import_chromium_and_live_firefox_wal':True,'native_bookmark_toggle':True})
     ui('Закрыть библиотеку',['Button']).click_input()
-    for expected in (True,False):
-        # The modal/CEF focus restoration and settings persistence are async.
-        # Send one physical shortcut to a known visible shell focus target;
-        # observe its actual persisted result, never retry the key or set data.
-        focus_ui('Адрес страницы',['Edit','ComboBox'])
+    # Closing the library restores the native page asynchronously. Exercise the
+    # browser shortcut from the actual CEF page, not WebView2's URL edit where
+    # its built-in browser accelerators can consume Ctrl+Shift+B.
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline:
+        if not any(x.element_info.name=='Закрыть библиотеку' for x in uia_descendants(win)):break
+        time.sleep(.05)
+    assert not any(x.element_info.name=='Закрыть библиотеку' for x in uia_descendants(win))
+    initial_bar=json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))['panel_zakladok']
+    assert isinstance(initial_bar,bool)
+    for expected in (not initial_bar,initial_bar):
+        r=rect(container)
+        gui.click(r.left+60,r.top+90)
         gui.hotkey('ctrl','shift','b')
         deadline=time.monotonic()+5
         while time.monotonic()<deadline:
             actual=json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))['panel_zakladok']
             if actual is expected:break
             time.sleep(.05)
+        results.append({'bookmark_bar_shortcut_observation':{'initial':initial_bar,'expected':expected,'actual':actual,'focus_target':'native_page'}})
         assert actual is expected,'Bookmark bar shortcut did not reach its persisted state'
     results.append({'native_bookmark_bar_toggle':True})
     gui.hotkey('ctrl','h')
