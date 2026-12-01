@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from security_native import require, wait_for
+from client import Client
 from download_fixture_target import fixture_target
 from download_popup_probe import connect_popup, progress as popup_progress, close_panel, page_still_painted
 from download_startup_facts import collect_startup_facts, owned_failure_screenshot
@@ -243,6 +244,38 @@ def run(args):
         report['stage'] = 'startup'; client = device.start()
         wm = OwnedWindowManager(device, root / 'wm'); device.player_wm = wm
         identity = native_app_identity(device)
+        def detach_main():
+            # WebKit-инспектор держит ОДНО соединение: перед attach к popup
+            # main-клиент закрывается, после — reconnect (паттерн
+            # page_save_native «reuse one inspector connection at a time»).
+            nonlocal client
+            try: client.close()
+            except Exception: pass
+            client = None
+        def reconnect_main():
+            nonlocal client
+            candidate = Client(display=device.display, port=device.inspector, page_index=0)
+            try:
+                require(candidate.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label') == 'main',
+                        'main_page_reconnect_failed')
+            except Exception:
+                try: candidate.close()
+                except Exception: pass
+                raise
+            client = candidate; device.client = client
+        def popup_session(body):
+            # Единственное inspector-соединение на время работы с popup.
+            detach_main()
+            popup = None
+            try:
+                popup = connect_popup(device, remaining(10))
+                body(popup)
+                popup = None  # close_panel уже закрыл popup-клиент
+            finally:
+                if popup is not None:
+                    try: popup.close()
+                    except Exception: pass
+                reconnect_main()
         switch_super(client, identifier, timeout=remaining(10))
         # Fixture setup uses the ordinary selection command. Download
         # acceptance below still requires the actual painted page OS clicks.
@@ -303,21 +336,23 @@ def run(args):
         wait_download(client, 'note.txt',
             lambda d: d.get('status') == 'Готово' and (download_dir / 'note.txt').is_file(),
             'note.txt did not complete with a real file', remaining(30))
-        popup=connect_popup(device,remaining(10))
-        close_panel(popup,device)
+        popup_session(lambda popup: close_panel(popup, device))
         def toolbar_open(expect_percent):
             def toolbar_ready():
                 return client.js("(()=>{const b=document.querySelector('.downloads-status'),p=document.querySelector('.pole');if(!b||!p)return false;const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom<=p.getBoundingClientRect().top&&parseInt(b.querySelector('b')?.textContent||'0',10)>0&&Boolean(b.querySelector('i'))==="+('true' if expect_percent else 'false')+";})()") is True
             wait_for(toolbar_ready,'Live download indicator missing from actual browser chrome',remaining(10))
             require(native_app_identity_alive(device,identity),'Download toolbar owner changed')
-            # The panel must have opened automatically, not only after clicking.
-            popup=connect_popup(device,remaining(10))
-            name='file-known.bin' if expect_percent else 'file-unknown.bin'
-            first=popup_progress(popup,name,expect_percent,remaining(8))
+            # Автопанель уже открылась на старте загрузки (доказывается
+            # popup_progress ниже); страница под ней жива. Проба main-клиентом
+            # ДО передачи единственного inspector-соединения popup-окну.
             require(page_still_painted(client,device),'Underlying page missing')
-            if expect_percent:
-                wait_for(lambda:popup_progress(popup,name,True,remaining(3))['value']>first['value'],'Visible popup percentage did not advance',remaining(8))
-            close_panel(popup,device)
+            name='file-known.bin' if expect_percent else 'file-unknown.bin'
+            def observe(popup):
+                first=popup_progress(popup,name,expect_percent,remaining(8))
+                if expect_percent:
+                    wait_for(lambda:popup_progress(popup,name,True,remaining(3))['value']>first['value'],'Visible popup percentage did not advance',remaining(8))
+                close_panel(popup,device)
+            popup_session(observe)
             require(client.js('!document.querySelector(".library-panel")'),'Small popup unexpectedly opened full library')
             report['checks'].append('real_toolbar_known_progress' if expect_percent else 'real_toolbar_unknown_indeterminate')
 
