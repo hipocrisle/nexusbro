@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "diagnostic_only": true,
+  "completed": true,
+  "checks": [
+    "known_length_progress_real",
+    "real_toolbar_known_progress",
+    "known_progress_visible_in_owned_popup",
+    "unknown_length_indeterminate_state",
+    "real_toolbar_unknown_indeterminate",
+    "unknown_progress_visible_indeterminate",
+    "received_bytes_advance",
+    "real_files_completed",
+    "library_rows_and_actions_real",
+    "open_file_uses_saved_safe_path",
+    "record_removal_keeps_file",
+    "sections_isolated_real"
+  ],
+  "open_launch": "test_shim_only",
+  "real_os_associations": "unclosed_criterion",
+  "windows_explorer_path": "unclosed_criterion",
+  "popup_raster": [
+    {
+      "note_popup": {
+        "header_rgb": [
+          12,
+          17,
+          27
+        ],
+        "fon2_rgb": [
+          12,
+          17,
+          27
+        ]
+      }
+    },
+    {
+      "header": {
+        "header_rgb": [
+          12,
+          17,
+          27
+        ],
+        "fon2_rgb": [
+          12,
+          17,
+          27
+        ]
+      },
+      "bar": {
+        "bar_value": 16,
+        "bar_filled_rgb": [
+          100,
+          154,
+          222
+        ],
+        "bar_empty_rgb": [
+          36,
+          41,
+          50
+        ]
+      }
+    },
+    {
+      "header": {
+        "header_rgb": [
+          12,
+          17,
+          27
+        ],
+        "fon2_rgb": [
+          12,
+          17,
+          27
+        ]
+      }
+    }
+  ],
+  "owned_exit": {
+    "parent_normal_exit": true,
+    "native_members_observed": 8,
+    "os_identities_observed": 14,
+    "all_known_native_executions_exited": true,
+    "native_members_complete": true,
+    "tracker_seconds": 0.02,
+    "scope": "bounded_owned_fixture_not_universal_noescape_proof",
+    "harness_kill_used_for_acceptance": false,
+    "clean_shutdown_receipt_verified": true,
+    "actual_app_identity_bound": true,
+    "launcher_is_actual_app": false,
+    "actual_app_execution_exited": true,
+    "launcher_exit_zero": true
+  },
+  "cleanup_completed": true,
+  "wall_seconds": 29.718,
+  "producer_run": 46676109338,
+  "app_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
+  "test_source": "22efb4f44bbe7176e0dd684870ebf46f96748d4e",
+  "run": 46693803846,
+  "job": 142808140947,
+  "platform": "linux",
+  "note": "Controlled HTTP downloads and owned native popup; file launch shim is intentionally disclosed; real Windows OS actions are a separate required suite."
+}
