@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../desktop/src-tauri/src/youtube_player/player.js'), 'utf8');
-function fixture(separate = true, qualities = null) {
+function fixture(separate = true, qualities = null, extra = null) {
   class Element {
     constructor() { const classes = new Set(); this.classList = {add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)}; this.events = new Map(); this.paused = true; this.readyState = 4; this.currentTime = 12; this.duration = 120; this.options = []; this.value = ''; this.volume = 1; this.playCalls = 0; }
     get selectedIndex() { return this.options.findIndex(o => o.value === this.value); }
@@ -26,10 +26,15 @@ function fixture(separate = true, qualities = null) {
   const elements = new Map(); const document = new Element(); document.hidden = false;
   document.getElementById = name => { if (!elements.has(name)) elements.set(name, new Element()); return elements.get(name); };
   document.createElement = () => new Element();
-  const window = new Element(); let timers = 0, now = 0; const intervals = new Map();
-  vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}}, setInterval(callback) { timers++; intervals.set(timers,callback); return timers; }, clearInterval(id) { intervals.delete(id); }, Date: class extends Date { static now() { return now; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
+  const window = new Element(); let timers = 0, now = 0; const intervals = new Map(); const timeouts = new Map();
+  vm.runInNewContext(source, {document, window, URL, Intl, console: {debug() {}},
+    setInterval(callback) { timers++; intervals.set(timers,callback); return timers; },
+    clearInterval(id) { intervals.delete(id); },
+    setTimeout(callback, delay) { timers++; timeouts.set(timers,{callback,at:now+(delay||0)}); return timers; },
+    clearTimeout(id) { timeouts.delete(id); },
+    Date: class extends Date { static now() { return now; } }, innerWidth:1280, innerHeight:720, VTTCue: class {}});
   const video = document.getElementById('video'), audio = document.getElementById('audio');
-  const config = {title: 'Fixture', video: qualities ? qualities[0].url : 'https://fixture.googlevideo.com/videoplayback?video', ...(separate ? {audio: 'https://fixture.googlevideo.com/videoplayback?audio'} : {}), ...(qualities ? {qualities} : {})};
+  const config = {title: 'Fixture', video: qualities ? qualities[0].url : 'https://fixture.googlevideo.com/videoplayback?video', ...(separate ? {audio: 'https://fixture.googlevideo.com/videoplayback?audio'} : {}), ...(qualities ? {qualities} : {}), ...(extra || {})};
   assert.equal(window.NB_LIGHT.configure(config), true);
   const quality = document.getElementById('quality');
   const chosen = quality.options.find(o => o.selected); if (chosen) quality.value = chosen.value;
@@ -39,7 +44,7 @@ function fixture(separate = true, qualities = null) {
     fullscreen(on) { document.fullscreenElement=on?document.getElementById('player'):null;document.emit('fullscreenchange'); },
     controlsVisible() { return document.getElementById('player').classList.contains('controls-visible'); },
     pointerMove() { document.emit('pointermove'); },
-    advance(ms) { now+=ms;for(const callback of intervals.values())callback(); },
+    advance(ms) { now+=ms;for(const [id,t] of [...timeouts])if(t.at<=now){timeouts.delete(id);t.callback();}for(const callback of intervals.values())callback(); },
     click() { document.getElementById('play').emit('click'); },
     visibility(hidden) { document.hidden = hidden; document.emit('visibilitychange'); },
     status() { return document.getElementById('status').textContent; }};
@@ -330,4 +335,137 @@ test('dispose removes the pending source metadata callback', () => {
   assert.equal(f.video.events.get('loadedmetadata').length, base + 1);
   f.player.dispose();
   assert.equal(f.video.events.get('loadedmetadata').length, base - 1);
+});
+
+// Bounded same-source transport retry (native flag retry_transient_media).
+const RETRY = {retry_transient_media: true};
+const RECONNECT = 'Повторное подключение…';
+
+test('transport retry reloads the SAME source once after 1500ms and resumes with position', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.currentTime = 30; f.audio.currentTime = 30;
+  f.video.error = {code:4, message:'private'};
+  f.video.emit('error');
+  assert.equal(f.status(), RECONNECT);
+  assert.equal(f.quality.value, 'v1080');
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  f.video.error = null;
+  f.advance(1499);
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?v1080');
+  f.advance(1);
+  assert.equal(f.video.src, 'https://fixture.googlevideo.com/videoplayback?v1080');
+  assert.equal(f.status(), RECONNECT);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.video.currentTime, 30); assert.equal(f.audio.currentTime, 30);
+  assert.equal(f.status(), '');
+});
+
+test('one retry then one alternate cap then terminal, budgets shared per selection', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  f.video.error = null; f.advance(1500);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false);
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
+  f.video.error = null; f.video.emit('loadedmetadata'); await settle();
+  f.video.error = {code:2}; f.video.emit('error');
+  assert.equal(f.status(), TERMINAL);
+  f.advance(3000);
+  assert.equal(f.status(), TERMINAL);
+});
+
+test('decoder error 3 skips the transport retry and goes to the alternate directly', () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.video.error = {code:3}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
+});
+
+test('simultaneous audio failure forbids the transport retry', () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.audio.error = {code:2}; f.video.error = {code:4};
+  f.video.emit('error');
+  assert.equal(f.status(), TERMINAL);
+  f.advance(3000);
+  assert.equal(f.status(), TERMINAL);
+  assert.equal(f.quality.value, 'v1080');
+});
+
+test('explicit pause during a pending retry cancels the timer', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.button.textContent, 'Пауза');
+  const calls = f.video.playCalls;
+  f.click();
+  assert.equal(f.button.textContent, 'Воспроизвести');
+  f.video.error = null;
+  f.advance(3000);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.playCalls, calls);
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+});
+
+test('preload retry: Play before the timer upgrades resume without killing it', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.status(), RECONNECT);
+  assert.equal(f.button.textContent, 'Воспроизвести');
+  f.click();
+  assert.equal(f.button.textContent, 'Пауза');
+  f.video.error = null;
+  f.advance(1500);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+});
+
+test('preload retry without Play never autoplays', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.video.error = {code:4}; f.video.emit('error');
+  f.video.error = null;
+  f.advance(1500);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  assert.equal(f.video.playCalls, 0);
+  assert.equal(f.status(), 'Готово к воспроизведению');
+});
+
+test('explicit quality change resets the retry budget', async () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.click(); await settle();
+  f.video.error = {code:4}; f.video.emit('error');
+  f.video.error = null; f.advance(1500);
+  f.video.emit('loadedmetadata'); await settle();
+  f.select('v720');
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false);
+  f.video.error = {code:2}; f.video.emit('error');
+  assert.equal(f.status(), RECONNECT);
+  assert.equal(f.quality.value, 'v720');
+  f.video.error = null; f.advance(1500);
+  f.video.emit('loadedmetadata'); await settle();
+  assert.equal(f.video.paused, false);
+});
+
+test('dispose cancels a pending retry timer', () => {
+  const f = fixture(true, QUALITIES, RETRY);
+  f.video.error = {code:4}; f.video.emit('error');
+  f.player.dispose();
+  f.advance(3000);
+  assert.equal(f.video.playCalls, 0);
+  assert.equal(f.video.paused, true);
+});
+
+test('config without the flag keeps the previous alternate-first behavior', () => {
+  const f = fixture(true, QUALITIES);
+  f.video.error = {code:4}; f.video.emit('error');
+  assert.equal(f.quality.value, 'a1080');
+  assert.equal(f.status(), 'Совместимый поток · 1080p');
+  f.advance(3000);
+  assert.equal(f.quality.value, 'a1080');
 });

@@ -64,6 +64,17 @@
   // them; any later pause/dispose/manual choice bumps the epoch and makes
   // the carried state stale.
   let pendingSwitch = null;
+  // ONE bounded same-source transport retry before the alternate codec:
+  // native Home facts show an initial CDN 403 that succeeds on the SAME
+  // admitted URL seconds later. Enabled only by the native config flag; the
+  // budget is per explicit selection (reset exactly where fallbackUsed is)
+  // and never on play/pause/canplay. At most one timer exists per player
+  // and every cancel path goes through pause().
+  let retryEnabled = false, retryUsed = false, retryTimer = null, retryPending = null;
+  function clearRetry() {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null; retryPending = null;
+  }
   let controlsUntil = 0;
   function showFullscreenControls() {
     if (document.fullscreenElement !== player) return;
@@ -90,12 +101,13 @@
   // It must not become the readiness gate for background listening.
   const activeMedia = () => separate && document.hidden ? [audio] : media();
   const bufferReady = () => activeMedia().every(m => m.readyState >= 3);
-  function pause() { ++epoch; intended = false; syncing = false; pendingSwitch = null; sourceMetadataClear(); clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
-  // While a source switch is pending its carried resume IS the user's play
-  // intent: the Play/Pause toggle and the button label must honor it even
-  // though the internal pause() cleared the raw flag.
+  function pause() { ++epoch; intended = false; syncing = false; pendingSwitch = null; sourceMetadataClear(); clearRetry(); clearInterval(timer); timer = null; media().forEach(m => m.pause()); button.textContent = 'Воспроизвести'; updateView(); tick(false); }
+  // While a source switch or a transport retry is pending its carried resume
+  // IS the user's play intent: the Play/Pause toggle and the button label
+  // must honor it even though the internal pause() cleared the raw flag.
   const effectiveIntended = () => intended
-    || (pendingSwitch !== null && pendingSwitch.epoch === epoch && pendingSwitch.resume);
+    || (pendingSwitch !== null && pendingSwitch.epoch === epoch && pendingSwitch.resume)
+    || (retryTimer !== null && retryPending !== null && retryPending.resume);
   function error() { if (disposed) return; pause(); setStatus('Не удалось воспроизвести видео. Можно открыть обычный YouTube.'); }
   // ONE alternate-codec attempt at the SAME height (never another resolution):
   // closest fps wins, lower fps wins a tie. Only backend-validated metadata
@@ -134,11 +146,37 @@
     video.addEventListener('loadedmetadata', sourceMetadata, {once:true});
     video.load();
   }
+  function scheduleRetry(id, resume, position) {
+    pause();
+    retryPending = {id, resume, position};
+    button.textContent = resume ? 'Пауза' : 'Воспроизвести';
+    setStatus('Повторное подключение…');
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      const pending = retryPending; retryPending = null;
+      if (disposed || !pending) return;
+      // SAME already admitted URL, one reload, carried intent/position; the
+      // normal epoch guards of switchSource apply from here on.
+      switchSource(pending.id, pending.resume, 'Повторное подключение…', pending.position);
+    }, 1500);
+  }
   function videoFailed() {
     if (disposed) return;
     const code = video.error ? video.error.code : 0;
-    // A simultaneous audio failure is not codec-specific: never fall back.
-    if (!fallbackUsed && !(separate && audio.error) && (code === 2 || code === 3 || code === 4)) {
+    // A simultaneous audio failure is not codec-specific: never retry or
+    // fall back. Decoder errors (3) skip the transport retry - the same
+    // bytes will not decode differently; aborted (1) and policy rejects
+    // without a MediaError stay terminal as before.
+    const audioFailed = separate && Boolean(audio.error);
+    if (!audioFailed && retryEnabled && !retryUsed && (code === 2 || code === 4)) {
+      retryUsed = true;
+      const carry = pendingSwitch !== null && pendingSwitch.epoch === epoch ? pendingSwitch : null;
+      scheduleRetry(quality.value, carry ? carry.resume : intended,
+                    carry ? carry.position
+                          : (separate ? audio.currentTime : video.currentTime));
+      return;
+    }
+    if (!fallbackUsed && !audioFailed && (code === 2 || code === 3 || code === 4)) {
       const alt = alternateCodec(quality.value);
       if (alt) {
         const carry = pendingSwitch && pendingSwitch.epoch === epoch ? pendingSwitch : null;
@@ -161,6 +199,14 @@
   }
   async function play() {
     if (!configured || disposed) return;
+    if (retryTimer !== null && retryPending !== null) {
+      // A scheduled transport retry owns the next source load: Play only
+      // upgrades its resume intent instead of touching the errored element
+      // or cancelling the retry epoch.
+      retryPending.resume = true;
+      button.textContent = 'Пауза';
+      return;
+    }
     intended = true; const run = ++epoch;
     if (timer === null) timer = setInterval(updateView, 250);
     if (bufferReady()) syncing = false;
@@ -195,7 +241,7 @@
     // previous source is still pending carries that pending resume/position,
     // unless an explicit pause already canceled it.
     const carry = pendingSwitch !== null && pendingSwitch.epoch === epoch ? pendingSwitch : null;
-    fallbackUsed = false; stickyStatus = '';
+    fallbackUsed = false; retryUsed = false; stickyStatus = '';
     switchSource(quality.value, carry ? carry.resume : intended, 'Смена качества…',
                  carry ? carry.position : undefined);
   });
@@ -295,6 +341,7 @@
       }
       quality.hidden = qualities.size < 2;
       fallbackUsed = false; stickyStatus = '';
+      retryEnabled = config.retry_transient_media === true; retryUsed = false;
       document.getElementById('title').textContent = config.title.slice(0, 512);
       document.title = config.title.slice(0, 512) + ' — Лёгкий YouTube';
       let restored = false;
