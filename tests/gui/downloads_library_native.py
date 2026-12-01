@@ -158,6 +158,25 @@ WAIT_MESSAGES = {
     'CEF area (.pole) unavailable for trusted clicks': 'initial_viewport_not_ready',
     'Tile not painted or ownership lost before click': 'download_tile_paint_or_owner_missing',
     'Trusted click did not reach the fixture HTTP branch': 'download_click_http_not_reached',
+    'Live download indicator missing from actual browser chrome': 'toolbar_indicator_timeout',
+    'Download toolbar owner changed': 'toolbar_owner_changed',
+    'Underlying page missing': 'page_blank_under_popup',
+    'CEF page went blank while downloads popup was open': 'page_blank_under_popup',
+    'Automatic owned downloads panel did not open': 'auto_popup_missing',
+    'Real popup progressbar missing': 'popup_progressbar_missing',
+    'Popup progressbar is not visible': 'popup_progressbar_not_visible',
+    'Known/unknown real popup progress mismatch': 'popup_progress_kind_mismatch',
+    'Visible popup percentage did not advance': 'popup_percent_stall',
+    'Downloads popup does not own real focus': 'popup_focus_missing',
+    'Popup surface is not painted with its theme': 'popup_surface_not_painted',
+    'Popup theme --fon2 unavailable': 'popup_theme_unavailable',
+    'Popup theme --fon2 unparsable': 'popup_theme_unparsable',
+    'Owned downloads popup window is not unique': 'popup_window_not_unique',
+    'Owned popup geometry invalid': 'popup_geometry_invalid',
+    'Known progress mid-range sample unavailable': 'popup_bar_sample_unavailable',
+    'Known progress fill is not rasterized': 'popup_bar_fill_not_rasterized',
+    'Small popup unexpectedly opened full library': 'popup_opened_full_library',
+    'main_page_reconnect_failed': 'main_reconnect_failed',
 }
 
 
@@ -532,6 +551,11 @@ def run(args):
             'native_assertion' if type(error).__name__ in ('NativeFailure', 'AssertionError') else 'downloads_native_unavailable')
         report['failure_type'] = type(error).__name__ if type(error).__name__ in (
             'NativeFailure', 'AssertionError', 'RuntimeError', 'OSError', 'KeyError', 'TypeError') else 'Other'
+        # Точное место отказа без locals/source/URL — как в Windows-драйвере.
+        import traceback
+        report['exception_sites'] = [{'file': Path(frame.filename).name[:100],
+            'line': frame.lineno, 'function': frame.name[:100]}
+            for frame in traceback.extract_tb(error.__traceback__)[-4:]]
         try:
             if client is not None:
                 report['downloads_at_failure'] = download_summary(client)
