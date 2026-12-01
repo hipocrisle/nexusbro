@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.2.29",
-  "published": false,
+  "published": true,
   "machine_acceptance_complete": true,
   "candidate": {
-    "status": "native_accepted_publication_pending",
+    "status": "published_and_publicly_verified",
     "source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
     "build_run": "46676109338",
     "native_evidence": "native-ci-summary.json"
@@ -37,9 +37,7 @@
       "exact_403_mechanism_established": false
     }
   },
-  "blockers": [
-    "verified public updater publication"
-  ],
+  "blockers": [],
   "linux_native_acceptance": {
     "run": 46693803846,
     "job": 142808140947,
@@ -50,5 +48,11 @@
     "run": 46695268353,
     "test_source": "f1601cc93276015b010391ac751e8b61c294b5e7",
     "conclusion": "success"
+  },
+  "public_verification": {
+    "run": 46698457840,
+    "attempt": 2,
+    "proof": "release-public.json",
+    "signature_proof": "release-signatures.json"
   }
 }
