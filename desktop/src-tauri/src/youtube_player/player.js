@@ -301,11 +301,20 @@
   for (const m of [video, audio]) {
     m.addEventListener('waiting', () => {
       if (!intended || (m === video && separate && document.hidden)) return;
-      // A 'waiting' queued while a track was still filling can be dispatched
-      // only after every active buffer is ready again; honoring that stale
-      // event would pause both tracks with no later canplay to recover.
-      if (bufferReady()) return;
-      syncing = true; media().forEach(item => item.pause()); setStatus('Буферизация…');
+      // Stale by RECIPIENT: a 'waiting' queued while this track was filling
+      // can be dispatched only after that track is ready again; honoring it
+      // would pause the OTHER, genuinely starving track.
+      if (m.readyState >= 3) return;
+      syncing = true; setStatus('Буферизация…');
+      if (separate && m === audio) {
+        // Genuine audio underflow: the native engine stalls its own clock
+        // while .paused stays false; pausing the starved element itself
+        // would de-prioritize its loading/decoding. Hold only the video.
+        video.pause();
+      } else {
+        // Genuine video (or muxed) underflow keeps the pause-both policy.
+        media().forEach(item => item.pause());
+      }
     });
     m.addEventListener('canplay', () => {
       if (syncing && intended && bufferReady()) {

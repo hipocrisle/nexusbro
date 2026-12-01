@@ -60,7 +60,8 @@ test('hidden video waiting does not pause separate audio', async () => {
 test('audio buffering resumes in background without waiting for suspended video', async () => {
   const f = fixture(); f.click(); await settle(); f.visibility(true);
   f.video.readyState = 2; f.audio.readyState = 2; f.audio.emit('waiting');
-  assert.equal(f.audio.paused, true); assert.equal(f.status(), 'Буферизация…');
+  // Genuine audio underflow keeps the starved element natively running.
+  assert.equal(f.audio.paused, false); assert.equal(f.status(), 'Буферизация…');
   const videoCalls = f.video.playCalls;
   f.audio.readyState = 4; f.audio.emit('canplay'); await settle();
   assert.equal(f.audio.paused, false); assert.equal(f.video.playCalls, videoCalls);
@@ -586,10 +587,12 @@ test('hidden video waiting stays ignored; hidden audio honors only real stalls',
   assert.equal(f.audio.paused, false);
   f.audio.readyState = 2;
   f.audio.emit('waiting');                // real audio underrun in background
-  assert.equal(f.audio.paused, true);
+  assert.equal(f.audio.paused, false);    // native underflow: element keeps running
+  assert.equal(f.status(), 'Буферизация…');
   f.audio.readyState = 4;                 // lost canplay in background
   f.advance(250); await settle();
   assert.equal(f.audio.paused, false);
+  assert.equal(f.status(), '');
 });
 
 test('buffered facts: ahead, start tolerance, gap, clamp, NaN and range cap', () => {
@@ -628,11 +631,15 @@ test('audio_ready mirrors the audio element readyState as a bounded number', () 
 });
 
 // Audio-only circular wait: paused audio at readyState 2 with >=1s buffered.
+// The genuine underflow event now leaves the starved audio element RUNNING
+// (only video is held), so the rare already-paused state the fallback kick
+// exists for is modeled explicitly with an extra audio.pause().
 const audioStall = (f, aheadMs) => {
   f.audio.readyState = 2;
   f.audio.buffered = {length: 1, start: () => f.audio.currentTime - 1,
                       end: () => f.audio.currentTime + aheadMs / 1000};
   f.audio.emit('waiting');
+  f.audio.pause();
 };
 
 test('paused audio at readyState 2 with >=1s buffered resumes via the tick', async () => {
@@ -657,6 +664,7 @@ test('no kick below 1000ms buffered or when video is not ready', async () => {
   g.audio.readyState = 2;
   g.audio.buffered = {length: 1, start: () => 11, end: () => 13};
   g.audio.emit('waiting');
+  g.audio.pause();                     // rare already-paused state
   g.advance(1000); await settle();
   assert.equal(g.audio.paused, true);
 });
@@ -709,13 +717,14 @@ test('ordinary ready-3 recovery is not limited by the kick cooldown', async () =
   audioStall(f, 1637);
   f.advance(250); await settle();          // kick consumes the cooldown slot
   assert.equal(f.audio.paused, false);
-  f.audio.readyState = 2;                  // real stall again, below kick buffer
+  f.audio.readyState = 2;                  // genuine re-stall below kick buffer
   f.audio.buffered = {length: 1, start: () => 11, end: () => 11.5};
   f.audio.emit('waiting');
-  assert.equal(f.audio.paused, true);
+  assert.equal(f.audio.paused, false);     // native underflow keeps it running
+  assert.equal(f.video.paused, true);
   f.audio.readyState = 3;                  // ordinary canplay-equivalent state
-  f.audio.buffered = {length: 1, start: () => 11, end: () => 11.5};
   f.advance(250); await settle();          // bufferReady path, no cooldown
+  assert.equal(f.video.paused, false);
   assert.equal(f.audio.paused, false);
 });
 
@@ -728,4 +737,61 @@ test('audio recovery cooldown uses monotonic time across wall-clock corrections'
   assert.equal(f.audio.paused, true);
   f.shiftWall(-7200000); f.advance(750); await settle();
   assert.equal(f.audio.paused, false);
+});
+
+// Genuine audio underflow keeps the starved element running; stale events
+// are classified by the RECIPIENT readyState.
+test('stale waiting is classified by the recipient: video ready 4 never pauses starving audio', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4; f.audio.readyState = 2;
+  f.video.emit('waiting');                 // stale video event
+  assert.equal(f.video.paused, false);
+  assert.equal(f.audio.paused, false);     // starving audio untouched
+  assert.notEqual(f.status(), 'Буферизация…');
+});
+
+test('stale waiting is classified by the recipient: audio ready 4 with video 2 is ignored', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 2; f.audio.readyState = 4;
+  f.audio.emit('waiting');                 // stale audio event
+  assert.equal(f.video.paused, false);
+  assert.equal(f.audio.paused, false);
+});
+
+test('genuine audio underflow holds only the video and resumes both on ready 3', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4; f.audio.readyState = 2;
+  f.audio.emit('waiting');
+  assert.equal(f.video.paused, true);      // video held for sync
+  assert.equal(f.audio.paused, false);     // starved engine keeps running
+  assert.equal(f.status(), 'Буферизация…');
+  f.advance(250); await settle();          // no premature tick resume (audio 2)
+  assert.equal(f.video.paused, true);
+  f.audio.readyState = 3; f.audio.emit('canplay'); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.status(), '');
+});
+
+test('hidden audio underflow stays natively unpaused and recovers on the tick', async () => {
+  const f = fixture(); f.click(); await settle(); f.visibility(true);
+  f.video.readyState = 0; f.audio.readyState = 2;
+  f.audio.emit('waiting');
+  assert.equal(f.audio.paused, false);
+  f.advance(250); await settle();          // audio still 2: no resume
+  assert.equal(f.status(), 'Буферизация…');
+  f.audio.readyState = 3;                  // lost canplay in background
+  f.advance(250); await settle();
+  assert.equal(f.audio.paused, false);
+  assert.equal(f.status(), '');
+});
+
+test('explicit user pause during a genuine audio underflow wins over recovery', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4; f.audio.readyState = 2;
+  f.audio.emit('waiting');
+  f.click();                               // explicit pause
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  f.audio.readyState = 4;
+  f.advance(1000); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
 });
