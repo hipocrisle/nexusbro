@@ -64,6 +64,9 @@ fn decode(bytes: &[u8]) -> Reply {
         "audio_error",
         "video_network",
         "video_ready",
+        "audio_ready",
+        "video_buffered_ms",
+        "audio_buffered_ms",
         "disposed",
         "playing",
         "separate",
@@ -101,7 +104,7 @@ fn decode(bytes: &[u8]) -> Reply {
             Value::Bool(source.get(field).and_then(Value::as_bool).ok_or(FAILED)?),
         );
     }
-    for (field, maximum) in [("video_error", 4u64), ("audio_error", 4), ("video_network", 3), ("video_ready", 4)] {
+    for (field, maximum) in [("video_error", 4u64), ("audio_error", 4), ("video_network", 3), ("video_ready", 4), ("audio_ready", 4), ("video_buffered_ms", 86_400_000), ("audio_buffered_ms", 86_400_000)] {
         let number = source.get(field).and_then(Value::as_u64).filter(|n| *n <= maximum).ok_or(FAILED)?;
         clean.insert(field.into(), json!(number));
     }
@@ -186,6 +189,9 @@ fn diagnose(bytes: &[u8]) -> &'static str {
         "audio_error",
         "video_network",
         "video_ready",
+        "audio_ready",
+        "video_buffered_ms",
+        "audio_buffered_ms",
         "disposed",
         "playing",
         "separate",
@@ -362,7 +368,7 @@ impl Drop for Probe {
 mod tests {
     use super::*;
     fn data() -> Value {
-        json!({"configured":true,"video_error":0,"audio_error":0,"video_network":2,"video_ready":4,"disposed":false,"volume":1.0,"muted":false,"default_sink":true,"active_control":1,"quality_index":0,"quality_count":2,"caption_selected":-1,"caption_cues":0,"caption_active":0,"caption_showing":false,"fullscreen":false,"fullscreen_video_fills_viewport":false,"hidden":false,"video_paused":false,"audio_paused":false,"playing":true,"separate":true,"position":2.25,"duration":600,"skew":0.02,"decoded":66,"dropped":1,"audio_position":2.23,"video_width":1920,"video_height":1080})
+        json!({"configured":true,"video_error":0,"audio_error":0,"video_network":2,"video_ready":4,"audio_ready":4,"video_buffered_ms":5000,"audio_buffered_ms":10000,"disposed":false,"volume":1.0,"muted":false,"default_sink":true,"active_control":1,"quality_index":0,"quality_count":2,"caption_selected":-1,"caption_cues":0,"caption_active":0,"caption_showing":false,"fullscreen":false,"fullscreen_video_fills_viewport":false,"hidden":false,"video_paused":false,"audio_paused":false,"playing":true,"separate":true,"position":2.25,"duration":600,"skew":0.02,"decoded":66,"dropped":1,"audio_position":2.23,"video_width":1920,"video_height":1080})
     }
     fn envelope(value: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"result":{"type":"object","value":value}})).unwrap()
@@ -371,7 +377,7 @@ mod tests {
     fn reconstructs_only_bounded_native_player_fields() {
         let bytes = envelope(data());
         let value = decode(&bytes).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 31);
+        assert_eq!(value.as_object().unwrap().len(), 34);
         assert_eq!(value["decoded"], 66);
         assert_eq!(value["playing"], true);
         let mut result: Value = serde_json::from_slice(&bytes).unwrap();
@@ -395,6 +401,11 @@ mod tests {
             ("audio_error", json!(-1)),
             ("video_network", json!(4)),
             ("video_ready", json!(5)),
+            ("audio_ready", json!(5)),
+            ("video_buffered_ms", json!(-1)),
+            ("video_buffered_ms", json!(86_400_001)),
+            ("audio_buffered_ms", json!(86_400_001)),
+            ("audio_buffered_ms", json!(0.5)),
             ("quality_count", json!(1025)),
             ("configured", json!("true")),
             ("position", json!(-1)),
