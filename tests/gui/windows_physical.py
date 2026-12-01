@@ -715,20 +715,25 @@ try:
         # UIA SetFocus can report success for a virtual edit hidden BELOW the
         # sticky footer. A user must scroll it into the painted body and click
         # it before typing; do that instead of trusting virtual focus alone.
-        trace={'wheel_steps':0,'physical_click':False}
+        trace={'page_down_keys':0,'physical_click':False,'scroll_strategy':'physical_PageDown_from_visible_name','field_rects':[]}
         results.append({'native_start_url_physical_input':trace})
-        for scroll_step in range(6):
+        for scroll_step in range(4):
             candidates=uia_descendants(win)
             fields=[x for x in candidates if x.element_info.name=='Открыть сразу' and x.element_info.control_type=='Edit' and x.is_enabled()]
             footers=[x for x in candidates if x.element_info.name=='Создать' and x.element_info.control_type=='Button' and x.is_visible()]
             assert len(fields)==1 and len(footers)==1,'Start URL edit/footer must be unique'
             field=fields[0];bounds=field.rectangle();footer=footers[0].rectangle();owner=rect(hwnd)
             trace['field_before_click']={'top':bounds.top,'bottom':bounds.bottom,'footer_top':footer.top}
+            trace['field_rects'].append(dict(trace['field_before_click']))
             if bounds.right-bounds.left>80 and bounds.top>=owner.top+45 and bounds.bottom<=footer.top-6:
                 break
-            assert scroll_step<5,'Start URL remained occluded after bounded physical scrolling'
-            gui.moveTo((bounds.left+bounds.right)//2,max(owner.top+80,footer.top-80))
-            gui.scroll(-4);trace['wheel_steps']+=1;time.sleep(.25)
+            assert scroll_step<3,'Start URL remained occluded after bounded physical PageDown'
+            if scroll_step==0:
+                # Activate the real WebView through an already visible edit.
+                # Legacy Win32 wheel events on the hosted VM did not move this
+                # scroll container; PageDown is ordinary browser keyboard input.
+                ui('Название',['Edit']).click_input()
+            gui.press('pagedown');trace['page_down_keys']+=1;time.sleep(.35)
         field.click_input();trace['physical_click']=True
         deadline=time.monotonic()+3
         while time.monotonic()<deadline and not field.element_info.element.CurrentHasKeyboardFocus:time.sleep(.1)
