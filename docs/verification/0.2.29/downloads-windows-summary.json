@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "diagnostic_only": true,
+  "completed": true,
+  "full_acceptance": true,
+  "open_completed": true,
+  "folder_completed": true,
+  "checks": [
+    "real_download_completed",
+    "windows_real_active_auto_popup_percentage_advances",
+    "library_opened_real_ctrl_j",
+    "open_file_own_born_editor_exact_path",
+    "folder_new_window_exact_address"
+  ],
+  "real_os_associations": "gha_default_txt_only",
+  "owned_exit": {
+    "parent_normal_exit": true,
+    "native_members_observed": 6,
+    "os_identities_observed": 13,
+    "all_known_native_executions_exited": true,
+    "native_members_complete": true,
+    "tracker_seconds": 0.02,
+    "scope": "bounded_owned_fixture_not_universal_noescape_proof",
+    "harness_kill_used_for_acceptance": false,
+    "clean_shutdown_receipt_verified": true,
+    "actual_app_identity_bound": true,
+    "launcher_is_actual_app": true,
+    "actual_app_execution_exited": true,
+    "launcher_exit_zero": true
+  },
+  "cleanup_components": {
+    "folder_closed": true,
+    "editor_gone": true
+  },
+  "cleanup_completed": true,
+  "wall_seconds": 22.937,
+  "editor_proof": {
+    "exe": "notepad.exe",
+    "birth_after_click": true,
+    "exact_private_path_in_cmdline": true
+  },
+  "folder_proof": {
+    "proof": "com_locationurl_exact"
+  },
+  "producer_run": 46676109338,
+  "app_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
+  "test_source": "f1601cc93276015b010391ac751e8b61c294b5e7",
+  "run": 46695268353
+}

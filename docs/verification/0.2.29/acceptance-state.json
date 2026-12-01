@@ -2,9 +2,9 @@
   "schema": 1,
   "version": "0.2.29",
   "published": false,
-  "machine_acceptance_complete": false,
+  "machine_acceptance_complete": true,
   "candidate": {
-    "status": "linux_accepted_windows_acceptance_pending",
+    "status": "native_accepted_publication_pending",
     "source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
     "build_run": "46676109338",
     "native_evidence": "native-ci-summary.json"
@@ -38,13 +38,17 @@
     }
   },
   "blockers": [
-    "native Windows acceptance completion",
     "verified public updater publication"
   ],
   "linux_native_acceptance": {
     "run": 46693803846,
     "job": 142808140947,
     "test_source": "22efb4f44bbe7176e0dd684870ebf46f96748d4e",
+    "conclusion": "success"
+  },
+  "windows_native_acceptance": {
+    "run": 46695268353,
+    "test_source": "f1601cc93276015b010391ac751e8b61c294b5e7",
     "conclusion": "success"
   }
 }

@@ -1,0 +1,19 @@
+{
+  "producer_run": 46676109338,
+  "app_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
+  "test_source": "f1601cc93276015b010391ac751e8b61c294b5e7",
+  "run": 46695268353,
+  "physical_scenario_passed": true,
+  "checks": {
+    "native_bookmark_bar_toggle": true,
+    "native_download_file_and_history": true,
+    "download_keeps_source_document_url": true,
+    "native_shell_ctrl_shift_l_locks_browser": true,
+    "native_vault_reset_confirmation_cancel_exact_cipher_archive_empty_vault_no_account": true,
+    "native_vault_reset_restart_requires_new_master_rejects_old_master": true,
+    "native_vault_restore_old_master_returns_saved_secret_and_archives_replaced_new_cipher": true,
+    "success": true
+  },
+  "recovery_focus_observed_main_root_all": true,
+  "prior_relock_failure_cause_established": false
+}
