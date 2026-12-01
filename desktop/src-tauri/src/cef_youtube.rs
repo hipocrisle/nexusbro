@@ -276,7 +276,7 @@ pub fn open_webm(
         let label=if f.ext=="mp4"{format!("{base} · AV1")}else{base};
         serde_json::json!({"id":f.format_id,"label":label,"url":f.url.as_str(),"height":f.height,"fps":f.fps.unwrap_or(0.0),"codec":if f.ext=="mp4"{"av1"}else{"vp9"}})
     }).collect();
-    let config = serde_json::json!({"title":data.metadata.title(),"video":video.url.as_str(),"audio":audio.url.as_str(),"qualities":choices,"captions":data.captions.iter().map(|t|t.metadata()).collect::<Vec<_>>(),"position":position,"resume_available":restored.is_some(),"source":data.metadata.id().watch_url()});
+    let config = serde_json::json!({"title":data.metadata.title(),"video":video.url.as_str(),"audio":audio.url.as_str(),"qualities":choices,"captions":data.captions.iter().map(|t|t.metadata()).collect::<Vec<_>>(),"position":position,"resume_available":restored.is_some(),"source":data.metadata.id().watch_url(),"retry_transient_media":true});
     let json = zeroize::Zeroizing::new(
         serde_json::to_string(&config).map_err(|_| "Не удалось подготовить видео")?,
     );
