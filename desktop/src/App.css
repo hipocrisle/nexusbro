@@ -53,29 +53,10 @@ body {
   box-shadow: inset 3px 0 0 var(--akcent);
 }
 .vkladka .imya { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Подсказки супер-вкладок остаются в themed DOM: никогда не native-popup,
-   перехватывающий ввод. Рисуется только короткое имя строки; статусы
-   синхронизации остаются в атрибуте data-super-hint для проверок состояния.
-   position:fixed выносит подсказку из скроллера: скрытые боксы больше не
-   раздувают scrollHeight рейки и не зажимают ширину подсказки в ширину
-   панели; верх строки приходит из JS через --super-hint-top. */
-.super-cloud-row > .vkladka[data-super-hint] { position: relative; }
-.super-cloud-row > .vkladka[data-super-hint]::after {
-  content: attr(data-super-name);
-  position: fixed; z-index: 40; left: calc(var(--reika-w) + 10px);
-  top: var(--super-hint-top, 8px);
-  width: max-content; max-width: min(320px, calc(100vw - var(--reika-w) - 26px));
-  max-height: calc(100vh - var(--super-hint-top, 8px) - 8px); overflow: hidden;
-  padding: 7px 9px;
-  border: 1px solid var(--kraj); border-radius: 7px;
-  background: var(--fon2); color: var(--tekst);
-  box-shadow: 0 4px 14px #0005; font-size: 12px; font-weight: normal;
-  line-height: 1.4; white-space: normal; overflow-wrap: anywhere;
-  opacity: 0; visibility: hidden; pointer-events: none;
-}
-.super-cloud-row > .vkladka[data-super-hint]:is(:hover, :focus-visible)::after {
-  opacity: 1; visibility: visible; transition: opacity .12s .4s;
-}
+/* Рисованной подсказки у супер-вкладок нет: DOM не виден поверх нативного
+   движка, а native title перехватывает ввод. Имя и приватность доступны в
+   aria-label; data-super-hint остаётся непечатаемым атрибутом состояния.
+   Скрытых боксов в скроллере больше нет — фантомный scrollHeight рейки ушёл. */
 .tochka { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--akcent); }
 .tochka[data-pryamo="da"] { background: #6b7384; }
 .tochka.spit { background: #4a5162; box-shadow: none; }
