@@ -953,8 +953,18 @@ try:
     assert firefox_source.execute('SELECT count(*) FROM moz_bookmarks').fetchone()==(2,)
     results.append({'native_browser_import_chromium_and_live_firefox_wal':True,'native_bookmark_toggle':True})
     ui('Закрыть библиотеку',['Button']).click_input()
-    gui.hotkey('ctrl','shift','b');time.sleep(.3);assert json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))['panel_zakladok']
-    gui.hotkey('ctrl','shift','b');time.sleep(.3);assert not json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))['panel_zakladok']
+    for expected in (True,False):
+        # The modal/CEF focus restoration and settings persistence are async.
+        # Send one physical shortcut to a known visible shell focus target;
+        # observe its actual persisted result, never retry the key or set data.
+        focus_ui('Адрес страницы',['Edit','ComboBox'])
+        gui.hotkey('ctrl','shift','b')
+        deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            actual=json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))['panel_zakladok']
+            if actual is expected:break
+            time.sleep(.05)
+        assert actual is expected,'Bookmark bar shortcut did not reach its persisted state'
     results.append({'native_bookmark_bar_toggle':True})
     gui.hotkey('ctrl','h')
     # Await the newly opened dialog's focused search, not a stale close button
