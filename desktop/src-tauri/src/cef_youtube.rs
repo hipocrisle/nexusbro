@@ -653,6 +653,9 @@ pub fn privacy_audio_range_plan(browser:i32,frame:&str,operation:u64,request_url
     let grants=documents().0.lock().ok()?;
     let media=grants.get(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame))?.media.as_ref()?;
     let audio=media.formats.iter().find(|f|crate::youtube_light_download::supports_audio(f)&&crate::youtube_audio_range::admitted_matches(f.url.as_str(),request_url))?;
+    // Metadata without a usable signed content length retains its original
+    // request semantics; it never admits a synthesized range alias.
+    if crate::youtube_audio_range::content_length(audio.url.as_str()).is_none() { return None; }
     Some(crate::youtube_audio_range::plan(audio.url.as_str(),request_url,range))
 }
 
