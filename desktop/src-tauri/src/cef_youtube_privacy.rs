@@ -112,7 +112,7 @@ fn before_resource_impl(
         return refused(5);
     };
     let range = Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string());
-    let audio_plan = match crate::cef_youtube::privacy_audio_range_plan(browser, &frame, *operation, &url,
+    let media_plan = match crate::cef_youtube::privacy_media_range_plan(browser, &frame, *operation, &url,
         if range.is_empty(){None}else{Some(range.as_str())}) {
         Some(Ok(plan)) => Some(plan),
         Some(Err(_)) => return refused(16),
@@ -136,7 +136,7 @@ fn before_resource_impl(
             if count > 128 || bytes > 65536 {
                 return refused(7);
             }
-            if (audio_plan.is_some() && name.eq_ignore_ascii_case("Range"))
+            if (media_plan.is_some() && name.eq_ignore_ascii_case("Range"))
                 || (transport_header(&name) && media_headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(&name)))
                 || secret_header(&name)
                 || name.eq_ignore_ascii_case("cache-control")
@@ -155,11 +155,11 @@ fn before_resource_impl(
     if !clean.append("Cache-Control", "no-store") || !clean.append("Pragma", "no-cache") {
         return refused(8);
     }
-    if let Some(plan) = audio_plan.as_ref() {
+    if let Some(plan) = media_plan.as_ref() {
         if !clean.append("Range", &plan.range_header) { return refused(8); }
     }
     request.set_header_map(Some(&mut clean));
-    if let Some(plan) = audio_plan.as_ref() {
+    if let Some(plan) = media_plan.as_ref() {
         if url.as_str()!=plan.url.as_str() { request.set_url(Some(&CefString::from(plan.url.as_str()))); }
         let actual = Zeroizing::new(CefString::from(&request.url()).to_string());
         if actual.as_str()!=plan.url.as_str() || CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string()!=plan.range_header {
