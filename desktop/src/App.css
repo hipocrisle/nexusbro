@@ -33,9 +33,12 @@ body {
 }
 .spisok {
   flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  scrollbar-width: none;
   display: flex; flex-direction: column; gap: 2px;
   padding: 4px 8px;
 }
+/* Ползунок рейки скрыт, прокрутка колесом и с клавиатуры сохраняется. */
+.spisok::-webkit-scrollbar { display: none; }
 .vkladka {
   display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 8px 10px; text-align: left;
@@ -50,14 +53,20 @@ body {
   box-shadow: inset 3px 0 0 var(--akcent);
 }
 .vkladka .imya { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Super hints stay in the themed DOM: never an input-grabbing native popup.
-   Parent scrolling/clipping is intentionally unchanged. The full accessible
-   name remains on the button when the sidebar displays its abbreviation. */
+/* Подсказки супер-вкладок остаются в themed DOM: никогда не native-popup,
+   перехватывающий ввод. Рисуется только короткое имя строки; статусы
+   синхронизации остаются в атрибуте data-super-hint для проверок состояния.
+   position:fixed выносит подсказку из скроллера: скрытые боксы больше не
+   раздувают scrollHeight рейки и не зажимают ширину подсказки в ширину
+   панели; верх строки приходит из JS через --super-hint-top. */
 .super-cloud-row > .vkladka[data-super-hint] { position: relative; }
 .super-cloud-row > .vkladka[data-super-hint]::after {
-  content: attr(data-super-hint);
-  position: absolute; z-index: 10; top: calc(100% + 4px); left: 0;
-  width: max-content; max-width: 100%; padding: 7px 9px;
+  content: attr(data-super-name);
+  position: fixed; z-index: 40; left: calc(var(--reika-w) + 10px);
+  top: var(--super-hint-top, 8px);
+  width: max-content; max-width: min(320px, calc(100vw - var(--reika-w) - 26px));
+  max-height: calc(100vh - var(--super-hint-top, 8px) - 8px); overflow: hidden;
+  padding: 7px 9px;
   border: 1px solid var(--kraj); border-radius: 7px;
   background: var(--fon2); color: var(--tekst);
   box-shadow: 0 4px 14px #0005; font-size: 12px; font-weight: normal;

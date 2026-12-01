@@ -8,7 +8,7 @@ import {shortcutKey} from "./shortcuts";
 import SecuritySettings from "./SecuritySettings";
 import Biblioteka from "./Biblioteka";
 import Vybor from "./Vybor";
-import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { CSSProperties, SyntheticEvent, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import Icon from "./Icons";
@@ -400,6 +400,14 @@ export default function App() {
   const localClosed=cloudSaved.filter(v=>!v.privatnaya&&!v.id.startsWith("pvt-")&&!openedIds.has(v.id)&&!cloud.selected(v.id,v.privatnaya));
   const hasCloud=cloudOpen.length+cloudClosed.length>0;
   function syncCloud(){setOshibka("");void cloud.run().catch(error=>setOshibka(String(error)));}
+  // Подсказка супер-вкладки рисуется у края рейки: строке достаточно отдать
+  // свой верх в CSS-переменную, без ре-рендера. Native title не используем —
+  // в embedded-оболочке он перехватывает ввод.
+  function pometitSuperPodskazku(e: SyntheticEvent<HTMLElement>) {
+    const knopka = e.currentTarget;
+    const r = knopka.getBoundingClientRect();
+    knopka.style.setProperty("--super-hint-top", Math.max(8, Math.min(r.top, window.innerHeight - 40)) + "px");
+  }
   function renderSuper(v:Vidno){return (
             <div className="super-cloud-row" data-super-row={v.id} key={v.id}><button
               type="button"
@@ -425,7 +433,10 @@ export default function App() {
                   {text:"Перезагрузить",action:async()=>{const o=await invoke<Otvet>("perezagruzit",{id:v.id});if(!o.ok)setOshibka(o.soobshchenie);setVkladki(await invoke<Vidno[]>("spisok"));}}
                 ],e.clientX,e.clientY,setOshibka).catch(err=>setOshibka(String(err)));
               }}
-              data-super-hint={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "") + " — " + (v.proxy || "прямое соединение") + " · " + cloud.label(v.id,v.privatnaya) + (v.sohranena ? " · Есть в сохранённых" : "")}
+              data-super-hint={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "") + " · " + cloud.label(v.id,v.privatnaya) + (v.sohranena ? " · Есть в сохранённых" : "")}
+              data-super-name={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "")}
+              onMouseEnter={pometitSuperPodskazku}
+              onFocus={pometitSuperPodskazku}
             >
               <span
                 className={"tochka" + (v.zapushchena ? "" : " spit")}
@@ -437,7 +448,7 @@ export default function App() {
               </span>
             </button></div>
   );}
-  function renderSaved(v:Nastrojki){return <div className="super-cloud-row super-cloud-row-saved" data-super-row={v.id} key={v.id}><button type="button" data-super-id={v.id} data-cloud-state={cloud.state(v.id)} data-cloud-saved="true" className={"vkladka super-cloud-saved"+(cloud.selected(v.id)?" super-cloud-selected":"")+(superColor(v.cvet)?" super-colored":"")} style={superColor(v.cvet)?{"--super-color":v.cvet} as CSSProperties:undefined} aria-label={v.nazvanie+" — сохранённая супер-вкладка, открыть"} data-super-hint={v.nazvanie+" · Сохранена на устройстве; открыть · "+cloud.label(v.id)} onClick={()=>void otkrytSohranennuyu(v.id)}>
+  function renderSaved(v:Nastrojki){return <div className="super-cloud-row super-cloud-row-saved" data-super-row={v.id} key={v.id}><button type="button" data-super-id={v.id} data-cloud-state={cloud.state(v.id)} data-cloud-saved="true" className={"vkladka super-cloud-saved"+(cloud.selected(v.id)?" super-cloud-selected":"")+(superColor(v.cvet)?" super-colored":"")} style={superColor(v.cvet)?{"--super-color":v.cvet} as CSSProperties:undefined} aria-label={v.nazvanie+" — сохранённая супер-вкладка, открыть"} data-super-hint={v.nazvanie+" · Сохранена на устройстве; открыть · "+cloud.label(v.id)} data-super-name={v.nazvanie} onMouseEnter={pometitSuperPodskazku} onFocus={pometitSuperPodskazku} onClick={()=>void otkrytSohranennuyu(v.id)}>
     <span className="super-cloud-saved-name"><span className="imya">{v.nazvanie}</span><small>Сохранена · открыть</small></span><span className="kratkoe-imya">{Array.from(v.nazvanie).slice(0,3).join('')}</span>
   </button></div>;}
   return (
