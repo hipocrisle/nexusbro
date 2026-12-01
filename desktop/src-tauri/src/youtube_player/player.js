@@ -96,6 +96,25 @@
   }, true);
   const setStatus = text => { status.textContent = text; };
   const tick = ready => console.debug(ready ? '__NEXUSBRO_LIGHT_READY__' : '__NEXUSBRO_LIGHT_TICK__');
+  // Readonly numeric buffer fact: milliseconds buffered ahead of the current
+  // position. Scans at most 64 TimeRanges for the one containing
+  // currentTime (with a 50ms start tolerance); anything unusual is 0.
+  // No URLs, no strings, no new privileges.
+  const bufferedAheadMs = m => {
+    try {
+      const r = m.buffered, t = m.currentTime;
+      if (!r || typeof r.length !== 'number' || !Number.isFinite(t)) return 0;
+      const count = Math.min(r.length, 64);
+      for (let i = 0; i < count; i++) {
+        const start = r.start(i), end = r.end(i);
+        if (start <= t + .05 && end >= t) {
+          const ahead = (end - t) * 1000;
+          return Number.isFinite(ahead) && ahead > 0 ? Math.min(Math.round(ahead), 86400000) : 0;
+        }
+      }
+    } catch (_) {}
+    return 0;
+  };
   const media = () => separate ? [video, audio] : [video];
   // Hidden muted video can be suspended by Chromium independently of audio.
   // It must not become the readiness gate for background listening.
@@ -276,6 +295,10 @@
   for (const m of [video, audio]) {
     m.addEventListener('waiting', () => {
       if (!intended || (m === video && separate && document.hidden)) return;
+      // A 'waiting' queued while a track was still filling can be dispatched
+      // only after every active buffer is ready again; honoring that stale
+      // event would pause both tracks with no later canplay to recover.
+      if (bufferReady()) return;
       syncing = true; media().forEach(item => item.pause()); setStatus('Буферизация…');
     });
     m.addEventListener('canplay', () => {
@@ -297,6 +320,12 @@
   function updateView() {
     player.classList.toggle('playing', intended && !syncing && !video.paused && (!separate || !audio.paused));
     if (disposed || !configured) return;
+    // Recover a lost canplay through the existing tick: when every active
+    // buffer is ready again while a stall is still latched, resume via the
+    // normal play() path (syncing cleared BEFORE play, like the canplay
+    // handler). No new timers; a user pause/dispose cleared syncing/intended
+    // already, so this never overrides an explicit stop.
+    if (syncing && intended && bufferReady()) { syncing = false; align(); void play(); }
     if (document.fullscreenElement === player) player.classList.toggle('controls-visible', Date.now() < controlsUntil);
     duration = Number.isFinite(video.duration) ? video.duration : 0;
     if (separate && Number.isFinite(audio.duration)) duration = Math.min(duration, audio.duration);
@@ -415,7 +444,7 @@
     snapshot() {
       const bounds = document.fullscreenElement === player ? video.getBoundingClientRect() : null;
       const fullscreenVideoFillsViewport = Boolean(bounds && Math.abs(bounds.left) <= 1 && Math.abs(bounds.top) <= 1 && Math.abs(bounds.width - innerWidth) <= 1 && Math.abs(bounds.height - innerHeight) <= 1);
-      return {configured, disposed, video_error: video.error?.code || 0, audio_error: audio.error?.code || 0, video_network: video.networkState || 0, video_ready: video.readyState || 0, volume: (separate ? audio : video).volume, muted: (separate ? audio : video).muted, default_sink: (separate ? audio : video).sinkId === '', active_control: Math.max(0, ['', 'play', 'seek', 'quality', 'volume', 'fullscreen', 'captions', 'download-video', 'download-audio', 'download-cancel', 'sponsor', 'ordinary'].indexOf(document.activeElement?.id || '')), quality_index: quality.selectedIndex, quality_count: quality.options.length, caption_selected: Number.parseInt(captions.value, 10), caption_cues: textTrack?.cues?.length || 0, caption_active: textTrack?.activeCues?.length || 0, caption_showing: textTrack?.mode === 'showing', fullscreen: Boolean(document.fullscreenElement), fullscreen_video_fills_viewport: fullscreenVideoFillsViewport, hidden: document.hidden, video_paused: video.paused, audio_paused: audio.paused, playing: intended && !video.paused && (!separate || !audio.paused),
+      return {configured, disposed, video_error: video.error?.code || 0, audio_error: audio.error?.code || 0, video_network: video.networkState || 0, video_ready: video.readyState || 0, audio_ready: audio.readyState || 0, video_buffered_ms: bufferedAheadMs(video), audio_buffered_ms: bufferedAheadMs(audio), volume: (separate ? audio : video).volume, muted: (separate ? audio : video).muted, default_sink: (separate ? audio : video).sinkId === '', active_control: Math.max(0, ['', 'play', 'seek', 'quality', 'volume', 'fullscreen', 'captions', 'download-video', 'download-audio', 'download-cancel', 'sponsor', 'ordinary'].indexOf(document.activeElement?.id || '')), quality_index: quality.selectedIndex, quality_count: quality.options.length, caption_selected: Number.parseInt(captions.value, 10), caption_cues: textTrack?.cues?.length || 0, caption_active: textTrack?.activeCues?.length || 0, caption_showing: textTrack?.mode === 'showing', fullscreen: Boolean(document.fullscreenElement), fullscreen_video_fills_viewport: fullscreenVideoFillsViewport, hidden: document.hidden, video_paused: video.paused, audio_paused: audio.paused, playing: intended && !video.paused && (!separate || !audio.paused),
         position: video.currentTime || 0, audio_position: separate ? audio.currentTime || 0 : video.currentTime || 0, duration, separate,
         video_width: video.videoWidth || 0, video_height: video.videoHeight || 0,
         skew: separate ? Math.abs(audio.currentTime - video.currentTime) : 0,

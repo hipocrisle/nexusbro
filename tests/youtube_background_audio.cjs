@@ -9,7 +9,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../desktop/src-tauri/src/youtube_player/player.js'), 'utf8');
 function fixture(separate = true, qualities = null, extra = null) {
   class Element {
-    constructor() { const classes = new Set(); this.classList = {add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)}; this.events = new Map(); this.paused = true; this.readyState = 4; this.currentTime = 12; this.duration = 120; this.options = []; this.value = ''; this.volume = 1; this.playCalls = 0; }
+    constructor() { const classes = new Set(); this.classList = {add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,on)=>on?classes.add(x):classes.delete(x)}; this.events = new Map(); this.paused = true; this.readyState = 4; this.currentTime = 12; this.duration = 120; this.options = []; this.value = ''; this.volume = 1; this.playCalls = 0; this.buffered = {length: 0, start() { return 0; }, end() { return 0; }}; }
     get selectedIndex() { return this.options.findIndex(o => o.value === this.value); }
     addEventListener(name, callback, options) {
       const entries = this.events.get(name) || []; entries.push({callback, once: options?.once}); this.events.set(name, entries);
@@ -536,4 +536,91 @@ test('duplicate stale video errors during a pending retry are ignored', async ()
   assert.equal(f.video.paused, false);
   f.video.error = {code:4}; f.video.emit('error');   // real post-retry failure
   assert.equal(f.quality.value, 'a1080');            // alternate cap as contracted
+});
+
+// Stale-waiting fix + readonly buffered facts (snapshot ABI 31 -> 34).
+test('stale waiting with every active buffer ready is ignored', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4; f.audio.readyState = 4;
+  f.video.emit('waiting');
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.notEqual(f.status(), 'Буферизация…');
+  f.audio.emit('waiting');
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+});
+
+test('a lost canplay recovers through the existing 250ms updateView tick', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 2; f.video.emit('waiting');
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  assert.equal(f.status(), 'Буферизация…');
+  f.video.readyState = 4;                 // recovered, but canplay is lost
+  f.advance(250); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.status(), '');
+});
+
+test('updateView recovery never overrides an explicit pause or dispose', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 2; f.video.emit('waiting');
+  f.click();                              // explicit pause during the stall
+  f.video.readyState = 4;
+  f.advance(1000); await settle();
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  const g = fixture(); g.click(); await settle();
+  g.video.readyState = 2; g.video.emit('waiting');
+  g.player.dispose();
+  g.video.readyState = 4;
+  const calls = g.video.playCalls;
+  g.advance(1000); await settle();
+  assert.equal(g.video.playCalls, calls);
+  assert.equal(g.video.paused, true);
+});
+
+test('hidden video waiting stays ignored; hidden audio honors only real stalls', async () => {
+  const f = fixture(); f.click(); await settle(); f.visibility(true);
+  f.audio.readyState = 4;
+  f.audio.emit('waiting');                // stale for the hidden audio policy
+  assert.equal(f.audio.paused, false);
+  f.audio.readyState = 2;
+  f.audio.emit('waiting');                // real audio underrun in background
+  assert.equal(f.audio.paused, true);
+  f.audio.readyState = 4;                 // lost canplay in background
+  f.advance(250); await settle();
+  assert.equal(f.audio.paused, false);
+});
+
+test('buffered facts: ahead, start tolerance, gap, clamp, NaN and range cap', () => {
+  const f = fixture();
+  const ranges = list => ({length: list.length, start: i => list[i][0], end: i => list[i][1]});
+  f.video.currentTime = 12; f.audio.currentTime = 12;
+  f.video.buffered = ranges([[10, 25]]);
+  f.audio.buffered = ranges([[0, 5], [11.97, 20]]);
+  let s = f.player.snapshot();
+  assert.equal(s.video_buffered_ms, 13000);
+  assert.equal(s.audio_buffered_ms, 8000);       // start <= t+.05 tolerance
+  f.video.buffered = ranges([[0, 5], [30, 40]]); // gap at currentTime
+  assert.equal(f.player.snapshot().video_buffered_ms, 0);
+  f.video.buffered = ranges([[0, 12 + 90000]]);  // clamp at 24h
+  assert.equal(f.player.snapshot().video_buffered_ms, 86400000);
+  f.video.buffered = ranges([[10, NaN]]);
+  assert.equal(f.player.snapshot().video_buffered_ms, 0);
+  f.video.currentTime = NaN;
+  assert.equal(f.player.snapshot().video_buffered_ms, 0);
+  f.video.currentTime = 12;
+  const many = ranges(Array.from({length: 100}, (_, i) => i === 99 ? [10, 20] : [i * 1000 + 100, i * 1000 + 200]));
+  f.video.buffered = many;                       // match beyond 64 ranges
+  assert.equal(f.player.snapshot().video_buffered_ms, 0);
+  f.video.buffered = {length: 1, start() { throw new Error('x'); }, end() { return 1; }};
+  assert.equal(f.player.snapshot().video_buffered_ms, 0);
+});
+
+test('audio_ready mirrors the audio element readyState as a bounded number', () => {
+  const f = fixture();
+  f.audio.readyState = 3;
+  assert.equal(f.player.snapshot().audio_ready, 3);
+  f.audio.readyState = 0;
+  assert.equal(f.player.snapshot().audio_ready, 0);
+  f.audio.readyState = NaN;
+  assert.equal(f.player.snapshot().audio_ready, 0);
 });
