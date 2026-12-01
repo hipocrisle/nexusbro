@@ -35,6 +35,7 @@ export default function PopupMenu(){
   return()=>{cancelled=true;};
  },[menu]);
  return <div ref={panel} className={menu?.view==='downloads'?'downloads-panel':'nexus-popup-menu'} tabIndex={-1} role={menu?.view==='downloads'?'dialog':'menu'} aria-label={menu?.view==='downloads'?'Загрузки':'Меню NexusBro'} onContextMenu={e=>e.preventDefault()} onKeyDown={e=>{
+  if(menu?.view==='downloads'&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&shortcutKey(e)==='j'){e.preventDefault();void select(0);return;}
   if(e.ctrlKey&&e.shiftKey&&!e.altKey&&shortcutKey(e)==='l'){e.preventDefault();void invoke('popup_menu_lock');return;}
   if(e.key==='Escape'||(e.key==='Tab'&&menu?.view!=='downloads')){e.preventDefault();void dismiss(true);return;}
   if(menu?.view==='downloads')return;

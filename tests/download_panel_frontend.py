@@ -40,6 +40,13 @@ try:
   assert page.evaluate("__calls.some(c=>c.cmd==='popup_menu_choose'&&c.args.index===0)")
   assert not page.evaluate("__calls.some(c=>c.cmd==='pokazat_dvizhki')")
   assert not errors,errors
+  shortcut=browser.new_page(viewport={'width':416,'height':252});shortcut.add_init_script(mock)
+  shortcut.goto(f'http://127.0.0.1:{server.server_port}/?popup=menu')
+  expect(shortcut.get_by_role('dialog',name='Загрузки')).to_be_visible()
+  shortcut.get_by_role('button',name='Закрыть загрузки').focus()
+  shortcut.keyboard.press('Control+j')
+  shortcut.wait_for_function("__calls.some(c=>c.cmd==='popup_menu_choose'&&c.args.index===0)")
+  shortcut.close()
   browser.close()
  print(json.dumps({'frontend_only':True,'known_advances':True,'unknown_indeterminate':True,'completed_actions':True,'full_library_footer':True,'cef_hide_not_requested':True}))
 finally:server.shutdown();server.server_close()
