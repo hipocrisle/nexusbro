@@ -543,6 +543,7 @@ jobs:
           cargo test --release --target ${{ matrix.target }} --lib cef_youtube_focus::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_youtube_stop_probe::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_youtube_privacy::tests -- --test-threads=1
+          cargo test --release --target ${{ matrix.target }} --lib youtube_audio_range::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_youtube_resume::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_youtube_resume_fixture::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_files::tests -- --test-threads=1

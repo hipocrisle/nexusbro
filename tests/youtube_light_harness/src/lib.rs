@@ -72,3 +72,6 @@ pub mod youtube_light_mux;
 
 #[path = "../../../desktop/src-tauri/src/youtube_light_reload.rs"]
 pub mod youtube_light_reload;
+
+#[path = "../../../desktop/src-tauri/src/youtube_audio_range.rs"]
+pub mod youtube_audio_range;

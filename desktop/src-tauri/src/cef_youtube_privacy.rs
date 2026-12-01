@@ -111,6 +111,13 @@ fn before_resource_impl(
     let Some(media_headers) = crate::cef_youtube::privacy_media_headers(browser, &frame, *operation, &url) else {
         return refused(5);
     };
+    let range = Zeroizing::new(CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string());
+    let audio_plan = match crate::cef_youtube::privacy_audio_range_plan(browser, &frame, *operation, &url,
+        if range.is_empty(){None}else{Some(range.as_str())}) {
+        Some(Ok(plan)) => Some(plan),
+        Some(Err(_)) => return refused(16),
+        None => None,
+    };
     let flags = anonymous_flags(request.flags());
     request.set_flags(flags);
     if request.flags() != flags {
@@ -129,7 +136,8 @@ fn before_resource_impl(
             if count > 128 || bytes > 65536 {
                 return refused(7);
             }
-            if (transport_header(&name) && media_headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(&name)))
+            if (audio_plan.is_some() && name.eq_ignore_ascii_case("Range"))
+                || (transport_header(&name) && media_headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(&name)))
                 || secret_header(&name)
                 || name.eq_ignore_ascii_case("cache-control")
                 || name.eq_ignore_ascii_case("pragma")
@@ -147,7 +155,17 @@ fn before_resource_impl(
     if !clean.append("Cache-Control", "no-store") || !clean.append("Pragma", "no-cache") {
         return refused(8);
     }
+    if let Some(plan) = audio_plan.as_ref() {
+        if !clean.append("Range", &plan.range_header) { return refused(8); }
+    }
     request.set_header_map(Some(&mut clean));
+    if let Some(plan) = audio_plan.as_ref() {
+        if url.as_str()!=plan.url.as_str() { request.set_url(Some(&CefString::from(plan.url.as_str()))); }
+        let actual = Zeroizing::new(CefString::from(&request.url()).to_string());
+        if actual.as_str()!=plan.url.as_str() || CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string()!=plan.range_header {
+            return refused(16);
+        }
+    }
     // CEF removes Referer from HeaderMap; it has a separate, validated API.
     // https://cef-builds.spotifycdn.com/docs/156.0/classCefRequest.html
     if let Some((_, referrer)) = media_headers.iter().find(|(name, _)| *name == "referer") {

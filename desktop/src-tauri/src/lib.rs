@@ -27,6 +27,7 @@ mod browser_backup;
 mod tab_routes;
 mod youtube_light;
 mod youtube_media_network_facts;
+mod youtube_audio_range;
 mod youtube_light_http;
 mod youtube_light_sidecar;
 mod youtube_light_extract;

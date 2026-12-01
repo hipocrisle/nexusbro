@@ -632,8 +632,9 @@ pub fn privacy_binding(browser:i32,frame:&str,document:&str)->Option<u64>{
     let grant=grants.get(&browser).filter(|g|g.document==document&&g.document_frame.as_deref()==Some(frame)&&g.media.is_some())?;
     Some(grant.generation)
 }
-/// Request URL remains RAM-only. Admission is exact against the validated native
-/// extractor result, not merely a googlevideo host or an origin supplied by JS.
+/// Request URL remains RAM-only. Admission binds the validated native extractor
+/// resource byte-for-byte; audio also permits only its bounded native range
+/// suffix. A googlevideo host or an origin supplied by JS grants nothing.
 pub fn privacy_media_headers(browser:i32,frame:&str,operation:u64,request_url:&str)->Option<Arc<crate::youtube_light_extract::AllowedHeaders>>{
     if request_url.len()>16384||request_url.bytes().any(|b|b.is_ascii_control()) {return None;}
     let Ok(url)=reqwest::Url::parse(request_url)else{return None;};
@@ -642,7 +643,17 @@ pub fn privacy_media_headers(browser:i32,frame:&str,operation:u64,request_url:&s
         ||!url.host_str().is_some_and(|host|host.ends_with(".googlevideo.com")&&host.len()>".googlevideo.com".len()){return None;}
     let Ok(grants)=documents().0.lock()else{return None;};
     grants.get(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame))
-        .and_then(|g|g.media.as_ref()).and_then(|media|media.formats.iter().find(|format|format.url.as_str()==url.as_str())).map(|format|format.headers.clone())
+        .and_then(|g|g.media.as_ref()).and_then(|media|media.formats.iter().find(|format|(format.url.as_str()==url.as_str() || (crate::youtube_light_download::supports_audio(format) && crate::youtube_audio_range::admitted_matches(format.url.as_str(),url.as_str()))))).map(|format|format.headers.clone())
+}
+
+/// Finite transport ranges for the already admitted audio resource only.
+/// The native generation/frame binding and route guard remain mandatory.
+/// Signed URL text and plans stay in RAM and never enter diagnostics.
+pub fn privacy_audio_range_plan(browser:i32,frame:&str,operation:u64,request_url:&str,range:Option<&str>)->Option<Result<crate::youtube_audio_range::Plan,crate::youtube_audio_range::Error>> {
+    let grants=documents().0.lock().ok()?;
+    let media=grants.get(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame))?.media.as_ref()?;
+    let audio=media.formats.iter().find(|f|crate::youtube_light_download::supports_audio(f)&&crate::youtube_audio_range::admitted_matches(f.url.as_str(),request_url))?;
+    Some(crate::youtube_audio_range::plan(audio.url.as_str(),request_url,range))
 }
 
 pub fn privacy_media_url(browser:i32,frame:&str,operation:u64,request_url:&str)->bool{
@@ -655,7 +666,7 @@ pub fn record_media_response(browser:i32,frame:&str,operation:u64,request_url:&s
     use crate::youtube_media_network_facts::Track;
     let Ok(mut grants)=documents().0.lock() else{return;};
     let Some(grant)=grants.get_mut(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame)) else{return;};
-    let track_and_ua=grant.media.as_ref().and_then(|media|media.formats.iter().find(|f|f.url.as_str()==request_url)).and_then(|f|{
+    let track_and_ua=grant.media.as_ref().and_then(|media|media.formats.iter().find(|f|(f.url.as_str()==request_url || (crate::youtube_light_download::supports_audio(f) && crate::youtube_audio_range::admitted_matches(f.url.as_str(),request_url))))).and_then(|f|{
         let ua=f.headers.iter().find(|(name,_)|*name=="user-agent").map(|(_,value)|u8::from(value==user_agent)).unwrap_or(2);
         let track=if f.kind==crate::youtube_light_extract::MediaKind::AudioOnly {Some(Track::Audio)}
             else {match f.vcodec.as_deref(){Some(c) if c=="av1"||c.starts_with("av01")=>Some(Track::Av1),Some(c) if c.starts_with("vp9")||c.starts_with("vp09")=>Some(Track::Vp9),_=>None}};
