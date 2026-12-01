@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.2.28",
-  "published": false,
+  "published": true,
   "machine_acceptance_complete": true,
   "candidate": {
-    "status": "accepted_awaiting_publication",
+    "status": "published_public_updater_verified",
     "source": "c2429b582e6813ef7eeecd98c419078d028a8867",
     "build_run": "46643631856",
     "native_evidence": "native-ci-summary.json"
@@ -70,5 +70,7 @@
       "codec": "vp9",
       "owner_intervention": false
     }
-  }
+  },
+  "publisher_run": 46650162884,
+  "public_verification": "release-public.json"
 }

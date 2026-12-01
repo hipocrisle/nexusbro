@@ -73,5 +73,6 @@
     "comparative_performance": "not_claimed"
   },
   "machine_acceptance_complete": true,
-  "published": false
+  "published": true,
+  "publisher_run": 46650162884
 }
