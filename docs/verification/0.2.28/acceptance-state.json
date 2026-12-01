@@ -4,8 +4,10 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "awaiting_transport_retry_native_and_public_youtube_acceptance",
-    "previous_native_evidence": "native-ci-summary.json"
+    "status": "awaiting_finite_audio_range_native_and_real_youtube_acceptance",
+    "previous_native_evidence": "native-ci-summary.json",
+    "source": "e0efeead804701b7277b2da8df65dbe3062d93dc",
+    "build_run": "46632537649"
   },
   "release_policy": {
     "mode": "functional",
@@ -17,9 +19,19 @@
   "public_youtube": {
     "playback_accepted": false,
     "vp9_root_cause_resolved": false,
-    "compatible_recovery": "bounded_same_source_retry_prepared_not_native_accepted",
+    "compatible_recovery": "finite_audio_ranges_prepared_not_native_accepted",
     "prior_diagnostics_do_not_accept_candidate": true,
     "observed_initial_response": 403,
-    "observed_same_source_manual_retry_response": 206
+    "observed_same_source_manual_retry_response": 206,
+    "transport_diagnostics": {
+      "diagnostic_only": true,
+      "light_controller_not_required_to_reproduce": true,
+      "remote_audio_media_seconds_in_35_wall": 15.929633,
+      "local_audio_media_seconds_in_35_wall": 34.892918,
+      "finite_query_audio_media_seconds_in_35_wall": 34.61949,
+      "open_query_audio_media_seconds_in_35_wall": 17.659002,
+      "finite_query_bytes": 2097152,
+      "not_candidate_acceptance": true
+    }
   }
 }
