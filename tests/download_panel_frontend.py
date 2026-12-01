@@ -17,13 +17,14 @@ window.__update=rows=>{window.__rows=rows;const cb=window.__events['zagruzki-izm
 try:
  with sync_playwright() as pw:
   browser=pw.chromium.launch(channel=os.environ.get('NEXUSBRO_PLAYWRIGHT_CHANNEL','chrome') or None,headless=True,args=['--no-sandbox'])
-  page=browser.new_page(viewport={'width':416,'height':470});page.add_init_script(mock)
+  page=browser.new_page(viewport={'width':416,'height':252});page.add_init_script(mock)
   errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
   page.goto(f'http://127.0.0.1:{server.server_port}/?popup=menu')
   expect(page.get_by_role('dialog',name='Загрузки')).to_be_visible()
   progress=page.get_by_role('progressbar');expect(progress).to_have_attribute('value','25')
   expect(page.get_by_text('128 Б/с',exact=False)).to_be_visible()
   assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+  assert page.locator('.downloads-panel-list').evaluate('e=>e.scrollHeight<=e.clientHeight'), 'one file should fit without internal scrolling'
   page.get_by_role('button',name='Пауза',exact=True).click()
   assert page.evaluate("__calls.some(c=>c.cmd==='popup_download_action'&&c.args.id==='one'&&c.args.superId==='fixture'&&c.args.action==='pause')")
   page.evaluate("__update([{...__rows[0],received:768,percent:75}])")

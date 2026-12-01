@@ -190,7 +190,7 @@ pub async fn popup_menu_open(
         .min(max_h);
     if downloads {
         width = (416. * monitor_scale).min(max_w);
-        height = ((114. + download_rows as f64 * 118.).min(470.) * monitor_scale).min(max_h);
+        height = ((114. + download_rows as f64 * 138.).min(470.) * monitor_scale).min(max_h);
     }
     let left = anchor_x.clamp(
         area_position.x as f64 + margin,
