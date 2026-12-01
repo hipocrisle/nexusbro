@@ -15,7 +15,7 @@ if os.environ.get('NATIVE_EVIDENCE'):
  request=os.environ['NATIVE_EVIDENCE'];assert len(request)<=512,'Native evidence request too large'
  from native_release_evidence import verified_native_jobs
  from prepare_release_draft import validate_native_jobs
- validate_native_jobs(verified_native_jobs(repo,run,metadata['headSha'],os.environ['GITHUB_RUN_ID'],json.loads(request)))
+ validate_native_jobs(verified_native_jobs(repo,run,metadata['headSha'],os.environ['GITHUB_RUN_ID'],json.loads(request)),allow_producer=True)
  external_native_verified=True
 assert external_native_verified or linux_accepted(metadata['jobs'],run,os.environ.get('LINUX_RUNTIME_BUILD',''),os.environ.get('LINUX_RUNTIME_RESULT','')),'Missing Linux acceptance of the exact candidate binary'
 # The replacement job verifies this too; retain an independent publication gate.
