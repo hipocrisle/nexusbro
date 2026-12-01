@@ -712,20 +712,38 @@ try:
         settings.click_input()
         ui('Открыть сразу',['Edit'],timeout=10)
     def fill_start_url(url):
-        # Focus the actual native edit control, then type real keys and read back.
-        # WebView2 ScrollItem/IsOffscreen ignore the sticky footer's occlusion.
-        fields=[x for x in uia_descendants(win) if x.element_info.name=='Открыть сразу' and x.element_info.control_type=='Edit' and x.is_enabled()]
-        assert fields,'No start URL edit control'
-        field=fields[0];field.set_focus();deadline=time.monotonic()+3
+        # UIA SetFocus can report success for a virtual edit hidden BELOW the
+        # sticky footer. A user must scroll it into the painted body and click
+        # it before typing; do that instead of trusting virtual focus alone.
+        trace={'wheel_steps':0,'physical_click':False}
+        results.append({'native_start_url_physical_input':trace})
+        for scroll_step in range(6):
+            candidates=uia_descendants(win)
+            fields=[x for x in candidates if x.element_info.name=='Открыть сразу' and x.element_info.control_type=='Edit' and x.is_enabled()]
+            footers=[x for x in candidates if x.element_info.name=='Создать' and x.element_info.control_type=='Button' and x.is_visible()]
+            assert len(fields)==1 and len(footers)==1,'Start URL edit/footer must be unique'
+            field=fields[0];bounds=field.rectangle();footer=footers[0].rectangle();owner=rect(hwnd)
+            trace['field_before_click']={'top':bounds.top,'bottom':bounds.bottom,'footer_top':footer.top}
+            if bounds.right-bounds.left>80 and bounds.top>=owner.top+45 and bounds.bottom<=footer.top-6:
+                break
+            assert scroll_step<5,'Start URL remained occluded after bounded physical scrolling'
+            gui.moveTo((bounds.left+bounds.right)//2,max(owner.top+80,footer.top-80))
+            gui.scroll(-4);trace['wheel_steps']+=1;time.sleep(.25)
+        field.click_input();trace['physical_click']=True
+        deadline=time.monotonic()+3
         while time.monotonic()<deadline and not field.element_info.element.CurrentHasKeyboardFocus:time.sleep(.1)
-        assert field.element_info.element.CurrentHasKeyboardFocus,'Start URL did not receive keyboard focus'
+        trace['uia_keyboard_focus']=bool(field.element_info.element.CurrentHasKeyboardFocus)
+        assert trace['uia_keyboard_focus'],'Start URL did not receive keyboard focus after physical click'
         gui.hotkey('ctrl','a');gui.write(url,interval=.001)
         deadline=time.monotonic()+3;actual=''
         while time.monotonic()<deadline:
             actual=field.iface_value.CurrentValue
-            if actual==url:return
+            if actual==url:
+                trace['typed_value_matches']=True
+                return
             time.sleep(.1)
-        raise AssertionError(('Start URL was not entered before Create',actual,url))
+        trace['typed_value_matches']=False
+        raise AssertionError(('Start URL was not entered after a visible physical click',actual,url))
     def choose_subscription_node(name):
         # UIA ScrollItem is unavailable for some WebView2 buttons. Use the same
         # physical wheel action a user needs for this deliberately scrollable form.
