@@ -160,7 +160,6 @@ fn before_resource_impl(
     }
     request.set_header_map(Some(&mut clean));
     if let Some(plan) = media_plan.as_ref() {
-        if url.as_str()!=plan.url.as_str() { request.set_url(Some(&CefString::from(plan.url.as_str()))); }
         let actual = Zeroizing::new(CefString::from(&request.url()).to_string());
         if actual.as_str()!=plan.url.as_str() || CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string()!=plan.range_header {
             return refused(16);

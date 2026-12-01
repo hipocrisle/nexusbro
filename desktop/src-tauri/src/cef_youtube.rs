@@ -196,7 +196,7 @@ mod tests {
         assert!(docs.resource(7, "frame-1", &url, &url).is_none());
     }
     #[test]
-    fn range_aliases_stay_bound_to_supported_tracks_frame_and_generation() {
+    fn bounded_headers_preserve_exact_urls_codec_scope_frame_and_generation() {
         let id=crate::youtube_light::VideoId::parse("BaW_jenozKc").unwrap();
         let codecs=[("opus","webm","none","opus",true),
             ("vp9","webm","vp9","none",true),
@@ -219,10 +219,13 @@ mod tests {
             let f=data.formats.iter().find(|f|f.format_id==name).unwrap();
             let original=f.url.as_str();let alias=format!("{original}&range=0-33554431");
             assert!(privacy_media_headers(browser,frame,generation,original).is_some());
-            assert_eq!(privacy_media_headers(browser,frame,generation,&alias).is_some(),supported);
-            assert!(privacy_media_headers(browser,"other-frame",generation,&alias).is_none());
-            assert!(privacy_media_headers(browser,frame,generation+1,&alias).is_none());
-            assert_eq!(privacy_media_range_plan(browser,frame,generation,original,Some("bytes=2097152-")).is_some(),supported);
+            assert!(privacy_media_headers(browser,frame,generation,&alias).is_none());
+            assert!(privacy_media_headers(browser,"other-frame",generation,original).is_none());
+            assert!(privacy_media_headers(browser,frame,generation+1,original).is_none());
+            let planned=privacy_media_range_plan(browser,frame,generation,original,Some("bytes=2097152-"));
+            assert_eq!(planned.is_some(),supported);
+            if let Some(result)=planned {let plan=result.unwrap();
+                assert_eq!(plan.url.as_str(),original);assert_eq!(plan.range_header,"bytes=2097152-4194303");}
             assert!(privacy_media_headers(browser,frame,generation,&format!("{original}&range=0-2097151")).is_none());
         }
         docs.revoke(browser);
@@ -673,8 +676,8 @@ fn ranged_playback_media(f:&crate::youtube_light_extract::MediaFormat)->bool {
         || crate::youtube_light_download::playback_av1(f)
 }
 /// Request URL remains RAM-only. Admission binds the validated native extractor
-/// resource byte-for-byte; supported playback tracks also permit only their
-/// deterministic whole-resource range suffix. A googlevideo host or an origin supplied by JS grants nothing.
+/// resource byte-for-byte. Finite HTTP ranges never change that URL; a
+/// googlevideo host or an origin supplied by JS grants nothing.
 pub fn privacy_media_headers(browser:i32,frame:&str,operation:u64,request_url:&str)->Option<Arc<crate::youtube_light_extract::AllowedHeaders>>{
     if request_url.len()>16384||request_url.bytes().any(|b|b.is_ascii_control()) {return None;}
     let Ok(url)=reqwest::Url::parse(request_url)else{return None;};
@@ -683,7 +686,7 @@ pub fn privacy_media_headers(browser:i32,frame:&str,operation:u64,request_url:&s
         ||!url.host_str().is_some_and(|host|host.ends_with(".googlevideo.com")&&host.len()>".googlevideo.com".len()){return None;}
     let Ok(grants)=documents().0.lock()else{return None;};
     grants.get(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame))
-        .and_then(|g|g.media.as_ref()).and_then(|media|media.formats.iter().find(|format|(format.url.as_str()==url.as_str() || (ranged_playback_media(format) && crate::youtube_audio_range::admitted_matches(format.url.as_str(),url.as_str()))))).map(|format|format.headers.clone())
+        .and_then(|g|g.media.as_ref()).and_then(|media|media.formats.iter().find(|format|format.url.as_str()==url.as_str())).map(|format|format.headers.clone())
 }
 
 /// Finite HTTP transport ranges for an already admitted playback resource.
@@ -692,7 +695,7 @@ pub fn privacy_media_headers(browser:i32,frame:&str,operation:u64,request_url:&s
 pub fn privacy_media_range_plan(browser:i32,frame:&str,operation:u64,request_url:&str,range:Option<&str>)->Option<Result<crate::youtube_audio_range::Plan,crate::youtube_audio_range::Error>> {
     let grants=documents().0.lock().ok()?;
     let media=grants.get(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame))?.media.as_ref()?;
-    let format=media.formats.iter().find(|f|ranged_playback_media(f)&&crate::youtube_audio_range::admitted_matches(f.url.as_str(),request_url))?;
+    let format=media.formats.iter().find(|f|ranged_playback_media(f)&&f.url.as_str()==request_url)?;
     // Metadata without a usable signed content length retains its original
     // request semantics; it never admits a synthesized range alias.
     if crate::youtube_audio_range::content_length(format.url.as_str()).is_none() { return None; }
@@ -709,7 +712,7 @@ pub fn record_media_response(browser:i32,frame:&str,operation:u64,request_url:&s
     use crate::youtube_media_network_facts::Track;
     let Ok(mut grants)=documents().0.lock() else{return;};
     let Some(grant)=grants.get_mut(&browser).filter(|g|g.generation==operation&&g.document_frame.as_deref()==Some(frame)) else{return;};
-    let track_and_ua=grant.media.as_ref().and_then(|media|media.formats.iter().find(|f|(f.url.as_str()==request_url || (ranged_playback_media(f) && crate::youtube_audio_range::admitted_matches(f.url.as_str(),request_url))))).and_then(|f|{
+    let track_and_ua=grant.media.as_ref().and_then(|media|media.formats.iter().find(|f|f.url.as_str()==request_url)).and_then(|f|{
         let ua=f.headers.iter().find(|(name,_)|*name=="user-agent").map(|(_,value)|u8::from(value==user_agent)).unwrap_or(2);
         let track=if f.kind==crate::youtube_light_extract::MediaKind::AudioOnly {Some(Track::Audio)}
             else {match f.vcodec.as_deref(){Some(c) if c=="av1"||c.starts_with("av01")=>Some(Track::Av1),Some(c) if c.starts_with("vp9")||c.starts_with("vp09")=>Some(Track::Vp9),_=>None}};
