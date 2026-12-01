@@ -2,12 +2,12 @@
   "schema": 1,
   "version": "0.2.28",
   "published": false,
-  "machine_acceptance_complete": false,
+  "machine_acceptance_complete": true,
   "candidate": {
-    "status": "real_youtube_and_seven_qualities_accepted_native_ci_pending",
-    "previous_native_evidence": "native-ci-summary.json",
+    "status": "accepted_awaiting_publication",
     "source": "c2429b582e6813ef7eeecd98c419078d028a8867",
-    "build_run": "46643631856"
+    "build_run": "46643631856",
+    "native_evidence": "native-ci-summary.json"
   },
   "release_policy": {
     "mode": "functional",

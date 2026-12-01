@@ -1,34 +1,77 @@
 {
-  "schema": 1,
-  "app_source": "d425bdc2fbab3870f5f545affc350675a366e7d5",
-  "producer_run": 46431033766,
+  "schema": 2,
+  "app_source": "c2429b582e6813ef7eeecd98c419078d028a8867",
+  "producer_run": 46643631856,
   "native_suites_completed": true,
   "windows": {
-    "run": 46431033766,
-    "job": 141893650681,
+    "run": 46643631856,
+    "job": 142631918277,
     "conclusion": "success",
-    "url": "https://github.com/hipocrisle/nexusbro/actions/runs/46431033766/job/141893650681"
+    "url": "https://github.com/hipocrisle/nexusbro/actions/runs/46643631856/job/142631918277",
+    "mandatory_checks_completed": 20,
+    "mandatory_checks": [
+      "Собрать",
+      "Verify real backup crypto and rollback filesystem",
+      "Verify every packaged YouTube helper and notice before execution",
+      "Prepare existing Windows installation for independent native tests",
+      "Real native prepare-update drains engines while parent remains alive",
+      "Real native controlled dual-WebM playback and per-context routing",
+      "Real native video save, route, cancellation and no-overwrite acceptance",
+      "Native quality subtitles and real fullscreen acceptance",
+      "Native real resume service and Super isolation acceptance",
+      "Проверить отрисовку Windows на экране",
+      "Native cookie escrow shutdown and restore prerequisite (Windows)",
+      "Native Windows saved-download open and folder actions",
+      "Native Windows page save and offline MHTML reopen",
+      "Native Windows per-tab routes and trusted HTTPS",
+      "Actual whole-Super sleep, guarded media, isolated profiles and wake (Windows)",
+      "Late response session cookie survives final snapshot (Windows)",
+      "Verify real background lifecycle and restored native input",
+      "Verify actual tab unloading, media protection and private memory recovery",
+      "Native search task metrics and network retry",
+      "Проверить содержимое установщика Windows"
+    ]
   },
   "linux": {
-    "run": 46436420642,
-    "job": 141909516670,
+    "run": 46643631856,
+    "job": 142631916764,
     "conclusion": "success",
-    "url": "https://github.com/hipocrisle/nexusbro/actions/runs/46436420642/job/141909516670",
-    "reused_same_app_binary": true,
-    "test_source": "5c021e632026ab0252f4f01fc1f940b8774b3d99"
-  },
-  "earlier_linux_producer_failure": {
-    "reason": "shell_window_ambiguous",
-    "test_fix": "5c021e6",
-    "resolved_in_linux_repeat": true
+    "url": "https://github.com/hipocrisle/nexusbro/actions/runs/46643631856/job/142631916764",
+    "mandatory_checks_completed": 21,
+    "mandatory_checks": [
+      "Собрать",
+      "Verify real backup crypto and rollback filesystem",
+      "Verify every packaged YouTube helper and notice before execution",
+      "Extract packaged Linux applications for helper and native acceptance",
+      "Verify backend artifact",
+      "Real native prepare-update drains engines while parent remains alive",
+      "Real native controlled dual-WebM playback and per-context routing",
+      "Real native video save, route, cancellation and no-overwrite acceptance",
+      "Native quality subtitles and real fullscreen acceptance",
+      "Native real resume service and Super isolation acceptance",
+      "Проверить списки и подписки в интерфейсе",
+      "Проверить CEF и окна Linux под Xvfb",
+      "Native per-tab routes, isolated profiles and trusted HTTPS",
+      "Actual whole-Super sleep, guarded media, isolated profiles and wake (Linux)",
+      "Late response session cookie survives final snapshot (Linux)",
+      "Native encrypted vault, CEF credentials and two-device sync",
+      "Native cookie escrow shutdown and restore prerequisite (Linux)",
+      "Native downloads library status and saved-file actions",
+      "Native page save and offline MHTML reopen",
+      "Native crash recovery and guarded history undo",
+      "Native search task metrics and network retry"
+    ]
   },
   "coverage_limits": {
-    "real_public_youtube_clip": "deferred_unverified",
+    "real_public_youtube_linux": "accepted_on_exact_producer_binary",
     "clip": "Qmw2fD-bj1g",
-    "windows_live_download_indicator": "not_separately_native_exercised",
+    "real_public_youtube_windows": "not_separately_exercised",
+    "windows_live_download_toolbar_indicator": "not_separately_native_exercised",
     "windows_completed_download_open_file_and_folder": "native_passed",
-    "linux_live_download_indicator_known_and_unknown_length": "native_passed"
+    "linux_live_download_indicator_known_and_unknown_length": "native_passed",
+    "physical_audio_output_capture": "not_claimed",
+    "comparative_performance": "not_claimed"
   },
-  "machine_acceptance_complete": false,
+  "machine_acceptance_complete": true,
   "published": false
 }
