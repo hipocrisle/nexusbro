@@ -53,6 +53,11 @@
   let segments = [];
   let configured = false, disposed = false, intended = false, separate = false;
   let epoch = 0, syncing = false, duration = 0, timer = null;
+  // Rate limit for the audio-only buffered-stall kick (one per second); the
+  // ordinary canplay/ready-3 recovery is never limited. Reset only on
+  // configure and an explicit quality change, not on play/pause, so churn
+  // cannot stack.
+  let lastBufferedResumeAt = null;
   // Optional backend-admitted per-quality metadata (height/fps/codec) enables
   // ONE bounded same-height codec fallback. Invalid or missing metadata only
   // disables the fallback; it never widens URL authority.
@@ -273,6 +278,7 @@
     const carry = pendingSwitch !== null && pendingSwitch.epoch === epoch ? pendingSwitch
       : (retryTimer !== null && retryPending !== null ? retryPending : null);
     fallbackUsed = false; retryUsed = false; stickyStatus = '';
+    lastBufferedResumeAt = null;
     switchSource(quality.value, carry ? carry.resume : intended, 'Смена качества…',
                  carry ? carry.position : undefined);
   });
@@ -326,6 +332,19 @@
     // handler). No new timers; a user pause/dispose cleared syncing/intended
     // already, so this never overrides an explicit stop.
     if (syncing && intended && bufferReady()) { syncing = false; align(); void play(); }
+    // Audio-only circular wait (native fact): the paused audio element can
+    // sit at readyState 2 while already holding >=1s of buffered data, so no
+    // canplay ever fires; a real Play unsticks it. Kick the normal play()
+    // path, at most once per second; every OTHER active track must be ready.
+    else if (syncing && intended && separate && audio.paused
+             && audio.readyState === 2 && bufferedAheadMs(audio) >= 1000
+             && (document.hidden || video.readyState >= 3)) {
+      const now = Date.now();
+      if (lastBufferedResumeAt === null || now - lastBufferedResumeAt >= 1000) {
+        lastBufferedResumeAt = now;
+        syncing = false; align(); void play();
+      }
+    }
     if (document.fullscreenElement === player) player.classList.toggle('controls-visible', Date.now() < controlsUntil);
     duration = Number.isFinite(video.duration) ? video.duration : 0;
     if (separate && Number.isFinite(audio.duration)) duration = Math.min(duration, audio.duration);
@@ -383,6 +402,7 @@
       quality.hidden = qualities.size < 2;
       fallbackUsed = false; stickyStatus = '';
       retryEnabled = config.retry_transient_media === true; retryUsed = false;
+      lastBufferedResumeAt = null;
       document.getElementById('title').textContent = config.title.slice(0, 512);
       document.title = config.title.slice(0, 512) + ' — Лёгкий YouTube';
       let restored = false;

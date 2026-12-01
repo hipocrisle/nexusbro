@@ -624,3 +624,95 @@ test('audio_ready mirrors the audio element readyState as a bounded number', () 
   f.audio.readyState = NaN;
   assert.equal(f.player.snapshot().audio_ready, 0);
 });
+
+// Audio-only circular wait: paused audio at readyState 2 with >=1s buffered.
+const audioStall = (f, aheadMs) => {
+  f.audio.readyState = 2;
+  f.audio.buffered = {length: 1, start: () => f.audio.currentTime - 1,
+                      end: () => f.audio.currentTime + aheadMs / 1000};
+  f.audio.emit('waiting');
+};
+
+test('paused audio at readyState 2 with >=1s buffered resumes via the tick', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4;
+  audioStall(f, 1637);
+  assert.equal(f.video.paused, true); assert.equal(f.audio.paused, true);
+  assert.equal(f.status(), 'Буферизация…');
+  f.advance(250); await settle();
+  assert.equal(f.video.paused, false); assert.equal(f.audio.paused, false);
+  assert.equal(f.status(), '');
+});
+
+test('no kick below 1000ms buffered or when video is not ready', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4;
+  audioStall(f, 500);
+  f.advance(1000); await settle();
+  assert.equal(f.audio.paused, true);
+  const g = fixture(); g.click(); await settle();
+  g.video.readyState = 2;              // other active track not ready
+  g.audio.readyState = 2;
+  g.audio.buffered = {length: 1, start: () => 11, end: () => 13};
+  g.audio.emit('waiting');
+  g.advance(1000); await settle();
+  assert.equal(g.audio.paused, true);
+});
+
+test('hidden audio circular wait resumes without any video requirement', async () => {
+  const f = fixture(); f.click(); await settle(); f.visibility(true);
+  f.video.readyState = 0;              // suspended hidden video must not gate
+  audioStall(f, 1637);
+  assert.equal(f.audio.paused, true);
+  f.advance(250); await settle();
+  assert.equal(f.audio.paused, false);
+});
+
+test('the kick is rate limited to one per second while churn continues', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4;
+  audioStall(f, 1637);
+  f.advance(250); await settle();          // first kick at t=250
+  assert.equal(f.audio.paused, false);
+  audioStall(f, 1637);                     // immediate re-stall
+  assert.equal(f.audio.paused, true);
+  f.advance(250); await settle();          // t=500: inside cooldown
+  assert.equal(f.audio.paused, true);
+  f.advance(500); await settle();          // t=1000: cooldown edge... 750ms since kick
+  assert.equal(f.audio.paused, true);
+  f.advance(250); await settle();          // t=1250: >=1000ms since kick
+  assert.equal(f.audio.paused, false);
+});
+
+test('explicit pause and dispose still win over the audio kick', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4;
+  audioStall(f, 1637);
+  f.click();                               // explicit pause during the stall
+  f.advance(1000); await settle();
+  assert.equal(f.audio.paused, true); assert.equal(f.video.paused, true);
+  const g = fixture(); g.click(); await settle();
+  g.video.readyState = 4;
+  audioStall(g, 1637);
+  g.player.dispose();
+  const calls = g.audio.playCalls;
+  g.advance(1000); await settle();
+  assert.equal(g.audio.playCalls, calls);
+  assert.equal(g.audio.paused, true);
+});
+
+test('ordinary ready-3 recovery is not limited by the kick cooldown', async () => {
+  const f = fixture(); f.click(); await settle();
+  f.video.readyState = 4;
+  audioStall(f, 1637);
+  f.advance(250); await settle();          // kick consumes the cooldown slot
+  assert.equal(f.audio.paused, false);
+  f.audio.readyState = 2;                  // real stall again, below kick buffer
+  f.audio.buffered = {length: 1, start: () => 11, end: () => 11.5};
+  f.audio.emit('waiting');
+  assert.equal(f.audio.paused, true);
+  f.audio.readyState = 3;                  // ordinary canplay-equivalent state
+  f.audio.buffered = {length: 1, start: () => 11, end: () => 11.5};
+  f.advance(250); await settle();          // bufferReady path, no cooldown
+  assert.equal(f.audio.paused, false);
+});
