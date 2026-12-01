@@ -4,9 +4,8 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "awaiting_real_public_youtube_playback",
-    "app_source": "d425bdc2fbab3870f5f545affc350675a366e7d5",
-    "native_evidence": "native-ci-summary.json"
+    "status": "awaiting_transport_retry_native_and_public_youtube_acceptance",
+    "previous_native_evidence": "native-ci-summary.json"
   },
   "release_policy": {
     "mode": "functional",
@@ -18,7 +17,9 @@
   "public_youtube": {
     "playback_accepted": false,
     "vp9_root_cause_resolved": false,
-    "compatible_recovery": "prepared_not_native_accepted",
-    "prior_diagnostics_do_not_accept_candidate": true
+    "compatible_recovery": "bounded_same_source_retry_prepared_not_native_accepted",
+    "prior_diagnostics_do_not_accept_candidate": true,
+    "observed_initial_response": 403,
+    "observed_same_source_manual_retry_response": 206
   }
 }
