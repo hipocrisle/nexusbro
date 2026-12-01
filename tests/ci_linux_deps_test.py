@@ -87,6 +87,31 @@ class PlanTests(unittest.TestCase):
         data = json.loads(buf.getvalue())
         self.assertEqual(data['mirrors'][0], 'https://azure.archive.ubuntu.com/ubuntu/')
 
+    def test_runtime_mode_exact_package_set(self):
+        self.assertEqual(m.RUNTIME_PACKAGES, (
+            'libwebkit2gtk-4.1-0', 'libgtk-3-0t64',
+            'libayatana-appindicator3-1', 'librsvg2-2', 'xvfb', 'xdotool',
+            'xclip', 'libnss3-tools', 'openbox', 'wmctrl', 'x11-utils',
+            'dbus-x11', 'libxres1'))
+        p = m.plan(runtime=True)
+        self.assertEqual(p['mode'], 'runtime')
+        self.assertEqual(p['packages'], list(m.RUNTIME_PACKAGES))
+        joined = ' '.join(a for s in p['steps'] for a in s['argv'])
+        self.assertIn('dbus-x11', joined)
+        self.assertNotIn('-dev', joined)
+        self.assertNotIn(' rpm', joined)
+        self.assertLessEqual(2 * (p['budgets']['update'] + p['budgets']['download'])
+                             + p['budgets']['install'], 16 * 60)
+
+    def test_dry_run_runtime_mode(self):
+        buf = io.StringIO()
+        with mock.patch.object(m.subprocess, 'Popen', side_effect=AssertionError('no subprocess')):
+            with redirect_stdout(buf):
+                self.assertEqual(m.main(['--dry-run', '--runtime']), 0)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data['mode'], 'runtime')
+        self.assertEqual(data['packages'], list(m.RUNTIME_PACKAGES))
+
 
 class SourcesRewriteTests(unittest.TestCase):
     SAMPLE = (
@@ -123,6 +148,51 @@ class SourcesRewriteTests(unittest.TestCase):
         self.assertNotIn('azure.archive.ubuntu.com', twice)
 
 
+class WriteSourcesTests(unittest.TestCase):
+    GHA = {'GITHUB_ACTIONS': 'true', 'RUNNER_OS': 'Linux'}
+
+    def test_writes_mirrors_and_fixed_security_with_bounded_sudo(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            sources = d / 'ubuntu.sources'
+            sources.write_text(SourcesRewriteTests.SAMPLE, encoding='utf-8')
+            mirrors = d / 'apt-mirrors.txt'
+            mirrors.write_text('https://ru.archive.ubuntu.com/ubuntu/\n')
+            security = d / 'apt-security-mirrors.txt'
+            security.write_text('https://ru.archive.ubuntu.com/ubuntu/\n')
+            tee_calls = []
+
+            def fake_run(argv, **kw):
+                tee_calls.append((list(argv), kw))
+                return mock.Mock(returncode=0)
+            with mock.patch.object(m, 'SOURCES_FILES', (str(sources),)), \
+                 mock.patch.object(m, 'APT_MIRRORS_TXT', str(mirrors)), \
+                 mock.patch.object(m, 'APT_SECURITY_MIRRORS_TXT', str(security)), \
+                 mock.patch.object(m.subprocess, 'run', side_effect=fake_run):
+                m.write_sources(m.MIRRORS[0], env=self.GHA)
+            writes = {argv[-1]: kw for argv, kw in tee_calls}
+            self.assertEqual(set(writes),
+                             {str(sources), str(mirrors), str(security)})
+            for argv, kw in tee_calls:
+                self.assertEqual(argv[:3], ['sudo', '-n', 'tee'])
+                self.assertLessEqual(kw['timeout'], 10)
+            self.assertEqual(writes[str(mirrors)]['input'],
+                             (m.MIRRORS[0] + '\n').encode())
+            self.assertEqual(writes[str(security)]['input'],
+                             (m.SECURITY_HTTPS + '\n').encode())
+            body = writes[str(sources)]['input'].decode()
+            self.assertIn('URIs: https://azure.archive.ubuntu.com/ubuntu/', body)
+            self.assertIn('URIs: https://security.ubuntu.com/ubuntu/', body)
+            self.assertIn('packages.microsoft.com', body)
+
+    def test_refuses_outside_gha_before_any_write(self):
+        with mock.patch.object(m.subprocess, 'run',
+                               side_effect=AssertionError('write outside GHA')):
+            with self.assertRaises(SystemExit):
+                m.write_sources(m.MIRRORS[0], env={})
+
+
 class InstallFlowTests(unittest.TestCase):
     def run_install(self, codes):
         calls, run = scripted_run(codes)
@@ -141,7 +211,7 @@ class InstallFlowTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(len(calls), 3)
         for argv, _ in calls:
-            self.assertEqual(argv[:2], ['sudo', 'apt-get'])
+            self.assertEqual(argv[:3], ['sudo', '-n', 'apt-get'])
         self.assertEqual(ws[0].args[0], m.MIRRORS[0])
 
     def test_download_failure_switches_mirror_then_success(self):

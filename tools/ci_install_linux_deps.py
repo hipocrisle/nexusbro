@@ -43,6 +43,14 @@ PACKAGES = (
     'x11-utils', 'openbox', 'wmctrl', 'libnss3-tools', 'libxres1',
 )
 
+# Точный runtime-набор шага «Runtime dependencies and verified CEF»
+# (build.yml linux-runtime): без -dev/rpm, dbus-x11 обязателен.
+RUNTIME_PACKAGES = (
+    'libwebkit2gtk-4.1-0', 'libgtk-3-0t64', 'libayatana-appindicator3-1',
+    'librsvg2-2', 'xvfb', 'xdotool', 'xclip', 'libnss3-tools', 'openbox',
+    'wmctrl', 'x11-utils', 'dbus-x11', 'libxres1',
+)
+
 ACQUIRE = (
     '-o', 'Acquire::Retries=1',
     '-o', 'Acquire::http::Timeout=12',
@@ -58,6 +66,8 @@ TOTAL_BUDGET = 16 * 60
 SOURCES_FILES = ('/etc/apt/sources.list.d/ubuntu.sources',
                  '/etc/apt/sources.list')
 APT_MIRRORS_TXT = '/etc/apt/apt-mirrors.txt'
+APT_SECURITY_MIRRORS_TXT = '/etc/apt/apt-security-mirrors.txt'
+WRITE_TIMEOUT = 8
 
 ARCHIVE_RE = re.compile(r'https?://(?:[a-z0-9-]+\.)*archive\.ubuntu\.com/ubuntu/?')
 SECURITY_RE = re.compile(r'http://security\.ubuntu\.com/ubuntu/?')
@@ -74,27 +84,29 @@ def rewrite_ubuntu_sources(text, mirror):
     return SECURITY_RE.sub(SECURITY_HTTPS, text)
 
 
-def steps_for_mirror(mirror):
+def steps_for_mirror(mirror, packages=PACKAGES):
     return (
         {'name': 'update', 'mirror': mirror, 'timeout': UPDATE_TIMEOUT,
-         'argv': ['sudo', 'apt-get', *ACQUIRE, 'update']},
+         'argv': ['sudo', '-n', 'apt-get', *ACQUIRE, 'update']},
         {'name': 'download', 'mirror': mirror, 'timeout': DOWNLOAD_TIMEOUT,
-         'argv': ['sudo', 'apt-get', *ACQUIRE, 'install', '-y',
+         'argv': ['sudo', '-n', 'apt-get', *ACQUIRE, 'install', '-y',
                   '--no-install-recommends', '--download-only',
-                  *PACKAGES]},
+                  *packages]},
         {'name': 'install', 'mirror': mirror, 'timeout': INSTALL_TIMEOUT,
-         'argv': ['sudo', 'apt-get', *ACQUIRE, 'install', '-y',
+         'argv': ['sudo', '-n', 'apt-get', *ACQUIRE, 'install', '-y',
                   '--no-install-recommends', '--no-download',
-                  *PACKAGES]},
+                  *packages]},
     )
 
 
-def plan():
+def plan(runtime=False):
+    packages = RUNTIME_PACKAGES if runtime else PACKAGES
     return {
+        'mode': 'runtime' if runtime else 'build',
         'mirrors': list(MIRRORS),
         'security_mirror': SECURITY_HTTPS,
-        'packages': list(PACKAGES),
-        'steps': [step for mirror in MIRRORS for step in steps_for_mirror(mirror)],
+        'packages': list(packages),
+        'steps': [step for mirror in MIRRORS for step in steps_for_mirror(mirror, packages)],
         'budgets': {'update': UPDATE_TIMEOUT, 'download': DOWNLOAD_TIMEOUT,
                     'install': INSTALL_TIMEOUT, 'total_max': 2 * (UPDATE_TIMEOUT + DOWNLOAD_TIMEOUT) + INSTALL_TIMEOUT},
         'total_budget': TOTAL_BUDGET,
@@ -109,7 +121,20 @@ def preflight(env):
         raise SystemExit('ci_install_linux_deps: apt-get/sudo не найдены')
 
 
-def write_sources(mirror):
+def write_sources(mirror, env=None):
+    env = os.environ if env is None else env
+    if env.get('GITHUB_ACTIONS') != 'true' or env.get('RUNNER_OS') != 'Linux':
+        raise SystemExit('ci_install_linux_deps: запись sources только на '
+                         'disposable GHA Ubuntu runner')
+
+    def sudo_tee(path, text):
+        try:
+            subprocess.run(['sudo', '-n', 'tee', path], input=text.encode(),
+                           check=True, stdout=subprocess.DEVNULL,
+                           timeout=WRITE_TIMEOUT)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            raise SystemExit(f'ci_install_linux_deps: не удалось записать {path}: {e}')
+
     for path in SOURCES_FILES:
         try:
             with open(path, encoding='utf-8') as fh:
@@ -118,12 +143,13 @@ def write_sources(mirror):
             continue
         updated = rewrite_ubuntu_sources(original, mirror)
         if updated != original:
-            subprocess.run(['sudo', 'tee', path], input=updated.encode(),
-                           check=True, stdout=subprocess.DEVNULL)
+            sudo_tee(path, updated)
     if os.path.exists(APT_MIRRORS_TXT):
-        subprocess.run(['sudo', 'tee', APT_MIRRORS_TXT],
-                       input=(mirror + '\n').encode(), check=True,
-                       stdout=subprocess.DEVNULL)
+        sudo_tee(APT_MIRRORS_TXT, mirror + '\n')
+    # Региональный security-mirror из образа может быть так же недоступен;
+    # фиксируем официальный https, как делал прежний workflow.
+    if os.path.exists(APT_SECURITY_MIRRORS_TXT):
+        sudo_tee(APT_SECURITY_MIRRORS_TXT, SECURITY_HTTPS + '\n')
 
 
 def run_command(argv, timeout):
@@ -142,12 +168,13 @@ def run_command(argv, timeout):
         return 124, (out or b'')[-4000:]
 
 
-def install(run=run_command, log=lambda s: print(s, flush=True)):
+def install(runtime=False, run=run_command, log=lambda s: print(s, flush=True)):
     """update -> download-only -> install --no-download по каждому зеркалу.
     Сбой update/download переключает зеркало; сбой install после полной
     скачки — это dpkg-проблема, зеркало не поможет: чёткий отказ."""
+    packages = RUNTIME_PACKAGES if runtime else PACKAGES
     for mirror in MIRRORS:
-        steps = steps_for_mirror(mirror)
+        steps = steps_for_mirror(mirror, packages)
         log(f'ci-linux-deps: зеркало {mirror}')
         write_sources(mirror)
         failed = None
@@ -172,14 +199,15 @@ def install(run=run_command, log=lambda s: print(s, flush=True)):
 
 
 def main(argv):
+    unknown = [a for a in argv if a not in ('--dry-run', '--runtime')]
+    if unknown:
+        raise SystemExit(f'ci_install_linux_deps: неизвестный аргумент {unknown[0]}')
+    runtime = '--runtime' in argv
     if '--dry-run' in argv:
-        print(json.dumps(plan(), ensure_ascii=False, indent=1))
+        print(json.dumps(plan(runtime=runtime), ensure_ascii=False, indent=1))
         return 0
-    for arg in argv:
-        if arg != '--dry-run':
-            raise SystemExit(f'ci_install_linux_deps: неизвестный аргумент {arg}')
     preflight(os.environ)
-    install()
+    install(runtime=runtime)
     return 0
 
 
