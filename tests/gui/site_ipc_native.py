@@ -70,6 +70,9 @@ def run(args):
               'http_main_get': False, 'http_iframe_get': False, 'ordinary_session_readable': False,
               'ordinary_active_present': False, 'ordinary_url_matches': False, 'cef_initialized': False,
               'cef_error_marker': False, 'app_alive_after_probe': False,
+              'bootstrap_observer': False, 'bootstrap_registered': False, 'bootstrap_deadline': False,
+              'cef_renderer_terminated': False, 'cef_load_error': False, 'cef_proxy_error': False,
+              'ordinary_loading': False, 'ordinary_route_pending': False, 'ordinary_lazy': False,
               'passed': False, 'failed': True}
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -176,10 +179,19 @@ def run(args):
                         checks['ordinary_session_readable'] = True
                         checks['ordinary_active_present'] = bool(session.get('aktivnaya'))
                         checks['ordinary_url_matches'] = any(t.get('adres') == address for t in session.get('vkladki', []))
+                        checks['ordinary_loading'] = any(t.get('zagruzka', False) for t in session.get('vkladki', []))
+                        checks['ordinary_route_pending'] = any(t.get('route_pending', False) for t in session.get('vkladki', []))
+                        checks['ordinary_lazy'] = any(t.get('otlozhena', False) for t in session.get('vkladki', []))
                     except Exception:
                         pass
                     for logfile in device.data.glob('profili/*/cef*.log'):
                         data = logfile.read_text(errors='replace')
+                        checks['bootstrap_observer'] |= 'stage=observer_ready' in data
+                        checks['bootstrap_registered'] |= 'registered=true safety=early' in data
+                        checks['bootstrap_deadline'] |= 'stage=deadline' in data
+                        checks['cef_renderer_terminated'] |= 'renderer terminated' in data
+                        checks['cef_load_error'] |= 'load_error' in data
+                        checks['cef_proxy_error'] |= any(marker in data for marker in ('ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED'))
                         checks['cef_initialized'] |= 'cef: initialized' in data
                         checks['cef_error_marker'] |= any(marker in data for marker in ('FATAL:', 'error while loading shared libraries', 'Check failed'))
 
