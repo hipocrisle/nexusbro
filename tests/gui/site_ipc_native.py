@@ -91,6 +91,7 @@ def run(args):
         helper = next(p for p in candidates if (p/'security_native.py').is_file())
         sys.path.insert(0, str(helper))
         from security_native import Device, Client, call, port, super_record
+        from origin_request import canonicalize
         exe, cef = pathlib.Path(args.exe).resolve(), pathlib.Path(args.cef).resolve()
         if not exe.is_file() or not cef.is_dir():
             raise RuntimeError('Missing prebuilt inputs')
@@ -102,6 +103,7 @@ def run(args):
                 pass
 
             def do_GET(self):
+                self.path = canonicalize(self.path)
                 if self.path not in ('/', '/iframe'):
                     self.send_error(404); return
                 checks['http_main_get' if self.path == '/' else 'http_iframe_get'] = True
@@ -113,6 +115,7 @@ def run(args):
                 self.end_headers(); self.wfile.write(body)
 
             def do_POST(self):
+                self.path = canonicalize(self.path)
                 frame = self.path.rsplit('/', 1)[-1]
                 try:
                     size = int(self.headers.get('Content-Length', '0'))
