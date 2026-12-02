@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import secrets
 import stat
 import time
@@ -34,10 +35,11 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
                count_limit=10000, seconds=15):
     """Walk only owned regular files using no-follow directory-relative opens.
 
-    Symlinks, hardlinks, special files, mutation and exhausted limits fail closed.
+    Unknown symlinks, hardlinks, special files, mutation and limits fail closed.
+    Chromium singleton IPC symlinks are scanned as metadata, never traversed.
     Vault files are scanned with the same scanner as every other file.
     """
-    result = dict(files_complete=False, files_no_hits=True, vault_file_scanned=False)
+    result = dict(files_complete=False, files_no_hits=True, vault_file_scanned=False, chromium_ipc_links_observed=False)
     total = count = entries = 0
     deadline = time.monotonic() + seconds
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -79,6 +81,24 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
                     raise ValueError()
                 if name == 'browser-vault.v1':
                     result['vault_file_scanned'] = True
+            elif stat.S_ISLNK(before.st_mode):
+                target = os.readlink(name, dir_fd=fd)
+                known = (
+                    name == 'SingletonCookie' and re.fullmatch(r'[0-9]{1,30}', target)
+                    or name == 'SingletonLock' and re.fullmatch(r'[A-Za-z0-9._-]{1,253}-[0-9]{1,12}', target)
+                    or name == 'SingletonSocket' and re.fullmatch(r'/tmp/\.org\.chromium\.Chromium\.[A-Za-z0-9_-]{1,64}/SingletonSocket', target)
+                )
+                if not known:
+                    raise ValueError()
+                # A known metadata link must not conceal a regular target file.
+                try:
+                    linked = os.stat(name, dir_fd=fd)
+                except FileNotFoundError:
+                    linked = None
+                if linked is not None and not (name == 'SingletonSocket' and stat.S_ISSOCK(linked.st_mode) and linked.st_uid == os.getuid()):
+                    raise ValueError()
+                result['files_no_hits'] &= not any(marker in os.fsencode(target) for marker in markers)
+                result['chromium_ipc_links_observed'] = True
             else:
                 raise ValueError()
         if set(os.listdir(fd)) != before_names:
@@ -127,6 +147,7 @@ def verify_secret_canaries(device, client, owner, origin):
     checks = {key: False for key in ('fresh_vault', 'created', 'saved', 'reveal_exact',
         'diagnostic_complete', 'diagnostic_no_hits', 'files_complete',
         'files_no_hits', 'vault_file_scanned', 'reveal_result_cleared', 'app_stopped_before_scan', 'passed')}
+    required = tuple(key for key in checks if key != 'passed')
     master = secrets.token_urlsafe(32)
     password = secrets.token_urlsafe(32)
     markers = tuple(value.encode('utf-8') for value in (master, password))
@@ -155,7 +176,7 @@ def verify_secret_canaries(device, client, owner, origin):
         checks['reveal_result_cleared'] = True
         checks['app_stopped_before_scan'] = stop_for_scan(device)
         checks.update(scan_files(device.root, markers))
-        checks['passed'] = all(value for key, value in checks.items() if key != 'passed')
+        checks['passed'] = all(checks[key] for key in required)
     except Exception:
         # Never stringify native exceptions: they may contain submitted secrets.
         pass

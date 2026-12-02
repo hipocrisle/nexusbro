@@ -68,3 +68,17 @@ class StopForScan(unittest.TestCase):
         class NotStopped(Device):
             def stop_app(self): pass
         self.assertFalse(stop_for_scan(NotStopped()))
+
+class ChromiumIPCMetadata(unittest.TestCase):
+    def test_only_known_metadata_is_accepted_without_following_files(self):
+        import tempfile,pathlib
+        from canary_native import scan_files
+        marker=b'synthetic-private-value'
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);(root/'browser-vault.v1').write_bytes(b'encrypted-placeholder')
+            (root/'SingletonCookie').symlink_to('1234567890')
+            r=scan_files(root,(marker,));self.assertTrue(r['files_complete']);self.assertTrue(r['chromium_ipc_links_observed'])
+            (root/'1234567890').write_bytes(marker)
+            self.assertFalse(scan_files(root,(marker,))['files_complete'])
+            (root/'SingletonCookie').unlink();(root/'SingletonCookie').symlink_to('/etc/passwd')
+            self.assertFalse(scan_files(root,(marker,))['files_complete'])
