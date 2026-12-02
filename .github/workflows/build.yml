@@ -1893,7 +1893,7 @@ jobs:
         run: |
           sudo unshare --net -- bash -euc '
             ip link set lo up
-            exec runuser -u runner -- env GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/site_ipc_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
+            exec runuser -u runner -- env -i HOME=/home/runner USER=runner LOGNAME=runner LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/site_ipc_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
           '
 
       - uses: actions/upload-artifact@v4

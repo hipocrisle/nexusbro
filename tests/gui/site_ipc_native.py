@@ -129,11 +129,10 @@ def run(args):
                 (device.data/'nastrojki.json').write_text(json.dumps({'avtoobnovleniya':False,'memory_saver':False,'novaya_stranica':'about:blank','vyhody':[]}))
                 client = device.start()
                 checks['shell_started'] = True
-                call(client, 'otkryt', nastrojki=super_record(owner, 'Synthetic IPC', 'about:blank'))
-                checks['super_opened'] = True
                 before = call(client, 'zhurnal_rezki', id=owner)
                 address = 'http://127.0.0.1:'+str(server.server_port)+'/'
-                device.navigate(owner, address)
+                call(client, 'otkryt', nastrojki=super_record(owner, 'Synthetic IPC', address))
+                checks['super_opened'] = True
                 checks['navigation_requested'] = True
                 deadline = time.monotonic()+15
                 while time.monotonic() < deadline:
