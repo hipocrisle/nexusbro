@@ -54,3 +54,17 @@ class QAControls(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class StopForScan(unittest.TestCase):
+    def test_helper_clears_terminated_process(self):
+        from canary_native import stop_for_scan
+        class Process:
+            done = False
+            def poll(self): return 0 if self.done else None
+        class Device:
+            def __init__(self): self.app = Process()
+            def stop_app(self): self.app.done=True; self.app=None
+        self.assertTrue(stop_for_scan(Device()))
+        class NotStopped(Device):
+            def stop_app(self): pass
+        self.assertFalse(stop_for_scan(NotStopped()))

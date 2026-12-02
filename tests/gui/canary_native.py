@@ -112,6 +112,12 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
     return result
 
 
+def stop_for_scan(device):
+    process = device.app
+    device.stop_app()
+    return process is not None and device.app is None and process.poll() is not None
+
+
 def verify_secret_canaries(device, client, owner, origin):
     """Main calls after website canaries, before Device.close/root cleanup.
 
@@ -147,8 +153,7 @@ def verify_secret_canaries(device, client, owner, origin):
             checks['diagnostic_no_hits'] = not hit
         client.js('window.__securityNativeResult=null;true')
         checks['reveal_result_cleared'] = True
-        device.stop_app()
-        checks['app_stopped_before_scan'] = bool(device.app and device.app.poll() is not None)
+        checks['app_stopped_before_scan'] = stop_for_scan(device)
         checks.update(scan_files(device.root, markers))
         checks['passed'] = all(value for key, value in checks.items() if key != 'passed')
     except Exception:
