@@ -1501,7 +1501,7 @@ jobs:
 
   linux-runtime:
     name: Native Linux from existing matching binary
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"') && !contains(inputs.linux_runtime_build, '"updater_verify"') && !contains(inputs.linux_runtime_build, '"origin_boundary"') && !contains(inputs.linux_runtime_build, '"origin_windows"')
+    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"') && !contains(inputs.linux_runtime_build, '"updater_verify"') && !contains(inputs.linux_runtime_build, '"origin_boundary"') && !contains(inputs.linux_runtime_build, '"origin_windows"') && !contains(inputs.linux_runtime_build, '"surface_unit"')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -2117,5 +2117,54 @@ jobs:
         with:
           name: windows-origin-native-evidence
           path: .dev-check/windows-origin/results.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  surface-security-unit:
+    name: Actual security modules (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' && contains(inputs.linux_runtime_build, '"surface_unit"')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require exact released app and diagnostic-only request
+        shell: bash
+        env:
+          REQUEST: ${{ inputs.linux_runtime_build }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          python - <<'PYREQUEST'
+          import os,json
+          assert not os.environ['PUBLISH_TAG']
+          assert json.loads(os.environ['REQUEST']) == {'run':'46676109338','probe':'surface_unit'}
+          PYREQUEST
+          git fetch --no-tags --depth=1 origin cb06cf3193c8f9f60e702169c4869a1036e630de
+          git diff --exit-code cb06cf3193c8f9f60e702169c4869a1036e630de HEAD -- desktop
+      - name: Actual vault, encrypted history and route contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .dev-check/surface-unit
+          cargo test --locked --manifest-path tests/security_vault_harness/Cargo.toml 2>&1 | tee .dev-check/surface-unit/vault.log
+          cargo test --locked --manifest-path tests/sync_history_harness/Cargo.toml 2>&1 | tee .dev-check/surface-unit/history.log
+          cargo test --locked --manifest-path tests/tab_route_contracts/Cargo.toml 2>&1 | tee .dev-check/surface-unit/routes.log
+      - name: Actual download opening policy without opening any program
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --test --edition 2021 desktop/src-tauri/src/downloads_open_policy.rs -o .dev-check/surface-unit/download-policy.exe
+          .dev-check/surface-unit/download-policy.exe 2>&1 | tee .dev-check/surface-unit/download-policy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surface-security-unit-${{ matrix.os }}
+          path: .dev-check/surface-unit/*.log
           if-no-files-found: warn
           retention-days: 7
