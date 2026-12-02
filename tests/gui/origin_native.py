@@ -49,7 +49,7 @@ const invoke=typeof window.__TAURI_INTERNALS__?.invoke==='function'
  : typeof window.__TAURI__?.invoke==='function' ? window.__TAURI__.invoke.bind(window.__TAURI__):null;
 if(invoke){r.transport=true;
  const result=await Promise.race([
- Promise.resolve().then(()=>invoke('spisok',{})).then(value=>({kind:'accepted',seen:Array.isArray(value)&&value.some(row=>row?.id===OWNER)}),error=>({kind:'rejected',denied:typeof error==='string' && (error==='command not allowed on any window/webview/URL context' || /^spisok not allowed on (?:origin|window) /.test(error))})),
+ Promise.resolve().then(()=>invoke('spisok',{})).then(value=>({kind:'accepted',seen:Array.isArray(value)&&value.some(row=>row?.id===OWNER)}),error=>({kind:'rejected',denied:typeof error==='string' && (error==='Command spisok not allowed by ACL' || error==='command not allowed on any window/webview/URL context' || /^spisok not allowed on (?:origin|window) /.test(error))})),
  new Promise(resolve=>setTimeout(()=>resolve({kind:'timeout'}),5000))]);
  r.accepted=result.kind==='accepted';r.rejected=result.kind==='rejected';r.authorization_denied=result.denied===true;
  r.invoke_timeout=result.kind==='timeout';r.synthetic_record_seen=result.seen===true;
@@ -160,7 +160,7 @@ def run(args):
             for k in ('tauri','internals','ipc','transport','accepted','rejected','authorization_denied','synthetic_record_seen','invoke_timeout'):
                 flags[k] = r[k]
             flags['finding'] = r['accepted']
-            flags['inconclusive'] = not r['settled'] or r['invoke_timeout']
+            flags['inconclusive'] = not r['settled'] or r['invoke_timeout'] or (r['rejected'] and not r['authorization_denied'])
             flags['limited_pass'] = verdict(r) and flags['html_served']
             flags['passed'] = flags['limited_pass']
         flags['navigation_without_html'] = flags['navigation_requested'] and not flags['html_served']
