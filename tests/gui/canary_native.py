@@ -50,35 +50,35 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
         for name in before_names:
             entries += 1
             if entries > count_limit or time.monotonic() > deadline:
-                raise ValueError()
+                raise ValueError('count_or_deadline')
             before = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if before.st_uid != os.getuid():
-                raise ValueError()
+                raise ValueError('uid_mismatch')
             if stat.S_ISDIR(before.st_mode):
                 child = os.open(name, flags | os.O_DIRECTORY, dir_fd=fd)
                 try:
                     opened = os.fstat(child)
                     if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
-                        raise ValueError()
+                        raise ValueError('directory_identity')
                     walk(child)
                 finally:
                     os.close(child)
             elif stat.S_ISREG(before.st_mode) and before.st_nlink == 1:
                 count += 1
                 if before.st_size > file_limit or total + before.st_size > total_limit:
-                    raise ValueError()
+                    raise ValueError('size_limit')
                 child = os.open(name, flags, dir_fd=fd)
                 with os.fdopen(child, 'rb') as stream:
                     opened = os.fstat(stream.fileno())
                     if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
-                        raise ValueError()
+                        raise ValueError('file_identity')
                     complete, hit, size = scan_stream(stream, markers,
                         min(file_limit, total_limit - total), deadline=deadline)
                     after = os.fstat(stream.fileno())
                 total += size
                 result['files_no_hits'] &= not hit
                 if not complete or (opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                    raise ValueError()
+                    raise ValueError('file_mutated')
                 if name == 'browser-vault.v1':
                     result['vault_file_scanned'] = True
             elif stat.S_ISLNK(before.st_mode):
@@ -89,25 +89,25 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
                     or name == 'SingletonSocket' and re.fullmatch(r'/tmp/\.org\.chromium\.Chromium\.[A-Za-z0-9_-]{1,64}/SingletonSocket', target)
                 )
                 if not known:
-                    raise ValueError()
+                    raise ValueError('unknown_link')
                 # A known metadata link must not conceal a regular target file.
                 try:
                     linked = os.stat(name, dir_fd=fd)
                 except FileNotFoundError:
                     linked = None
                 if linked is not None and not (name == 'SingletonSocket' and stat.S_ISSOCK(linked.st_mode) and linked.st_uid == os.getuid()):
-                    raise ValueError()
+                    raise ValueError('link_target_not_ipc')
                 result['files_no_hits'] &= not any(marker in os.fsencode(target) for marker in markers)
                 result['chromium_ipc_links_observed'] = True
             else:
-                raise ValueError()
+                raise ValueError('unsupported_file_type')
         if set(os.listdir(fd)) != before_names:
-            raise ValueError()
+            raise ValueError('directory_mutated')
 
     try:
         requested = os.fsdecode(os.fspath(root))
         if '..' in requested.split(os.sep):
-            raise ValueError()
+            raise ValueError('parent_path')
         absolute = os.path.abspath(requested)
         fd = os.open(os.sep, flags | os.O_DIRECTORY)
         try:
@@ -122,13 +122,19 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
             raise
         try:
             if os.fstat(fd).st_uid != os.getuid():
-                raise ValueError()
+                raise ValueError('root_uid')
             walk(fd)
         finally:
             os.close(fd)
         result['files_complete'] = count > 0
+    except ValueError as error:
+        reason = error.args[0] if error.args else ''
+        if reason in ('count_or_deadline', 'uid_mismatch', 'directory_identity', 'size_limit', 'file_identity', 'file_mutated', 'unknown_link', 'link_target_not_ipc', 'unsupported_file_type', 'directory_mutated', 'parent_path', 'root_uid'):
+            result['scan_failure_' + reason] = True
+    except OSError:
+        result['scan_failure_io'] = True
     except Exception:
-        pass
+        result['scan_failure_other'] = True
     return result
 
 

@@ -1888,6 +1888,10 @@ jobs:
           mv .dev-check/cef/Release/* .dev-check/cef/
           mv .dev-check/cef/Resources/* .dev-check/cef/
           chmod +x .dev-check/native-binary/nexusbro
+      - name: Offline canary and page contracts
+        run: |
+          python3 -B -m unittest discover -s tests/gui -p 'test_canary*.py'
+          python3 tests/site_ipc_contract.py
       - name: Actual synthetic website and iframe IPC probes
         timeout-minutes: 5
         run: |
