@@ -1501,7 +1501,7 @@ jobs:
 
   linux-runtime:
     name: Native Linux from existing matching binary
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"') && !contains(inputs.linux_runtime_build, '"updater_verify"')
+    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"') && !contains(inputs.linux_runtime_build, '"updater_verify"') && !contains(inputs.linux_runtime_build, '"origin_boundary"')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1848,7 +1848,7 @@ jobs:
 
   ipc-site-runtime:
     name: Isolated page IPC on exact released Linux binary
-    if: github.event_name == 'workflow_dispatch' && (contains(inputs.linux_runtime_build, '"ipc_site"') || contains(inputs.linux_runtime_build, '"privacy_cookie"'))
+    if: github.event_name == 'workflow_dispatch' && (contains(inputs.linux_runtime_build, '"ipc_site"') || contains(inputs.linux_runtime_build, '"privacy_cookie"') || contains(inputs.linux_runtime_build, '"origin_boundary"'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -1867,7 +1867,7 @@ jobs:
           import os,json
           assert not os.environ['PUBLISH_TAG']
           request=json.loads(os.environ['REQUEST'])
-          assert set(request)=={'run','probe'} and request['run']=='46676109338' and request['probe'] in ('ipc_site','privacy_cookie')
+          assert set(request)=={'run','probe'} and request['run']=='46676109338' and request['probe'] in ('ipc_site','privacy_cookie','origin_boundary')
           with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('probe='+request['probe']+'\n')
           PYREQUEST
           SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676109338" --jq .head_sha)
@@ -1908,6 +1908,7 @@ jobs:
           python3 -B -m unittest discover -s tests/gui -p 'test_canary*.py'
           python3 tests/site_ipc_contract.py
           python3 -B -m unittest discover -s tests/gui -p 'privacy_contract_test.py'
+          python3 -B tests/gui/origin_contracts.py
       - name: Actual synthetic website and iframe IPC probes
         if: steps.diagnostic_request.outputs.probe == 'ipc_site'
         timeout-minutes: 5
@@ -1924,6 +1925,14 @@ jobs:
           sudo unshare --net -- bash -euc '
             ip link set lo up
             exec runuser -u runner -- env -i HOME=/home/runner USER=runner LOGNAME=runner LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/privacy_cookie_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
+          '
+      - name: Artificial main webview navigation and readonly origin boundary
+        if: steps.diagnostic_request.outputs.probe == 'origin_boundary'
+        timeout-minutes: 5
+        run: |
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec runuser -u runner -- env -i HOME=/home/runner USER=runner LOGNAME=runner LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/origin_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
           '
       - uses: actions/upload-artifact@v4
         if: always()
