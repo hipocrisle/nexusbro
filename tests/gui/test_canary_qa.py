@@ -82,3 +82,16 @@ class ChromiumIPCMetadata(unittest.TestCase):
             self.assertFalse(scan_files(root,(marker,))['files_complete'])
             (root/'SingletonCookie').unlink();(root/'SingletonCookie').symlink_to('/etc/passwd')
             self.assertFalse(scan_files(root,(marker,))['files_complete'])
+
+class SingletonSocketTarget(unittest.TestCase):
+    def test_regular_target_is_rejected_and_dangling_ipc_metadata_has_no_bytes(self):
+        import tempfile,pathlib
+        from canary_native import scan_files
+        marker=b'synthetic-private-value'
+        with tempfile.TemporaryDirectory() as d,tempfile.TemporaryDirectory() as target_dir:
+            root=pathlib.Path(d);(root/'browser-vault.v1').write_bytes(b'encrypted-placeholder')
+            target=pathlib.Path(target_dir)/'SingletonSocket';target.write_bytes(marker)
+            (root/'SingletonSocket').symlink_to(target)
+            self.assertFalse(scan_files(root,(marker,))['files_complete'])
+            target.unlink()
+            self.assertTrue(scan_files(root,(marker,))['files_complete'])
