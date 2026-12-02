@@ -19,7 +19,9 @@ class Contracts(unittest.TestCase):
     def test_no_bridge_limited_pass(self):
         self.assertTrue(m.verdict(self.report()))
     def test_rejection(self):
-        self.assertTrue(m.verdict(self.report(transport=True, rejected=True)))
+        self.assertTrue(m.verdict(self.report(transport=True, rejected=True, authorization_denied=True)))
+    def test_generic_rejection_is_inconclusive(self):
+        self.assertFalse(m.verdict(self.report(transport=True, rejected=True)))
     def test_acceptance_is_finding_even_without_record(self):
         for seen in (False, True):
             self.assertFalse(m.verdict(self.report(transport=True, accepted=True, synthetic_record_seen=seen)))

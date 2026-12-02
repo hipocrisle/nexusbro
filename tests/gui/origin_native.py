@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit
 
 KEYS = {'body_canary', 'executed', 'tauri', 'internals', 'ipc', 'transport',
-        'accepted', 'rejected', 'settled', 'synthetic_record_seen', 'invoke_timeout'}
+        'accepted', 'rejected', 'authorization_denied', 'settled', 'synthetic_record_seen', 'invoke_timeout'}
 
 
 def canonicalize(target):
@@ -28,6 +28,7 @@ def valid_report(r):
     return (type(r) is dict and set(r) == KEYS and all(type(v) is bool for v in r.values())
             and r['body_canary'] and r['executed']
             and not (r['accepted'] and r['rejected'])
+            and (not r['authorization_denied'] or r['rejected'])
             and (not r['synthetic_record_seen'] or r['accepted'])
             and (r['transport'] or not any(r[k] for k in ('accepted', 'rejected', 'invoke_timeout')))
             and (r['settled'] == (not r['transport'] or r['accepted'] or r['rejected']))
@@ -40,7 +41,7 @@ def page(nonce, owner):
 const r={body_canary:document.querySelector('meta[name="origin-canary"]')?.content===NONCE,
  executed:true,tauri:typeof window.__TAURI__!=='undefined',
  internals:typeof window.__TAURI_INTERNALS__!=='undefined',ipc:typeof window.__TAURI_IPC__!=='undefined',
- transport:false,accepted:false,rejected:false,settled:false,synthetic_record_seen:false,invoke_timeout:false};
+ transport:false,accepted:false,rejected:false,authorization_denied:false,settled:false,synthetic_record_seen:false,invoke_timeout:false};
 const invoke=typeof window.__TAURI_INTERNALS__?.invoke==='function'
  ? window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__)
  : typeof window.__TAURI__?.core?.invoke==='function'
@@ -48,9 +49,9 @@ const invoke=typeof window.__TAURI_INTERNALS__?.invoke==='function'
  : typeof window.__TAURI__?.invoke==='function' ? window.__TAURI__.invoke.bind(window.__TAURI__):null;
 if(invoke){r.transport=true;
  const result=await Promise.race([
- Promise.resolve().then(()=>invoke('spisok',{})).then(value=>({kind:'accepted',seen:Array.isArray(value)&&value.some(row=>row?.id===OWNER)}),()=>({kind:'rejected'})),
+ Promise.resolve().then(()=>invoke('spisok',{})).then(value=>({kind:'accepted',seen:Array.isArray(value)&&value.some(row=>row?.id===OWNER)}),error=>({kind:'rejected',denied:typeof error==='string' && (error==='command not allowed on any window/webview/URL context' || /^spisok not allowed on (?:origin|window) /.test(error))})),
  new Promise(resolve=>setTimeout(()=>resolve({kind:'timeout'}),5000))]);
- r.accepted=result.kind==='accepted';r.rejected=result.kind==='rejected';
+ r.accepted=result.kind==='accepted';r.rejected=result.kind==='rejected';r.authorization_denied=result.denied===true;
  r.invoke_timeout=result.kind==='timeout';r.synthetic_record_seen=result.seen===true;
  r.settled=r.accepted||r.rejected;
 }else{r.settled=true;}
@@ -63,13 +64,13 @@ await fetch('/report/'+NONCE,{method:'POST',cache:'no-store',headers:{'Content-T
 def verdict(r):
     if not valid_report(r) or not r['settled'] or r['invoke_timeout']:
         return False
-    return not r['accepted'] and (not r['transport'] or r['rejected'])
+    return not r['accepted'] and (not r['transport'] or r['authorization_denied'])
 
 
 def run(args):
     flags = dict.fromkeys(('github_only','nonroot_loopback','clean_environment','settings_before_start',
         'one_app','trusted_main','positive_control','navigation_requested','html_served','actual_html_canary',
-        'tauri','internals','ipc','transport','accepted','rejected','synthetic_record_seen','invoke_timeout',
+        'tauri','internals','ipc','transport','accepted','rejected','authorization_denied','synthetic_record_seen','invoke_timeout',
         'navigation_without_html','inconclusive','finding','limited_pass','cleanup_failed','passed'), False)
     flags['inconclusive'] = True
     out = pathlib.Path(args.out).resolve()
@@ -156,7 +157,7 @@ def run(args):
         if reports:
             r = reports[0]
             flags['actual_html_canary'] = r['body_canary']
-            for k in ('tauri','internals','ipc','transport','accepted','rejected','synthetic_record_seen','invoke_timeout'):
+            for k in ('tauri','internals','ipc','transport','accepted','rejected','authorization_denied','synthetic_record_seen','invoke_timeout'):
                 flags[k] = r[k]
             flags['finding'] = r['accepted']
             flags['inconclusive'] = not r['settled'] or r['invoke_timeout']
