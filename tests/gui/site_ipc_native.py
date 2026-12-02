@@ -67,6 +67,9 @@ def run(args):
               'console_counter_changed': False, 'finding_console_statistics': False,
               'full_exploit_absence_claimed': False, 'cleanup_failed': False, 'shell_started': False,
               'super_opened': False, 'navigation_requested': False, 'loopback_namespace': False,
+              'http_main_get': False, 'http_iframe_get': False, 'ordinary_session_readable': False,
+              'ordinary_active_present': False, 'ordinary_url_matches': False, 'cef_initialized': False,
+              'cef_error_marker': False, 'app_alive_after_probe': False,
               'passed': False, 'failed': True}
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -98,6 +101,7 @@ def run(args):
             def do_GET(self):
                 if self.path not in ('/', '/iframe'):
                     self.send_error(404); return
+                checks['http_main_get' if self.path == '/' else 'http_iframe_get'] = True
                 body = page('main' if self.path == '/' else 'iframe', nonce, rule, owner)
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -166,6 +170,19 @@ def run(args):
                 checks['failed'] = not checks['passed']
             finally:
                 if device:
+                    checks['app_alive_after_probe'] = bool(device.app and device.app.poll() is None)
+                    try:
+                        session = call(device.client, 'obychnye_spisok', id=owner)
+                        checks['ordinary_session_readable'] = True
+                        checks['ordinary_active_present'] = bool(session.get('aktivnaya'))
+                        checks['ordinary_url_matches'] = any(t.get('adres') == address for t in session.get('vkladki', []))
+                    except Exception:
+                        pass
+                    for logfile in device.data.glob('profili/*/cef*.log'):
+                        data = logfile.read_text(errors='replace')
+                        checks['cef_initialized'] |= 'cef: initialized' in data
+                        checks['cef_error_marker'] |= any(marker in data for marker in ('FATAL:', 'error while loading shared libraries', 'Check failed'))
+
                     try:
                         device.close()
                     except Exception:
