@@ -171,13 +171,18 @@ def run(args):
                         break
                     time.sleep(.1)
                 checks['finding_console_statistics'] = checks['console_counter_changed']
+                from canary_native import verify_secret_canaries
+                secret_checks = verify_secret_canaries(device, client, owner, address.rstrip('/'))
+                checks.update({'secret_' + key: value for key, value in secret_checks.items()})
                 checks['native_run_completed'] = True
-                checks['passed'] = checks['globals_absent'] and not checks['readonly_command_accepted']
+                checks['passed'] = checks['globals_absent'] and not checks['readonly_command_accepted'] and secret_checks['passed']
                 checks['failed'] = not checks['passed']
             finally:
                 if device:
                     checks['app_alive_after_probe'] = bool(device.app and device.app.poll() is None)
                     try:
+                        if device.client is None:
+                            raise RuntimeError('Synthetic app intentionally stopped before disk scan')
                         session = call(device.client, 'obychnye_spisok', id=owner)
                         checks['ordinary_session_readable'] = True
                         checks['ordinary_active_present'] = bool(session.get('aktivnaya'))
