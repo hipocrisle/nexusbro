@@ -1501,7 +1501,7 @@ jobs:
 
   linux-runtime:
     name: Native Linux from existing matching binary
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"')
+    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"') && !contains(inputs.linux_runtime_build, '"updater_verify"')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1980,5 +1980,70 @@ jobs:
         with:
           name: ui-xss-security-evidence
           path: .dev-check/ui-xss/results.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  updater-signature-unit:
+    name: Pinned updater verifier with synthetic signed fixtures
+    if: github.event_name == 'workflow_dispatch' && contains(inputs.linux_runtime_build, '"updater_verify"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate diagnostic request and source provenance
+        env:
+          REQUEST: ${{ inputs.linux_runtime_build }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          python3 - <<'PYVERIFY'
+          import os,json,urllib.request,hashlib,tarfile,io,pathlib,tomllib
+          assert not os.environ['PUBLISH_TAG']
+          assert json.loads(os.environ['REQUEST'])=={'run':'46676109338','probe':'updater_verify'}
+          root=pathlib.Path('tests/updater_signature_harness')
+          proof=json.loads((root/'PROVENANCE.json').read_text())
+          lock=tomllib.loads(pathlib.Path('desktop/src-tauri/Cargo.lock').read_text())
+          package=next(x for x in lock['package'] if x['name']=='tauri-plugin-updater')
+          assert package['version']==proof['version'] and package['checksum']==proof['archive_sha256']
+          with urllib.request.urlopen('https://static.crates.io/crates/tauri-plugin-updater/tauri-plugin-updater-2.14.1.crate',timeout=30) as response:
+              data=response.read(2097153)
+          assert len(data)<=2097152 and hashlib.sha256(data).hexdigest()==proof['archive_sha256']
+          with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+              original=archive.extractfile('tauri-plugin-updater-2.14.1/src/updater.rs').read().decode()
+          copied=(root/'src/lib.rs').read_text()
+          def function(text,name):
+              begin=text.index('fn '+name+'(');end=text.index('{',begin)+1;depth=1
+              while depth:
+                  depth+=(text[end]=='{')-(text[end]=='}');end+=1
+              return text[begin:end]
+          for name,digest in proof['verbatim_function_sha256'].items():
+              assert hashlib.sha256(function(original,name).encode()).hexdigest()==digest
+              assert function(copied,name)==function(original,name)
+          PYVERIFY
+          cp desktop/src-tauri/Cargo.lock tests/updater_signature_harness/Cargo.lock
+      - name: Actual copied verification functions, not a desktop or installer build
+        run: |
+          set -euo pipefail
+          mkdir -p .dev-check/updater-signature
+          cargo test --manifest-path tests/updater_signature_harness/Cargo.toml -- --test-threads=1 2>&1 | tee .dev-check/updater-signature/tests.log
+          python3 - <<'PYLOCK'
+          import pathlib,tomllib
+          old=tomllib.loads(pathlib.Path('desktop/src-tauri/Cargo.lock').read_text())['package']
+          new=tomllib.loads(pathlib.Path('tests/updater_signature_harness/Cargo.lock').read_text())['package']
+          expected={(p['name'],p['version'],p.get('source')):p.get('checksum') for p in old}
+          for p in new:
+              if p['name']=='nexusbro-updater-signature-harness':continue
+              assert (p['name'],p['version'],p.get('source')) in expected
+              assert expected[(p['name'],p['version'],p.get('source'))]==p.get('checksum')
+          PYLOCK
+          cp tests/updater_signature_harness/PROVENANCE.json .dev-check/updater-signature/
+          cp tests/updater_signature_harness/Cargo.lock .dev-check/updater-signature/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: updater-signature-verifier-evidence
+          path: .dev-check/updater-signature/
           if-no-files-found: warn
           retention-days: 7

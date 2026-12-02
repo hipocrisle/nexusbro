@@ -1,0 +1,13 @@
+{
+  "crate": "tauri-plugin-updater",
+  "version": "2.14.1",
+  "archive_sha256": "d957abbcb3f9f6c76d22a3a0f012f30880640d0bccb5634d2b12a9937e4c872b",
+  "verbatim_function_sha256": {
+    "verify_signature": "5cceab785c605a33e642f4819220f92a995fc6000333cf85aa384f7e6ffc5ee1",
+    "verify_signed_version": "a05e03dc52d3443e82872db4ad9cfde76ba2da22a2ef548ffbba668e39ad9644",
+    "signed_version": "2cf37f6bf6da8d91bccee45fa024a40a52509771616c8a0d4de1611ed650ab69",
+    "base64_to_string": "b81410b226b5678635bf268159eb0f1d8e68a1be131546c34894f23ffd74807f"
+  },
+  "scope": "copied verifier unit tests, not complete plugin/native installer",
+  "private_key_saved": false
+}
