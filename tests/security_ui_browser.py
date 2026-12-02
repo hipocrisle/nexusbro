@@ -380,8 +380,50 @@ with tempfile.TemporaryDirectory(prefix='nexusbro-security-ui-') as temp:
    expect(od.get_by_role('button',name='Войти в NexusBro',exact=True)).to_be_visible()
    assert not offline.evaluate('window.__account.logged_in')
    offline.close()
+   # TEST ONLY: actual React DOM, synthetic IPC; never native acceptance.
+   xss_errors=[];xss_requests=[]
+   xss_origin=f'http://127.0.0.1:{server.server_port}'
+   def xss_route(route):
+    url=route.request.url
+    if url.startswith(xss_origin+'/'):
+     route.continue_()
+    else:
+     xss_requests.append(url);route.abort()
+   svg_payload='<svg data-security-xss="svg" onload="window.__securityXssCanary=1"></svg>'
+   attr_payload='"><img data-security-xss="attribute" src="data:image/png,invalid" onerror="window.__securityXssCanary=2">'
+   # Separate blank document proves the SVG payload can execute in this browser.
+   control=browser.new_page()
+   control.on('pageerror',lambda e:xss_errors.append(str(e)))
+   control.route('**/*',xss_route)
+   assert control.url=='about:blank'
+   control.set_content(svg_payload)
+   control.wait_for_function('window.__securityXssCanary===1')
+   assert control.evaluate('window.__securityXssCanary')==1
+   control.close()
+   xss_page=browser.new_page(viewport={'width':1100,'height':820})
+   xss_page.on('pageerror',lambda e:xss_errors.append(str(e)))
+   xss_page.route('**/*',xss_route)
+   xss_page.add_init_script(mock+'window.__securityXssCanary=0;window.__vault={exists:true,unlocked:true};window.__rows='+json.dumps([{'id':'synthetic-xss','origin':'https://metadata.fixture.invalid','title':svg_payload,'username':attr_payload,'super_id':'normal-super','updated_at':1795000000000}])+';')
+   xss_page.goto(xss_origin)
+   xss_dialog=xss_page.get_by_role('dialog',name='Пароли, аккаунт и синхронизация NexusBro')
+   xss_credential=xss_dialog.locator('.security-credential')
+   expect(xss_credential).to_have_count(1)
+   expect(xss_credential.locator('strong')).to_have_text(svg_payload)
+   expect(xss_credential.get_by_text(attr_payload,exact=True)).to_be_visible()
+   assert xss_credential.locator('strong').text_content()==svg_payload
+   assert attr_payload in xss_credential.locator('span').all_text_contents()
+   # App icons may legitimately contain SVG; injected metadata nodes may not.
+   assert xss_credential.locator('svg,img').count()==0
+   assert xss_page.locator('[data-security-xss]').count()==0
+   expect(xss_dialog.get_by_role('button',name='Показать пароль: '+svg_payload,exact=True)).to_be_visible()
+   # Allow load/error callbacks a rendering turn before checking the canary.
+   xss_page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+   assert xss_page.evaluate('window.__securityXssCanary')==0
+   assert not xss_requests,xss_requests
+   assert not xss_errors,xss_errors
+   xss_page.close()
    assert not external_requests,'Security UI made an unexpected external request'
    assert not errors,errors
-   print(json.dumps({'real_chromium':True,'native_ipc':'fixture','vault_gate':True,'manual_password_save_and_explicit_reveal':True,'separate_account_and_show_once_recovery':True,'default_account_without_manual_server':True,'custom_endpoint_preserved':True,'connection_failure_blocks_registration':True,'partial_registration_never_claims_login':True,'password_saving_onboarding':True,'totp_and_backup_login_use_distinct_wire_fields':True,'wrong_factor_codes_never_login':True,'grouped_factor_whitespace_normalized':True,'local_rendered_totp_qr_independently_decoded':True,'totp_qr_and_manual_key_match':True,'totp_qr_pixels_cleared_on_unmount':True,'no_external_qr_requests':True,'totp_confirmation_and_bad_code':True,'account_change_recover_delete':True,'granular_sync_all_off':True,'new_device_explicit_wildcard_import':True,'offline_and_conflicts_never_success':True,'explicit_conflict_choices_and_cloud_confirmation':True,'capture_consent_and_exact_target':True,'private_target_rejected_before_ipc':True,'small_window_fits':True,'lock_hides_secrets':True,'no_localstorage_secrets':True}))
+   print(json.dumps({'real_chromium':True,'native_ipc':'fixture','security_metadata_xss_escaped':True,'xss_positive_control':True,'vault_gate':True,'manual_password_save_and_explicit_reveal':True,'separate_account_and_show_once_recovery':True,'default_account_without_manual_server':True,'custom_endpoint_preserved':True,'connection_failure_blocks_registration':True,'partial_registration_never_claims_login':True,'password_saving_onboarding':True,'totp_and_backup_login_use_distinct_wire_fields':True,'wrong_factor_codes_never_login':True,'grouped_factor_whitespace_normalized':True,'local_rendered_totp_qr_independently_decoded':True,'totp_qr_and_manual_key_match':True,'totp_qr_pixels_cleared_on_unmount':True,'no_external_qr_requests':True,'totp_confirmation_and_bad_code':True,'account_change_recover_delete':True,'granular_sync_all_off':True,'new_device_explicit_wildcard_import':True,'offline_and_conflicts_never_success':True,'explicit_conflict_choices_and_cloud_confirmation':True,'capture_consent_and_exact_target':True,'private_target_rejected_before_ipc':True,'small_window_fits':True,'lock_hides_secrets':True,'no_localstorage_secrets':True}))
    browser.close()
  finally:server.shutdown()

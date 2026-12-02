@@ -1501,7 +1501,7 @@ jobs:
 
   linux-runtime:
     name: Native Linux from existing matching binary
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"')
+    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"') && !contains(inputs.linux_runtime_build, '"ui_xss"')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1930,5 +1930,55 @@ jobs:
         with:
           name: site-ipc-native-evidence
           path: .dev-check/site-ipc/results.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  ui-xss-runtime:
+    name: Actual React metadata escaping (mock IPC, no desktop build)
+    if: github.event_name == 'workflow_dispatch' && contains(inputs.linux_runtime_build, '"ui_xss"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Require exact released app and diagnostic-only request
+        env:
+          REQUEST: ${{ inputs.linux_runtime_build }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          python3 - <<'PYREQUEST'
+          import os,json
+          assert not os.environ['PUBLISH_TAG']
+          assert json.loads(os.environ['REQUEST']) == {'run':'46676109338','probe':'ui_xss'}
+          PYREQUEST
+          git fetch --no-tags --depth=1 origin cb06cf3193c8f9f60e702169c4869a1036e630de
+          git diff --exit-code cb06cf3193c8f9f60e702169c4869a1036e630de HEAD -- desktop
+      - name: Install only frontend test dependencies
+        run: |
+          npm ci --prefix desktop
+          python3 -m pip install --break-system-packages playwright
+      - name: Existing UI regressions and malicious metadata positive/negative controls
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p .dev-check/ui-xss
+          python3 tests/security_ui_browser.py | tee .dev-check/ui-xss/stdout.log
+          tail -n 1 .dev-check/ui-xss/stdout.log > .dev-check/ui-xss/results.json
+          python3 - <<'PYRESULT'
+          import json,pathlib
+          result=json.loads(pathlib.Path('.dev-check/ui-xss/results.json').read_text())
+          assert result['real_chromium'] is True and result['native_ipc']=='fixture'
+          assert result['security_metadata_xss_escaped'] is True and result['xss_positive_control'] is True
+          PYRESULT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-xss-security-evidence
+          path: .dev-check/ui-xss/results.json
           if-no-files-found: warn
           retention-days: 7
