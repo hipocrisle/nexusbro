@@ -84,11 +84,14 @@ def scan_files(root, markers, *, file_limit=FILE_LIMIT, total_limit=TOTAL_LIMIT,
             elif stat.S_ISLNK(before.st_mode):
                 target = os.readlink(name, dir_fd=fd)
                 known = (
-                    name == 'SingletonCookie' and re.fullmatch(r'[0-9]{1,30}', target)
+                    name == 'RunningChromeVersion' and re.fullmatch(r'156\.0\.8078\.88', target)
+                    or name == 'SingletonCookie' and re.fullmatch(r'[0-9]{1,30}', target)
                     or name == 'SingletonLock' and re.fullmatch(r'[A-Za-z0-9._-]{1,253}-[0-9]{1,12}', target)
                     or name == 'SingletonSocket' and re.fullmatch(r'/tmp/\.org\.chromium\.Chromium\.[A-Za-z0-9_-]{1,64}/SingletonSocket', target)
                 )
                 if not known:
+                    family = {'RunningChromeVersion':'version','Last Browser':'browser','SingletonSocket':'socket','SingletonCookie':'cookie','SingletonLock':'lock'}.get(name,'other')
+                    result['scan_unknown_link_' + family] = True
                     raise ValueError('unknown_link')
                 # A known metadata link must not conceal a regular target file.
                 try:
