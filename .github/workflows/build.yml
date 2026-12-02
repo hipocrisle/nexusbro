@@ -1501,7 +1501,7 @@ jobs:
 
   linux-runtime:
     name: Native Linux from existing matching binary
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1845,3 +1845,61 @@ jobs:
             .dev-check/publish/native-evidence.json
             .dev-check/publish/*.sig
           retention-days: 14
+
+  ipc-site-runtime:
+    name: Isolated page IPC on exact released Linux binary
+    if: github.event_name == 'workflow_dispatch' && contains(inputs.linux_runtime_build, '"ipc_site"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require exact released app source and diagnostic-only request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST: ${{ inputs.linux_runtime_build }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          python3 - <<'PYREQUEST'
+          import os,json
+          assert not os.environ['PUBLISH_TAG']
+          assert json.loads(os.environ['REQUEST']) == {'run':'46676109338','probe':'ipc_site'}
+          PYREQUEST
+          SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676109338" --jq .head_sha)
+          git fetch --no-tags origin "$SOURCE"
+          git diff --exit-code "$SOURCE" HEAD -- desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexusbro-linux-runtime
+          path: .dev-check/native-binary
+          run-id: 46676109338
+          github-token: ${{ github.token }}
+      - name: Verified runner dependencies and CEF
+        timeout-minutes: 18
+        run: |
+          python3 tools/ci_install_linux_deps.py --runtime
+          python3 -m pip install --break-system-packages websocket-client psutil Pillow
+          curl -fSL --connect-timeout 20 --max-time 180 --retry 2 --retry-max-time 240 -o /tmp/cef.tar.bz2 'https://cef-builds.spotifycdn.com/cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.tar.bz2'
+          echo 'cacfbb7d7261fea682fb67c108de7e4347519ff7 /tmp/cef.tar.bz2' | sha1sum -c -
+          mkdir -p .dev-check/cef
+          tar -xjf /tmp/cef.tar.bz2 -C .dev-check/cef --strip-components=1
+          mv .dev-check/cef/Release/* .dev-check/cef/
+          mv .dev-check/cef/Resources/* .dev-check/cef/
+          chmod +x .dev-check/native-binary/nexusbro
+      - name: Actual synthetic website and iframe IPC probes
+        timeout-minutes: 5
+        run: |
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec runuser -u runner -- env GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/site_ipc_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
+          '
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: site-ipc-native-evidence
+          path: .dev-check/site-ipc/results.json
+          if-no-files-found: warn
+          retention-days: 7
