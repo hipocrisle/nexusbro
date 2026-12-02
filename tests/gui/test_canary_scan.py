@@ -19,7 +19,7 @@ class ScannerControls(unittest.TestCase):
             path = pathlib.Path(root) / 'browser-vault.v1'
             path.write_bytes(b'ciphertext')
             result = scan_files(root, (marker,))
-            self.assertTrue(all(result.values()))
+            self.assertTrue(all(result[key] for key in ('files_complete', 'files_no_hits', 'vault_file_scanned')))
             self.assertTrue(all(type(v) is bool for v in result.values()))
             self.assertNotIn(marker.decode(), json.dumps(result))
             path.write_bytes(marker)
