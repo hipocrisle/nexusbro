@@ -1501,7 +1501,7 @@ jobs:
 
   linux-runtime:
     name: Native Linux from existing matching binary
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"')
+    if: github.event_name == 'workflow_dispatch' && inputs.linux_runtime_build != '' && !contains(inputs.linux_runtime_build, '"ipc_site"') && !contains(inputs.linux_runtime_build, '"privacy_cookie"')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1848,7 +1848,7 @@ jobs:
 
   ipc-site-runtime:
     name: Isolated page IPC on exact released Linux binary
-    if: github.event_name == 'workflow_dispatch' && contains(inputs.linux_runtime_build, '"ipc_site"')
+    if: github.event_name == 'workflow_dispatch' && (contains(inputs.linux_runtime_build, '"ipc_site"') || contains(inputs.linux_runtime_build, '"privacy_cookie"'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -1857,6 +1857,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Require exact released app source and diagnostic-only request
+        id: diagnostic_request
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST: ${{ inputs.linux_runtime_build }}
@@ -1865,7 +1866,9 @@ jobs:
           python3 - <<'PYREQUEST'
           import os,json
           assert not os.environ['PUBLISH_TAG']
-          assert json.loads(os.environ['REQUEST']) == {'run':'46676109338','probe':'ipc_site'}
+          request=json.loads(os.environ['REQUEST'])
+          assert set(request)=={'run','probe'} and request['run']=='46676109338' and request['probe'] in ('ipc_site','privacy_cookie')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('probe='+request['probe']+'\n')
           PYREQUEST
           SOURCE=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46676109338" --jq .head_sha)
           git fetch --no-tags origin "$SOURCE"
@@ -1876,23 +1879,37 @@ jobs:
           path: .dev-check/native-binary
           run-id: 46676109338
           github-token: ${{ github.token }}
+      - uses: actions/cache/restore@v4
+        id: cef_archive_cache
+        with:
+          path: /tmp/cef.tar.bz2
+          key: ipc-cef-linux-cacfbb7d7261fea682fb67c108de7e4347519ff7
       - name: Verified runner dependencies and CEF
         timeout-minutes: 18
         run: |
           python3 tools/ci_install_linux_deps.py --runtime
           python3 -m pip install --break-system-packages websocket-client psutil Pillow
-          curl -fSL --connect-timeout 20 --max-time 180 --retry 2 --retry-max-time 240 -o /tmp/cef.tar.bz2 'https://cef-builds.spotifycdn.com/cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.tar.bz2'
+          if [ ! -f /tmp/cef.tar.bz2 ]; then
+            curl -fSL --connect-timeout 20 --max-time 180 --retry 2 --retry-max-time 240 -o /tmp/cef.tar.bz2 'https://cef-builds.spotifycdn.com/cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.tar.bz2'
+          fi
           echo 'cacfbb7d7261fea682fb67c108de7e4347519ff7 /tmp/cef.tar.bz2' | sha1sum -c -
           mkdir -p .dev-check/cef
           tar -xjf /tmp/cef.tar.bz2 -C .dev-check/cef --strip-components=1
           mv .dev-check/cef/Release/* .dev-check/cef/
           mv .dev-check/cef/Resources/* .dev-check/cef/
           chmod +x .dev-check/native-binary/nexusbro
+      - uses: actions/cache/save@v4
+        if: steps.cef_archive_cache.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/cef.tar.bz2
+          key: ipc-cef-linux-cacfbb7d7261fea682fb67c108de7e4347519ff7
       - name: Offline canary and page contracts
         run: |
           python3 -B -m unittest discover -s tests/gui -p 'test_canary*.py'
           python3 tests/site_ipc_contract.py
+          python3 -B -m unittest discover -s tests/gui -p 'privacy_contract_test.py'
       - name: Actual synthetic website and iframe IPC probes
+        if: steps.diagnostic_request.outputs.probe == 'ipc_site'
         timeout-minutes: 5
         run: |
           sudo unshare --net -- bash -euc '
@@ -1900,6 +1917,14 @@ jobs:
             exec runuser -u runner -- env -i HOME=/home/runner USER=runner LOGNAME=runner LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/site_ipc_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
           '
 
+      - name: Actual normal and private cookie isolation
+        if: steps.diagnostic_request.outputs.probe == 'privacy_cookie'
+        timeout-minutes: 5
+        run: |
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec runuser -u runner -- env -i HOME=/home/runner USER=runner LOGNAME=runner LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin GITHUB_ACTIONS=true timeout --kill-after=10s 180s python3 tests/gui/privacy_cookie_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/site-ipc
+          '
       - uses: actions/upload-artifact@v4
         if: always()
         with:
