@@ -20,7 +20,7 @@ base = next(ast.literal_eval(node.value) for node in module.body
             and any(isinstance(target, ast.Name) and target.id == 'mock' for target in node.targets))
 mock = base + r'''
 const oldInvoke=window.__TAURI_INTERNALS__.invoke;
-window.__searchOpens=[];window.__nativeSearchPending=false;window.__hideStarted=0;window.__modalDelay=0;window.__holdModalHide=false;
+window.__searchOpens=[];window.__nativeSearchPending=false;window.__holdSearchClose=false;window.__hideStarted=0;window.__modalDelay=0;window.__holdModalHide=false;
 window.__TAURI_INTERNALS__.invoke=async(cmd,args)=>{
  if(cmd==='pokazat_dvizhki'&&args.vidno===false){window.__hideStarted++;if(window.__holdModalHide)await new Promise(resolve=>{window.__finishPendingHide=resolve;});if(window.__modalDelay)await new Promise(resolve=>setTimeout(resolve,window.__modalDelay));}
  if(cmd==='popup_menu_open'&&args.view==='tabs'){
@@ -28,7 +28,7 @@ window.__TAURI_INTERNALS__.invoke=async(cmd,args)=>{
   window.__searchOpens.push(structuredClone(args));window.__nativeSearchPending=true;
   return await new Promise(resolve=>{
    let closing=false;
-   window.__closeSearch=(delay=0)=>{if(closing)return;closing=true;setTimeout(()=>{window.__nativeSearchPending=false;resolve(null);},delay);};
+   window.__closeSearch=(delay=0)=>{if(closing)return;closing=true;const finish=()=>setTimeout(()=>{window.__nativeSearchPending=false;resolve(null);},delay);if(window.__holdSearchClose)window.__releaseSearchClose=finish;else finish();};
   });
  }
  return oldInvoke(cmd,args);
@@ -70,10 +70,11 @@ def run():
             assert not page.evaluate('__calls.includes("tab_search_snapshot")'), 'Main window mounted the old modal search'
             # Keep the native completion delayed while repeated shortcuts arrive.
             # The same pending opening must survive until its actual completion.
-            page.evaluate('__closeSearch(250)')
+            page.evaluate('__holdSearchClose=true;__closeSearch(250)')
             page.keyboard.press('Control+Shift+A')
             page.keyboard.press('Control+Shift+A')
             assert page.evaluate('__searchOpens.length') == 1
+            page.evaluate('__holdSearchClose=false;__releaseSearchClose()')
             page.wait_for_function('!__nativeSearchPending')
             page.keyboard.press('Control+Shift+A')
             page.wait_for_function('__searchOpens.length===2')
