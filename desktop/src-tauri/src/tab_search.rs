@@ -65,6 +65,16 @@ pub(crate) fn validate(session: &Sessiya, entry: &Entry) -> Result<(), String> {
     }
     Ok(())
 }
+/// Matching URL/route in a newly allocated neighbour is not a restore ACK:
+/// the original closed row must have been consumed by the native operation.
+fn closed_source_consumed(session:&Sessiya,entry:&Entry,tab:u64)->Result<bool,String> {
+    if !entry.closed { return Ok(true); }
+    let pending=session.zakrytye.iter().any(|row|Some(row.id)==entry.tab_id
+        && row.adres==entry.address && row.route==entry.route);
+    if pending && session.sleduyushchaya>tab { return Err(CHANGED.into()); }
+    Ok(!pending)
+}
+
 fn rows(
     out: &mut Vec<Entry>,
     id: &str,
@@ -460,7 +470,8 @@ pub async fn tab_search_activate(
                     .find(|t| t.id == tab && !t.privatnaya && t.route == entry.route);
                 if let Some(row)=row {
                     if row.adres != entry.address && entry.closed { return Err(CHANGED.into()); }
-                    if session.aktivnaya == tab && !row.otlozhena { break; }
+                    if closed_source_consumed(&session,&entry,tab)?
+                        && session.aktivnaya == tab && !row.otlozhena { break; }
                 } else if !entry.closed || session.sleduyushchaya > tab {
                     return Err(CHANGED.into());
                 }
@@ -538,6 +549,29 @@ mod tests {
         session.zakrytye[0].route=entry.route.clone();
         session.zakrytye[0].privatnaya=true;
         assert!(validate(&session,&entry).is_err());
+    }
+
+    #[test]
+    fn identical_concurrent_new_tab_does_not_ack_a_closed_restore() {
+        let (mut original,mut entry)=sample();
+        let closed=original.vkladki.remove(0);original.zakrytye.push(closed);
+        entry.closed=true;let expected=original.sleduyushchaya;
+        assert_eq!(closed_source_consumed(&original,&entry,expected),Ok(false));
+        // A real concurrent creation occupies the anticipated native ID, URL,
+        // route and active position, but leaves the chosen closed row intact.
+        let mut concurrent=original.clone();
+        assert_eq!(concurrent.dobavit(&entry.address),expected);
+        assert_eq!(concurrent.aktivnaya,expected);
+        assert_eq!(concurrent.vkladki.last().unwrap().route,entry.route);
+        assert!(closed_source_consumed(&concurrent,&entry,expected).is_err());
+        assert!(concurrent.restore_closed(entry.index,entry.tab_id.unwrap(),
+            &entry.address,&entry.route,expected).is_none());
+        // The actual native restore consumes that exact source and allocates
+        // the same anticipated ID; only this state may acknowledge success.
+        let restored=original.restore_closed(entry.index,entry.tab_id.unwrap(),
+            &entry.address,&entry.route,expected).unwrap();
+        assert_eq!(restored,expected);
+        assert_eq!(closed_source_consumed(&original,&entry,restored),Ok(true));
     }
 
     #[test]
