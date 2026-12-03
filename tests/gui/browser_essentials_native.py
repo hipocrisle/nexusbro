@@ -300,9 +300,15 @@ def search_page_pixel(client,device):
     width,height=ImageGrab.grab(**({'xdisplay':device.display} if sys.platform!='win32' else {})).size
     # A real drag may leave part of the window outside the runner's display.
     # Sample the actual visible page, never an off-screen image coordinate.
+    monitor=call(client,'plugin:window|current_monitor',label=label)
+    area=monitor.get('workArea') if isinstance(monitor,dict) else None
+    require(isinstance(area,dict) and 'position' in area and 'size' in area,
+            'Native monitor work area is unavailable for the page raster witness')
+    right=min(width,area['position']['x']+area['size']['width'])
+    bottom=min(height,area['position']['y']+area['size']['height'])
     k=point['k']
-    x=min(round(origin['x']+(point['right']-16)*k),width-16)
-    y=min(round(origin['y']+(point['bottom']-16)*k),height-16)
+    x=min(round(origin['x']+(point['right']-16)*k),right-16)
+    y=min(round(origin['y']+(point['bottom']-16)*k),bottom-16)
     local_x=(x-origin['x'])/k;local_y=(y-origin['y'])/k
     require(0<=x<width and 0<=y<height and point['left']+8<local_x<point['right']-8 and
             max(600,point['top']+8)<local_y<point['bottom']-8,
