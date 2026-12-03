@@ -638,7 +638,7 @@ def tooltip_input_is_empty(hit):
         and type(v.get('input_rectangles')) is int and v['input_rectangles']==0 and v.get('input_empty') is True for v in values)
 
 
-def route_tooltip_hover_point(element,cursor=None,origin=(0,0),scale=1):
+def route_tooltip_hover_point(element,cursor=None,origin=(0,0),scale=1,prefer_trailing=False):
     """Choose ONCE inside the middle half of the title; never probe by moving.
 
     Return CSS coordinates. If a native cursor is supplied, choose a point
@@ -654,10 +654,12 @@ def route_tooltip_hover_point(element,cursor=None,origin=(0,0),scale=1):
             and 0<scale<=4,'Natural title element has no safe interior')
     require(width>2 and height>4,'Natural title element has no safe interior')
     center=(left+width/2,top+height/2)
-    if cursor is None:return center
+    trailing=(left+width*3/4,top+height/2)
+    if cursor is None:return trailing if prefer_trailing else center
     require(len(cursor)==2 and len(origin)==2,'Route tooltip cursor unavailable')
     candidates=(center,(center[0],top+height*3/4),(center[0],top+height/4),
-                (left+width/4,center[1]),(left+width*3/4,center[1]))
+                (left+width/4,center[1]),trailing)
+    if prefer_trailing:candidates=(trailing,*candidates)
     for point in candidates:
         native=(round(origin[0]+point[0]*scale),round(origin[1]+point[1]*scale))
         if max(abs(native[0]-cursor[0]),abs(native[1]-cursor[1]))>1:return point
@@ -711,7 +713,21 @@ def _natural_route_tooltip_hover(client):
     device=client.route_trace_device
     require(os.environ.get('GITHUB_ACTIONS')=='true' and sys.platform!='win32'
             and device.x is not None and device.x.poll() is None,'Route tooltip requires private Linux fixture')
-    geometry=client.js(r'(()=>{const b=document.querySelector(".tab-route-button"),t=document.querySelector(".obychnaya[data-id=\"13\"]"),name=t?.querySelector(".obychnaya-imya"),a=document.querySelector("input[aria-label=\"Адрес страницы\"]"),r=b?.getBoundingClientRect(),q=name?.getBoundingClientRect(),ar=a?.getBoundingClientRect();if(!r||!q||!ar)return null;const n=[Math.round(ar.x+ar.width/2),Math.round(ar.y+ar.height/2)],h=[Math.round(q.x+q.width/2),Math.round(q.y+q.height/2)];return !document.elementFromPoint(...n)?.closest("[title]")&&document.elementFromPoint(...h)?.closest("[title]")===t?{point:[Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)],element:[q.x,q.y,q.width,q.height],neutral:n,title:!!t.getAttribute("title"),scale:devicePixelRatio||1,viewport:[innerWidth,innerHeight]}:null})()')
+    geometry=client.js(r'''(()=>{
+const b=document.querySelector(".tab-route-button"),active=document.querySelector(".obychnaya[aria-selected=true]"),a=document.querySelector('input[aria-label="Адрес страницы"]'),r=b?.getBoundingClientRect(),ar=a?.getBoundingClientRect();
+if(!r||!ar||active?.dataset.id!=="13")return null;
+const n=[Math.round(ar.x+ar.width/2),Math.round(ar.y+ar.height/2)];
+if(document.elementFromPoint(...n)?.closest("[title]"))return null;
+const point=[Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)];
+const candidates=Array.from(document.querySelectorAll('.obychnaya[title]')).filter(t=>["13","14"].includes(t.dataset.id)).map(t=>{
+ const q=t.querySelector('.obychnaya-imya')?.getBoundingClientRect();
+ if(!q||q.width<=2||q.height<=4||q.x<0||q.y<0||q.right>innerWidth||q.bottom>innerHeight)return null;
+ const h=[q.x+q.width*3/4,q.y+q.height/2],hit=document.elementFromPoint(...h);
+ if(!t.getAttribute('title')||hit?.closest('[title]')!==t||hit.closest('button,svg'))return null;
+ return {id:Number(t.dataset.id),element:[q.x,q.y,q.width,q.height],h};
+}).filter(Boolean).sort((a,b)=>Math.abs(a.h[0]-point[0])-Math.abs(b.h[0]-point[0]));
+const selected=candidates[0];return selected?{point,element:selected.element,tooltip_tab_id:selected.id,neutral:n,title:true,scale:devicePixelRatio||1,viewport:[innerWidth,innerHeight]}:null;
+})()''')
     label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
     require(label=='main' and geometry and geometry['title'],'Route tooltip natural title unavailable')
     origin=client.command('plugin:window|inner_position',label=label)
@@ -728,10 +744,16 @@ def _natural_route_tooltip_hover(client):
         if key in ('X','Y') and value.lstrip('-').isdecimal():cursor[key]=int(value)
     require(set(cursor)=={'X','Y'},'Route tooltip cursor unavailable')
     # The accepted reference uses the tab title above the toolbar. Avoid the
-    # close button's separate title by hovering the actual label interior.
+    # close button's separate title by hovering an actual label interior.
+    # The rightmost eligible title is nearest the SAME route-button center;
+    # no tab selection, layout change or tooltip positioning is performed.
     # Overlap is still proved by native observation, never inferred here.
     hover_css_x, hover_css_y = route_tooltip_hover_point((left, top, width, height),
-        (cursor['X'],cursor['Y']),(origin['x'],origin['y']),geometry['scale'])
+        (cursor['X'],cursor['Y']),(origin['x'],origin['y']),geometry['scale'],prefer_trailing=True)
+    target={'id':geometry['tooltip_tab_id'],'x':hover_css_x,'y':hover_css_y}
+    checked_title_script=r'''(()=>{const p=__POINT__,row=document.querySelector('.obychnaya[data-id="'+p.id+'"]'),hit=document.elementFromPoint(p.x,p.y);return document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id==="13"&&!!hit&&hit.closest('[title]')===row&&!hit.closest('button,svg')})()'''
+    require(client.js(checked_title_script.replace('__POINT__',json.dumps(target))) is True,
+            'Chosen natural title interior is not physically reachable')
     neutral_point = (round(origin['x'] + geometry['neutral'][0] * geometry['scale']),
                      round(origin['y'] + geometry['neutral'][1] * geometry['scale']))
     hover=(round(origin['x']+hover_css_x*geometry['scale']),
@@ -741,6 +763,7 @@ def _natural_route_tooltip_hover(client):
             'Route tooltip hover point unavailable')
     receipt = {'move_count': 0, 'neutral_move_count': 0, 'neutral_exit_observed': False, 'observations': 0, 'mapped_covering_tooltip_observed': False,
                'cursor_to_hover_dx':delta[0],'cursor_to_hover_dy':delta[1],
+               'tooltip_tab_id':geometry['tooltip_tab_id'],
                'journal': {'mapped_seen': 0, 'covering_seen': 0, 'incomplete': 0, 'scan_incomplete': 0, 'foreign_cover': 0}}
     client.route_open_native = {'hover': receipt}
     # select() just clicked this tab. An in-row motion is not a fresh hover
@@ -943,7 +966,7 @@ def safe_route_open_native(value,depth=0):
         'dom_has_focus','dom_button_hovered','dom_button_enabled','dom_title_present','dom_pointer_on_svg','dom_title_element_hovered',
         'gtk_settings_observed','gtk_enabled','pointer_buttons_down','native_trace_library_mapped',
         'mapped_tooltip_before_click','input_empty_before_click','one_physical_click','trusted_dom_click','dialog_present','neutral_exit_observed','neutral_quiescence_observed'}
-    limits={'neutral_wait_ms':(600,5000),'gtk_timeout_ms':(0,120000),'gtk_browse_timeout_ms':(0,120000),'cursor_dx':(-16384,16384),'cursor_dy':(-16384,16384),'cursor_to_hover_dx':(-16384,16384),'cursor_to_hover_dy':(-16384,16384),'input_rectangles':(0,256),
+    limits={'tooltip_tab_id':(13,14),'neutral_wait_ms':(600,5000),'gtk_timeout_ms':(0,120000),'gtk_browse_timeout_ms':(0,120000),'cursor_dx':(-16384,16384),'cursor_dy':(-16384,16384),'cursor_to_hover_dx':(-16384,16384),'cursor_to_hover_dy':(-16384,16384),'input_rectangles':(0,256),
         'crop_width':(1,4096),'crop_height':(1,520),'observations':(0,50),'move_count':(0,1),'neutral_move_count':(0,1)}
     enums={'role':{'ownedApp','cef','other'},'focus_role':{'ownedApp','cef','other'},
         'visual_top_role':{'ownedApp','cef','other'},'window_type':{'normal','dialog','tooltip','popup_menu',
@@ -1082,6 +1105,12 @@ def route_open_trace_self_test():
                 assert max(abs(native[0]-cursor[0]),abs(native[1]-cursor[1]))>1
             far=(native_center[0]+100,native_center[1]+100)
             assert route_tooltip_hover_point(element,far,origin,scale)==center
+    assert route_tooltip_hover_point((100,50,200,34),prefer_trailing=True)==(250,67)
+    trailing=route_tooltip_hover_point((100,50,8,16),(106,58),prefer_trailing=True)
+    assert 102<=trailing[0]<=106 and 54<=trailing[1]<=62
+    assert max(abs(round(trailing[0])-106),abs(round(trailing[1])-58))>1
+    assert safe_route_open_native({'hover':{'tooltip_tab_id':14}})=={'hover':{'tooltip_tab_id':14}}
+    assert safe_route_open_native({'hover':{'tooltip_tab_id':15}})=={'hover':{}}
     try:route_tooltip_hover_point((100,50,3,5),(10,5),scale=.1)
     except Exception:pass
     else:raise AssertionError('No-separated-physical-point geometry accepted')
@@ -1158,8 +1187,27 @@ def route_open_trace_self_test():
         if not isinstance(function,ast.FunctionDef) or function.name not in ('_natural_route_tooltip_hover','route_toolbar_observation'):continue
         for node in ast.walk(function):
             if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=='js' and node.args and isinstance(node.args[0],ast.Constant) and isinstance(node.args[0].value,str):scripts.append(node.args[0].value)
+            if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='checked_title_script' for target in node.targets) and isinstance(node.value,ast.Constant):scripts.append(node.value.value.replace('__POINT__','{id:14,x:10,y:20}'))
     syntax=subprocess.run(['node','-e','for(const s of JSON.parse(require("fs").readFileSync(0,"utf8")))new Function(s)'],input=json.dumps(scripts),text=True,capture_output=True,timeout=5)
     assert syntax.returncode==0,'Embedded native observer JavaScript syntax is invalid'
+    # Synthetic DOM geometry only: choose an existing visible fixture title
+    # nearest the unchanged route-button center; never manufacture a tooltip.
+    geometry_script=next(script for script in scripts if 'tooltip_tab_id:selected.id' in script)
+    title_harness=r'''const script=JSON.parse(require('fs').readFileSync(0,'utf8')).script;
+const rect=(x,y,width,height)=>({x,y,width,height,right:x+width,bottom:y+height});
+const rows=[13,14].map((id,i)=>({dataset:{id:String(id)},rect:rect(i?992:930,11,i?26:12,18),getAttribute:()=>"Fixture title",querySelector(){return {getBoundingClientRect:()=>this.rect}}}));
+let active=rows[0],blocked=false;
+const b={getBoundingClientRect:()=>rect(1167,45,26,34)},a={getBoundingClientRect:()=>rect(303,45,720,34)};
+const document={querySelector:s=>s==='.tab-route-button'?b:s==='.obychnaya[aria-selected=true]'?active:a,querySelectorAll:()=>rows,
+ elementFromPoint:(x,y)=>{const row=rows.find(t=>x>=t.rect.x&&x<t.rect.right&&y>=t.rect.y&&y<t.rect.bottom);return {closest:s=>s==='[title]'?row||null:blocked&&row===rows[1]?{}:null};}};
+const run=()=>new Function('document','innerWidth','innerHeight','devicePixelRatio','return '+script)(document,1280,820,1);
+let result=run();if(result.tooltip_tab_id!==14||result.point[0]!==1180||result.point[1]!==62)throw Error('Nearest real title or unchanged route target lost');
+blocked=true;if(run().tooltip_tab_id!==13)throw Error('Close/control interception accepted');blocked=false;
+rows[1].rect=rect(1270,11,26,18);if(run().tooltip_tab_id!==13)throw Error('Clipped title accepted');
+active=rows[1];if(run()!==null)throw Error('Changed active route tab accepted');
+'''
+    geometry_test=subprocess.run(['node','-e',title_harness],input=json.dumps({'script':geometry_script}),text=True,capture_output=True,timeout=5)
+    assert geometry_test.returncode==0,'Adaptive real-title geometry self-test failed'
     return {'self_test':True,'synthetic_only':True,'native_execution':False}
 
 
