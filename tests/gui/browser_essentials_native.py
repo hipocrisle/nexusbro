@@ -240,6 +240,9 @@ def detach_shell_observers(device):
 
 
 def native_header(client):
+    label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
+    decorated=call(client,'plugin:window|is_decorated',label=label)
+    require(decorated is False,'Restored native decorations brought back a separate system title bar')
     fact=client.js('(()=>{const row=document.querySelector(".polosa"),controls=document.querySelector(".window-controls");if(!row||!controls)return null;const r=row.getBoundingClientRect();return {top:r.top,height:r.height,buttons:[...controls.querySelectorAll("button")].map(e=>{const b=e.getBoundingClientRect();return {name:e.getAttribute("aria-label"),visible:b.width>10&&b.height>10&&b.right<=innerWidth+1&&b.top>=0}})}})()')
     require(fact and abs(fact['top'])<=1 and 28<=fact['height']<=60,
             'Ordinary tab row is not at the native client top edge')
@@ -247,6 +250,7 @@ def native_header(client):
             'Three custom native window controls are not visible')
     require({row['name'] for row in fact['buttons']}=={'Свернуть окно','Развернуть или восстановить окно','Закрыть окно'},
             'Custom native window controls do not expose their real actions')
+    fact['native_decorated']=decorated
     return fact
 
 
@@ -256,6 +260,30 @@ def search_page_pixel(client,device):
     point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {x:r.x+16,y:r.bottom-16,k:devicePixelRatio||1}})()')
     require(point['y']>600,'Native search fixture is too short for an uncovered page raster sample')
     return (round(origin['x']+point['x']*point['k']),round(origin['y']+point['y']*point['k']))
+
+
+def seed_legacy_window_state(device,report):
+    if sys.platform!='linux':
+        # WindowsDevice does not isolate KnownFolder RoamingAppData. Never
+        # infer that OS path or write outside this fixture's owned directory.
+        report['legacy_window_state']={'seeded':False,'reason':'config_directory_not_isolated_on_this_platform'}
+        return
+    # Device.start sets XDG_CONFIG_HOME=<owned root>/config. The pinned Tauri
+    # PathResolver app_config_dir is config_dir()/bundle_identifier; this app
+    # defines no appDirectoriesOverride. Window-state's installed WindowState
+    # uses this exact map and defaults filename to .window-state.json.
+    config=json.loads((pathlib.Path(__file__).resolve().parents[2]/'desktop/src-tauri/tauri.conf.json').read_text())
+    require(config['identifier']=='org.hipogas.nexusbro' and not config['app'].get('appDirectoriesOverride'),
+            'Legacy migration fixture config-directory contract changed')
+    target=device.root/'config'/config['identifier']/'.window-state.json'
+    require(target.resolve().is_relative_to(device.root.resolve()) and not target.exists(),
+            'Legacy window-state fixture escaped its fresh owned directory')
+    state={'main':{'width':1100,'height':760,'x':20,'y':20,'prev_x':20,'prev_y':20,
+                   'maximized':False,'visible':True,'decorated':True,'fullscreen':False}}
+    write_json(target,state)
+    require(json.loads(target.read_text())==state,'Legacy window state was not seeded exactly')
+    report['legacy_window_state']={'seeded':True,'decorated_before_upgrade':True,
+        'expected_restored_size':{'width':1100,'height':760},'scope':'owned_Device_XDG_CONFIG_HOME_only'}
 
 
 def popup_native_rect(device):
@@ -438,6 +466,7 @@ def run(args):
                     'aktivnaya':901,'sleduyushchaya':903,'zakrytye':[]}}]}]})
         unrelated=subprocess.Popen([sys.executable,'-c','import time; time.sleep(180)'],
                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        seed_legacy_window_state(device,report)
         initial_client=device.start()
         # Device's bootstrap connection has no recorded endpoint. Close it
         # explicitly before creating the fixture-owned, route-cached observers.
@@ -450,6 +479,12 @@ def run(args):
         with count_lock:
             require(counts['/lazy-target']==0 and counts['/sleeping-super']==0,'Cold startup eagerly visited inactive tabs')
         report['native_header']=native_header(client)
+        if report['legacy_window_state']['seeded']:
+            actual_size=call(client,'plugin:window|inner_size',label='main')
+            require(actual_size==report['legacy_window_state']['expected_restored_size'],
+                    'Window-state migration did not consume the real legacy geometry')
+            report['legacy_window_state']['actual_restored_size']=actual_size
+            report['checks'].append('legacy_decorated_true_restores_geometry_without_system_title_bar')
         pixel=search_page_pixel(client,device)
         snapshot=call(client,'tab_search_snapshot')
         require(any(r['address']==base+'/lazy-target' and r['sleeping'] for r in snapshot),'Lazy tab absent from search')
