@@ -296,7 +296,7 @@ for(const type of types)window.addEventListener(type,capture,{capture:true,passi
 window.__nativeHeaderInputObserver={stop:()=>{
  live=false;for(const type of types)window.removeEventListener(type,capture,true);
  const restored=internal.invoke===wrapped;if(restored)internal.invoke=original;
- return {available:true,wrapper_restored:restored,...regionFact,events,ipc};
+ return {available:true,ipc_observation_available,wrapper_restored:restored,...regionFact,events,ipc};
 }};
 return true;
 })()'''
