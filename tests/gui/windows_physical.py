@@ -150,8 +150,8 @@ def pixels(stage):
 
 try:
     # Existing exact-executable policy is scoped to this disposable GHA app.
-    # Restore it as soon as the one geometry observation is finished, and in
-    # outer cleanup if an earlier physical scenario fails.
+    # Keep environment options stable for every new WebView sharing its data
+    # directory; restore the policy only after the owned app has been cleaned up.
     from tab_routes import OwnedInspectorPolicy, WindowsClient, windows_token_elevated
     from security_native import port as owned_inspector_port, wait_for as native_wait_for
     close_geometry_port=owned_inspector_port()
@@ -552,7 +552,6 @@ try:
             'policy_scope':close_geometry_policy.scope}})
     finally:
         if close_geometry_client:close_geometry_client.close();close_geometry_client=None
-        if close_geometry_policy:close_geometry_policy.restore();close_geometry_policy=None
     wait_tabs(1)
     results.append({'cross_close_keeps_application':True})
     new_tab()
@@ -1593,33 +1592,42 @@ try:
         raise AssertionError('Vault recovery stage '+recovery_stage+': '+message).with_traceback(recovery_error.__traceback__) from None
     results.append({'success': True})
 finally:
-    if close_geometry_client:
-        close_geometry_client.close();close_geometry_client=None
-    if close_geometry_policy:
-        close_geometry_policy.restore();close_geometry_policy=None
-    if not a.baseline and (data/'zhurnal.log').is_file():
-        with (data/'zhurnal.log').open('rb') as journal_file:
-            journal_file.seek(max(0,(data/'zhurnal.log').stat().st_size-1024*1024))
-            journal_tail=journal_file.read(1024*1024).decode('utf-8',errors='replace')
-        flags=[int(v) for v in re.findall(r'NEXUSBRO_BROWSER_LOCK callback_diag=physical_l flags=(\d{1,4})(?!\d)',journal_tail) if int(v)<=1023]
-        errors={code:len(re.findall('NEXUSBRO_BROWSER_LOCK callback_diag='+code+r'(?![a-z_])',journal_tail)) for code in ('kind_failed','virtual_key_failed','physical_status_failed','set_handled_failed')}
-        # Distinguish "handler never fired" from "L arrived but was rejected":
-        # webview2-installed counts handler registrations, webview2-key counts
-        # accepted Ctrl+Shift+L key events (journal markers, counts only).
-        handler_facts={'installed_count':len(re.findall(r'NEXUSBRO_BROWSER_LOCK shortcut=webview2-installed(?![a-z-])',journal_tail)),
-                       'accepted_key_count':len(re.findall(r'NEXUSBRO_BROWSER_LOCK shortcut=webview2-key(?![a-z-])',journal_tail))}
-        results.append({'native_lock_callback_diagnostics':{'physical_l_flags':flags[-256:],'api_errors':errors,'handler_facts':handler_facts}})
-    (run/'ad-reports.json').write_text(json.dumps(ad_reports,indent=2),encoding='utf-8')
-    (run/'fixture-hits.json').write_text(json.dumps(hits,indent=2),encoding='utf-8')
-    server.shutdown()
-    firefox_source.close()
-    if vpn_server:
-        vpn_server.terminate();vpn_server.wait(timeout=10)
-    ImageGrab.grab().save(run/'final-screen.png')
-    if app:
-        app.terminate()
-        try: app.wait(timeout=10)
-        except subprocess.TimeoutExpired: app.kill(); app.wait()
+    try:
+        if not a.baseline and (data/'zhurnal.log').is_file():
+            with (data/'zhurnal.log').open('rb') as journal_file:
+                journal_file.seek(max(0,(data/'zhurnal.log').stat().st_size-1024*1024))
+                journal_tail=journal_file.read(1024*1024).decode('utf-8',errors='replace')
+            flags=[int(v) for v in re.findall(r'NEXUSBRO_BROWSER_LOCK callback_diag=physical_l flags=(\d{1,4})(?!\d)',journal_tail) if int(v)<=1023]
+            errors={code:len(re.findall('NEXUSBRO_BROWSER_LOCK callback_diag='+code+r'(?![a-z_])',journal_tail)) for code in ('kind_failed','virtual_key_failed','physical_status_failed','set_handled_failed')}
+            # Distinguish "handler never fired" from "L arrived but was rejected":
+            # webview2-installed counts handler registrations, webview2-key counts
+            # accepted Ctrl+Shift+L key events (journal markers, counts only).
+            handler_facts={'installed_count':len(re.findall(r'NEXUSBRO_BROWSER_LOCK shortcut=webview2-installed(?![a-z-])',journal_tail)),
+                           'accepted_key_count':len(re.findall(r'NEXUSBRO_BROWSER_LOCK shortcut=webview2-key(?![a-z-])',journal_tail))}
+            results.append({'native_lock_callback_diagnostics':{'physical_l_flags':flags[-256:],'api_errors':errors,'handler_facts':handler_facts}})
+        (run/'ad-reports.json').write_text(json.dumps(ad_reports,indent=2),encoding='utf-8')
+        (run/'fixture-hits.json').write_text(json.dumps(hits,indent=2),encoding='utf-8')
+        server.shutdown()
+        firefox_source.close()
+        if vpn_server:
+            vpn_server.terminate();vpn_server.wait(timeout=10)
+        ImageGrab.grab().save(run/'final-screen.png')
+    finally:
+        try:
+            if close_geometry_client:
+                close_geometry_client.close();close_geometry_client=None
+        finally:
+            try:
+                if app:
+                    if app.poll() is None:app.terminate()
+                    try:app.wait(timeout=10)
+                    except subprocess.TimeoutExpired:app.kill();app.wait()
+            finally:
+                # WebView2 re-reads AdditionalBrowserArguments for each new
+                # environment. Changing them while a browser process is alive
+                # can reject the next popup (ERROR_INVALID_STATE).
+                if close_geometry_policy:
+                    close_geometry_policy.restore();close_geometry_policy=None
     if a.baseline and data.exists():
         import shutil
         # Preserve only diagnostics, never locked Chromium cookie/cache databases.
