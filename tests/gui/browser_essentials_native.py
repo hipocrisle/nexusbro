@@ -295,9 +295,19 @@ def native_header(client):
 def search_page_pixel(client,device):
     label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
     origin=call(client,'plugin:window|inner_position',label=label)
-    point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {x:r.x+16,y:r.bottom-16,k:devicePixelRatio||1}})()')
-    require(point['y']>600,'Native search fixture is too short for an uncovered page raster sample')
-    return (round(origin['x']+point['x']*point['k']),round(origin['y']+point['y']*point['k']))
+    point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,k:devicePixelRatio||1}})()')
+    from PIL import ImageGrab
+    width,height=ImageGrab.grab(**({'xdisplay':device.display} if sys.platform!='win32' else {})).size
+    # A real drag may leave part of the window outside the runner's display.
+    # Sample the actual visible page, never an off-screen image coordinate.
+    k=point['k']
+    x=min(round(origin['x']+(point['right']-16)*k),width-16)
+    y=min(round(origin['y']+(point['bottom']-16)*k),height-16)
+    local_x=(x-origin['x'])/k;local_y=(y-origin['y'])/k
+    require(0<=x<width and 0<=y<height and point['left']+8<local_x<point['right']-8 and
+            max(600,point['top']+8)<local_y<point['bottom']-8,
+            'Native search fixture has no visible uncovered page raster sample')
+    return (x,y)
 
 
 # Read-only observation of the ACTUAL document events and chrome IPC. Never
@@ -569,6 +579,9 @@ def attach_search_popup(client,device,pixel):
     painted(popup)
     from PIL import ImageGrab
     def raster_ready():
+        left,top,width,height=popup_native_rect(device)
+        require(not(left<=pixel[0]<left+width and top<=pixel[1]<top+height),
+                'Native page raster witness is covered by the search popup')
         rgb=ImageGrab.grab(**({'xdisplay':device.display} if sys.platform!='win32' else {})).convert('RGB').getpixel(pixel)
         return list(rgb) if max(abs(a-b) for a,b in zip(rgb,(24,85,65)))<=3 else None
     wait_for(raster_ready,'Native CEF page was hidden or blank beneath tab-search popup',5)
