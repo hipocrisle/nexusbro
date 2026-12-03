@@ -1,4 +1,9 @@
-"""Windows screen acceptance using physical mouse/keyboard, without CDP."""
+"""Windows screen acceptance using physical mouse/keyboard.
+
+One read-only owned WebView2 inspector exception measures a tab-close button
+which is flattened out of UIA by the tab accessibility container. Every action
+remains physical OS input; no JS click, event dispatch or replacement IPC.
+"""
 from origin_request import canonicalize
 import argparse
 import ctypes
@@ -97,6 +102,8 @@ if a.baseline:
 vpn_server=None
 app = None
 container = None
+close_geometry_policy = close_geometry_client = None
+close_geometry_port = None
 
 def recovery_focus_role(focus_pid, app_pid, family_pids, process_name, cmdline):
     """Чистая классификация роли клавиатурного фокуса для квитанции.
@@ -142,6 +149,14 @@ def pixels(stage):
     raise AssertionError(f'{stage}: pixels={rgb}, expected (24,85,65)')
 
 try:
+    # Existing exact-executable policy is scoped to this disposable GHA app.
+    # Restore it as soon as the one geometry observation is finished, and in
+    # outer cleanup if an earlier physical scenario fails.
+    from tab_routes import OwnedInspectorPolicy, WindowsClient, windows_token_elevated
+    from security_native import port as owned_inspector_port, wait_for as native_wait_for
+    close_geometry_port=owned_inspector_port()
+    close_geometry_policy=OwnedInspectorPolicy(pathlib.Path(a.exe).name,close_geometry_port,windows_token_elevated())
+    close_geometry_policy.apply()
     app = subprocess.Popen([str(pathlib.Path(a.exe).resolve())], env=env)
     deadline = time.monotonic()+40
     journal = data/'zhurnal.log'
@@ -482,7 +497,62 @@ try:
     wait_tabs(1)
     results.append({'middle_close_keeps_application':True})
     new_tab()
-    ui('Закрыть обычную вкладку',['Button']).click_input()
+    # UIA exposes the tab as a leaf and omits its nested close button. Read
+    # the real DOM rectangle once, bind it to this app's native client, then
+    # send the same physical mouse click as the other screen scenarios.
+    owner_birth=psutil.Process(app.pid).create_time()
+    def connect_close_geometry():
+        import websocket
+        try:return WindowsClient(close_geometry_port,required_label_prefix='main')
+        except (ConnectionError,OSError,websocket.WebSocketException):return None
+    try:
+        close_geometry_client=native_wait_for(connect_close_geometry,'Owned close-button inspector unavailable',20)
+        assert close_geometry_client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')=='main'
+        family={app.pid}|{child.pid for child in psutil.Process(app.pid).children(recursive=True)}
+        listeners=[conn for conn in psutil.net_connections(kind='tcp')
+                   if conn.status==psutil.CONN_LISTEN and conn.laddr and conn.laddr.port==close_geometry_port]
+        listener_pids={conn.pid for conn in listeners}
+        assert listeners and len(listener_pids)==1 and listener_pids<=family,'Inspector listener is not unique inside the actual owned app tree'
+        assert all(conn.laddr.ip in ('127.0.0.1','::1') for conn in listeners),'Inspector listener escaped loopback'
+        u.GetWindowTextW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+        u.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype=wintypes.DWORD
+        text=ctypes.create_unicode_buffer(256);u.GetWindowTextW(hwnd,text,len(text))
+        expected_title=text.value
+        assert expected_title.startswith('NexusBro')
+        matches=[]
+        callback=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+        u.EnumWindows.argtypes=[callback,wintypes.LPARAM]
+        u.GetWindowTextW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+        u.IsWindowVisible.argtypes=[wintypes.HWND]
+        def owned_title_window(candidate,_parameter):
+            pid=wintypes.DWORD();u.GetWindowThreadProcessId(candidate,ctypes.byref(pid))
+            if pid.value==app.pid and u.IsWindowVisible(candidate):
+                title=ctypes.create_unicode_buffer(256);u.GetWindowTextW(candidate,title,len(title))
+                if title.value==expected_title:matches.append(int(candidate))
+            return True
+        u.EnumWindows(callback(owned_title_window),0)
+        assert matches==[int(hwnd)],'Read-only close geometry does not name one actual owned main window'
+        assert pathlib.Path(psutil.Process(app.pid).exe()).resolve()==pathlib.Path(a.exe).resolve()
+        close_fact=close_geometry_client.js('(()=>{const nodes=[...document.querySelectorAll(".obychnaya[aria-selected=true] .zakryt-obychnuyu")];if(nodes.length!==1)return null;const e=nodes[0],r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);return {x,y,width:r.width,height:r.height,viewport:[innerWidth,innerHeight],scale:devicePixelRatio||1,visible:r.width>=10&&r.height>=10&&x>0&&y>0&&x<innerWidth&&y<innerHeight&&(hit===e||e.contains(hit))}})()')
+        assert close_fact and close_fact['visible'],'Actual selected tab close button is not visible/hittable'
+        client_box=wintypes.RECT();origin=wintypes.POINT(0,0)
+        assert u.GetClientRect(hwnd,ctypes.byref(client_box)) and u.ClientToScreen(hwnd,ctypes.byref(origin))
+        scale=close_fact['scale']
+        assert abs(client_box.right-client_box.left-close_fact['viewport'][0]*scale)<=2
+        assert abs(client_box.bottom-client_box.top-close_fact['viewport'][1]*scale)<=2
+        point=(round(origin.x+close_fact['x']*scale),round(origin.y+close_fact['y']*scale))
+        u.WindowFromPoint.argtypes=[wintypes.POINT];u.WindowFromPoint.restype=wintypes.HWND
+        u.GetAncestor.argtypes=[wintypes.HWND,wintypes.UINT];u.GetAncestor.restype=wintypes.HWND
+        assert int(u.GetAncestor(u.WindowFromPoint(wintypes.POINT(*point)),2) or 0)==int(hwnd),'Measured close point is covered by another native window'
+        assert app.poll() is None and psutil.Process(app.pid).create_time()==owner_birth
+        gui.click(*point)
+        results.append({'native_close_button_readonly_geometry':{'own_pid_title_birth_verified':True,
+            'loopback_inspector_listener_owned':True,'visible_dom_target':True,'physical_screen_point':list(point),
+            'policy_scope':close_geometry_policy.scope}})
+    finally:
+        if close_geometry_client:close_geometry_client.close();close_geometry_client=None
+        if close_geometry_policy:close_geometry_policy.restore();close_geometry_policy=None
     wait_tabs(1)
     results.append({'cross_close_keeps_application':True})
     new_tab()
@@ -1523,6 +1593,10 @@ try:
         raise AssertionError('Vault recovery stage '+recovery_stage+': '+message).with_traceback(recovery_error.__traceback__) from None
     results.append({'success': True})
 finally:
+    if close_geometry_client:
+        close_geometry_client.close();close_geometry_client=None
+    if close_geometry_policy:
+        close_geometry_policy.restore();close_geometry_policy=None
     if not a.baseline and (data/'zhurnal.log').is_file():
         with (data/'zhurnal.log').open('rb') as journal_file:
             journal_file.seek(max(0,(data/'zhurnal.log').stat().st_size-1024*1024))
