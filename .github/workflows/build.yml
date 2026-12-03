@@ -656,6 +656,14 @@ jobs:
           path: .dev-check/app-shutdown/result.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Native search task metrics and network retry
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            python tests/gui/browser_essentials_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/browser-essentials
+          else
+            python3 tests/gui/browser_essentials_native.py --exe desktop/src-tauri/target/${{ matrix.target }}/release/nexusbro --cef desktop/src-tauri/cef --out .dev-check/browser-essentials
+          fi
       - name: Real native controlled dual-WebM playback and per-context routing
         id: native-youtube-player
         timeout-minutes: 13
@@ -1066,14 +1074,6 @@ jobs:
           path: .dev-check/page-save/result.json
           retention-days: 14
 
-      - name: Native search task metrics and network retry
-        shell: bash
-        run: |
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            python tests/gui/browser_essentials_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/browser-essentials
-          else
-            python3 tests/gui/browser_essentials_native.py --exe desktop/src-tauri/target/${{ matrix.target }}/release/nexusbro --cef desktop/src-tauri/cef --out .dev-check/browser-essentials
-          fi
       - name: Native crash recovery and guarded history undo
         if: matrix.os == 'ubuntu-24.04'
         run: |
