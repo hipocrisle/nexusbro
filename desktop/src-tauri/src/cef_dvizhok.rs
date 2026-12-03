@@ -198,7 +198,8 @@ fn process_supertab(main_args: &MainArgs, _komandnaya_stroka: &CommandLine) -> i
     if cookie_probe {
         let result=crate::cef_hibernation_probe::run(std::path::Path::new(&profil),bootstrap);
         if result.is_ok(){
-            shutdown();
+            // The probe drains its own browsers/contexts and shuts CEF down on
+            // both success and refusal. Only success may publish this ACK.
             println!("NB-PROBE {{\"cef_shutdown_completed\":true}}");
             let _=std::io::stdout().flush();
             return 0;

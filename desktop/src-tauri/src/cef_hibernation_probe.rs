@@ -91,7 +91,8 @@ fn reply(mut pending: Pending) -> anyhow::Result<Zeroizing<Vec<u8>>> {
         .unwrap()
         .map_err(|_| anyhow::anyhow!("Probe CDP refused"))
 }
-fn browser(context: &mut RequestContext, url: &str) -> anyhow::Result<(Browser, Arc<State>)> {
+fn browser(context: &mut RequestContext, url: &str, owned: &mut Vec<(Browser,Arc<State>)>) -> anyhow::Result<(Browser, Arc<State>)> {
+    anyhow::ensure!(owned.len()<2,"Probe browser bound");
     let state = Arc::new(State {
         loaded: AtomicBool::new(false),
         closed: AtomicBool::new(false),
@@ -120,6 +121,8 @@ fn browser(context: &mut RequestContext, url: &str) -> anyhow::Result<(Browser, 
         Some(context),
     )
     .ok_or_else(|| anyhow::anyhow!("Probe browser refused"))?;
+    // Register before load can fail, so no early-return path loses its owner.
+    owned.push((browser.clone(),state.clone()));
     wait(|| state.loaded.load(Ordering::Acquire) || state.failed.load(Ordering::Acquire))?;
     if state.failed.load(Ordering::Acquire) {
         let code = state.load_error_code.load(Ordering::Acquire);
@@ -145,12 +148,51 @@ fn stage(name: &'static str) -> anyhow::Result<()> {
     std::io::stdout().flush()?;
     Ok(())
 }
+/// Cleanup failure never authorizes CEF shutdown; preserve the original
+/// refusal when both the operation and its bounded cleanup failed.
+fn finish_probe<T,E>(result:Result<T,E>,cleanup:Result<(),E>,shutdown:impl FnOnce())->Result<T,E> {
+    match cleanup {
+        Ok(())=>{shutdown();result},
+        Err(error)=>match result {Err(original)=>Err(original),Ok(_)=>Err(error)},
+    }
+}
+
+fn close_owned(owned:&mut Vec<(Browser,Arc<State>)>)->anyhow::Result<()> {
+    for (browser,state) in owned.iter_mut() {
+        if !state.closed.load(Ordering::Acquire) {
+            if let Some(host)=browser.host(){host.close_browser(1);}
+        }
+    }
+    // The existing message-pump bound applies to all owned callbacks together.
+    wait(||owned.iter().all(|(_,state)|state.closed.load(Ordering::Acquire)))?;
+    owned.clear();
+    Ok(())
+}
+
 /// Called after CEF initialization, before ordinary app browser creation.
 /// Success returns only after all browser callbacks, cookie flush and ref drops.
 pub fn run(
     root: &std::path::Path,
     bootstrap: crate::tab_routes::RouteBootstrap,
 ) -> anyhow::Result<()> {
+    let mut owned=Vec::new();
+    let result=run_inner(root,bootstrap,&mut owned);
+    // run_inner has dropped its contexts/registry. Close any remaining owned
+    // browsers, wait for their callbacks, and release browser refs BEFORE CEF.
+    let cleanup=close_owned(&mut owned);
+    let sealed=finish_probe(result,cleanup,shutdown)?;
+    // No successful encrypted frame or shutdown ACK can escape a refused probe.
+    println!("NB-PROBE {}",serde_json::json!({"sealed":sealed,
+        "all_browsers_closed":true,"cookie_flush_completed":true}));
+    std::io::stdout().flush()?;
+    Ok(())
+}
+
+fn run_inner(
+    root: &std::path::Path,
+    bootstrap: crate::tab_routes::RouteBootstrap,
+    owned:&mut Vec<(Browser,Arc<State>)>,
+) -> anyhow::Result<Sealed> {
     anyhow::ensure!(
         std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
             && std::env::var_os("NEXUSBRO_TEST_DATA").is_some(),
@@ -200,7 +242,7 @@ pub fn run(
     let mut context = context.unwrap();
     // This blank carrier is the only browser before authenticated readback.
     stage("anchor")?;
-    let (anchor, anchor_state) = browser(&mut context, "about:blank")?;
+    let (anchor, anchor_state) = browser(&mut context, "about:blank",owned)?;
     if let Some(sealed) = &plan.sealed {
         stage("open")?;
         let clear = super_cookie_escrow::open(&plan.scope, &key, sealed)
@@ -239,7 +281,7 @@ pub fn run(
         anyhow::ensure!(admission == b"ADMIT\n", "Probe admission refused");
     }
     stage("target")?;
-    let (target, target_state) = browser(&mut context, &plan.url)?;
+    let (target, target_state) = browser(&mut context, &plan.url,owned)?;
     stage("target_close")?;
     close(target, target_state)?;
     // Origin page is gone before final capture; carrier has no origin script.
@@ -267,11 +309,34 @@ pub fn run(
     drop(context);
     drop(registry);
     stage("complete")?;
-    // No clear cookie or key is logged; encrypted frame stays on parent pipe.
-    println!(
-        "NB-PROBE {}",
-        serde_json::json!({"sealed":sealed,"all_browsers_closed":true,"cookie_flush_completed":true})
-    );
-    std::io::stdout().flush()?;
-    Ok(())
+    // Publish only after outer cleanup and CEF shutdown have also succeeded.
+    Ok(sealed)
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::finish_probe;
+    use std::cell::Cell;
+    #[test]
+    fn original_refusal_is_preserved_after_clean_shutdown_without_success_payload() {
+        let shutdowns=Cell::new(0);
+        let result=finish_probe(Err::<&str,_>("unsupported_cookie"),Ok(()),||shutdowns.set(shutdowns.get()+1));
+        assert_eq!(shutdowns.get(),1);
+        assert_eq!(result,Err("unsupported_cookie"));
+    }
+    #[test]
+    fn cleanup_failure_never_shuts_down_live_browsers_or_promotes_success() {
+        let shutdowns=Cell::new(0);
+        let failed=finish_probe(Err::<&str,_>("original_refusal"),Err("live_browser"),||shutdowns.set(shutdowns.get()+1));
+        assert_eq!(failed,Err("original_refusal"));
+        let not_accepted=finish_probe(Ok("encrypted_payload"),Err("live_browser"),||shutdowns.set(shutdowns.get()+1));
+        assert_eq!(not_accepted,Err("live_browser"));
+        assert_eq!(shutdowns.get(),0);
+    }
+    #[test]
+    fn successful_payload_is_returned_only_after_shutdown() {
+        let shutdown=Cell::new(false);
+        let payload=finish_probe::<_,&str>(Ok("encrypted_payload"),Ok(()),||shutdown.set(true)).unwrap();
+        assert!(shutdown.get());assert_eq!(payload,"encrypted_payload");
+    }
 }

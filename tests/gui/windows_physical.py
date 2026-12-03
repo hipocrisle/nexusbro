@@ -482,7 +482,7 @@ try:
     wait_tabs(1)
     results.append({'middle_close_keeps_application':True})
     new_tab()
-    gui.click(r.left+269,r.top-70)
+    ui('Закрыть обычную вкладку',['Button']).click_input()
     wait_tabs(1)
     results.append({'cross_close_keeps_application':True})
     new_tab()
