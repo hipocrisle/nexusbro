@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 static EMITTED: AtomicUsize = AtomicUsize::new(0);
-const LIMIT: usize = 32;
+const LIMIT: usize = 128;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Stage {

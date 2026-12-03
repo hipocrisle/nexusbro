@@ -208,12 +208,12 @@ const state=window.__cefFocusHistory={rows:[],count:0,ready:false,failed:false};
 const callback=internal.transformCallback(e=>{const p=e?.payload,d=p?.data;
 if(p?.super_id!=='essentials-main'||d?.tip!=='cef-focus-trace')return;
 if(!['system','navigation','unknown_source','got','take_forward','take_reverse'].includes(d.stage)||!['none','browser_window','browser_descendant','browser_parent','parent_descendant','other','unknown','unsupported'].includes(d.role))return;
-state.count++;if(state.rows.length<32)state.rows.push({id:d.id,stage:d.stage,role:d.role,ms:Math.min(600000,Math.max(0,Math.round(performance.now()-started))),dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(d.id)});
+state.count++;if(state.rows.length<128)state.rows.push({id:d.id,stage:d.stage,role:d.role,ms:Math.min(600000,Math.max(0,Math.round(performance.now()-started))),dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(d.id)});
 });
-// Any is intentional: this process's 32-callback limit includes its secondary
+// Any is intentional: this process's 128-callback limit includes its secondary
 // windows. A main-only target would miss those callbacks and miscount the cap.
 internal.invoke('plugin:event|listen',{event:'stranica-ui',target:{kind:'Any'},handler:callback}).then(()=>state.ready=true).catch(()=>state.failed=true);
-state.snapshot=expected=>({ready:state.ready,failed:state.failed,count:Math.min(state.count,64),source_limit:32,at_or_above_source_limit:state.count>=32,rows:state.rows.map(({id,...row})=>({...row,task_tab_matches:id===expected}))});
+state.snapshot=expected=>({ready:state.ready,failed:state.failed,count:Math.min(state.count,128),source_limit:128,at_or_above_source_limit:state.count>=128,rows:state.rows.map(({id,...row})=>({...row,task_tab_matches:id===expected}))});
 return true;
 })()'''
 
@@ -229,10 +229,10 @@ const input=e=>{if(state.shell_input.length>=32)return;const t=e.target instance
 const inputTypes=['pointerdown','mousedown','mouseup','click','focusin','focusout'];for(const type of inputTypes)window.addEventListener(type,input,{capture:true,passive:true});
 window.addEventListener('keydown',key,{capture:true,passive:true});window.addEventListener('keyup',key,{capture:true,passive:true});window.addEventListener('nexusbro-tasks',custom);
 const callback=internal.transformCallback(e=>{const p=e?.payload;if(p?.data?.tip==='browser-tasks'&&state.events.length<16)state.events.push({tip:'browser-tasks',super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,ms:ms(),...shell()});
-if(p?.data?.tip==='cef-focus-trace'&&state.cef_focus.length<32&&['system','navigation','unknown_source','got','take_forward','take_reverse'].includes(p.data.stage)&&['none','browser_window','browser_descendant','browser_parent','parent_descendant','other','unknown','unsupported'].includes(p.data.role))state.cef_focus.push({stage:p.data.stage,role:p.data.role,super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(p.data.id),ms:ms()});});
+if(p?.data?.tip==='cef-focus-trace'&&state.cef_focus.length<128&&['system','navigation','unknown_source','got','take_forward','take_reverse'].includes(p.data.stage)&&['none','browser_window','browser_descendant','browser_parent','parent_descendant','other','unknown','unsupported'].includes(p.data.role))state.cef_focus.push({stage:p.data.stage,role:p.data.role,super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(p.data.id),ms:ms()});});
 let listener=null;
 internal.invoke('plugin:event|listen',{event:'stranica-ui',target:{kind:'AnyLabel',label:'main'},handler:callback}).then(id=>{listener=id;state.listener_ready=true;}).catch(()=>{state.listener_failed=true;});
-state.before=shell();state.snapshot=()=>({keys:state.keys,events:state.events,cef_focus:state.cef_focus,cef_focus_source_limit:32,cef_focus_source_exhaustion_unknown:true,shell_input:state.shell_input,listener_ready:state.listener_ready,listener_failed:state.listener_failed,before:state.before,after:shell()});
+state.before=shell();state.snapshot=()=>({keys:state.keys,events:state.events,cef_focus:state.cef_focus,cef_focus_source_limit:128,cef_focus_source_exhaustion_unknown:true,shell_input:state.shell_input,listener_ready:state.listener_ready,listener_failed:state.listener_failed,before:state.before,after:shell()});
 state.stop=()=>{for(const type of inputTypes)window.removeEventListener(type,input,true);window.removeEventListener('keydown',key,true);window.removeEventListener('keyup',key,true);window.removeEventListener('nexusbro-tasks',custom);if(listener!==null)void internal.invoke('plugin:event|unlisten',{event:'stranica-ui',eventId:listener}).catch(()=>{});internal.unregisterCallback(callback);return state.snapshot();};return true;
 })()'''
 
