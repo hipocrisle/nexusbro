@@ -1377,7 +1377,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         // Размер, позиция и монитор окна запоминаются сами.
-        .plugin(tauri_plugin_window_state::Builder::default().with_filter(|label|label=="main").build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::DECORATIONS).with_filter(|label|label=="main").build())
         .setup(|app| {
             #[cfg(target_os = "linux")]
             gtk_tooltip_input::install().map_err(std::io::Error::other)?;

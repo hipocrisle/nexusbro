@@ -492,3 +492,18 @@ button.zashchita-knopka { display:flex; align-items:center; gap:6px; border:1px 
 .obychnaya.tesno{padding-left:3px;padding-right:3px;gap:3px}
 .obychnaya.tesno .zakryt-obychnuyu{width:16px;min-width:16px;padding:1px}
 .tab-group .obychnye{gap:2px;overflow-x:auto;overflow-y:hidden}
+
+/* Reserve a two-pixel client border for native resize gestures around CEF. */
+.pole{margin-right:2px;margin-bottom:2px}
+.window-resize-edges{position:fixed;inset:0;pointer-events:none;z-index:60}
+.window-resize-edges>div{position:absolute;pointer-events:auto}
+[data-resize-edge=North]{top:0;left:6px;right:6px;height:2px;cursor:n-resize}
+[data-resize-edge=South]{bottom:0;left:6px;right:6px;height:2px;cursor:s-resize}
+[data-resize-edge=West]{left:0;top:6px;bottom:6px;width:2px;cursor:w-resize}
+[data-resize-edge=East]{right:0;top:6px;bottom:6px;width:2px;cursor:e-resize}
+[data-resize-edge=NorthWest]{left:0;top:0;width:6px;height:6px;cursor:nw-resize}
+[data-resize-edge=NorthEast]{right:0;top:0;width:6px;height:6px;cursor:ne-resize}
+[data-resize-edge=SouthWest]{left:0;bottom:0;width:6px;height:6px;cursor:sw-resize}
+[data-resize-edge=SouthEast]{right:0;bottom:0;width:6px;height:6px;cursor:se-resize}
+.okno.youtube-fullscreen .window-resize-edges{display:none}
+.okno.youtube-fullscreen .pole{margin:0}
