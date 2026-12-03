@@ -1,17 +1,4 @@
-"""Супер-рейка 0.2.29: без фантомного скроллбара и без рисованных подсказок.
-
-Разбор 0.2.28: скрытые ::after-боксы подсказок раздували scrollHeight рейки
-(лишний вертикальный ползунок при нескольких суперах), а hover рисовал
-гигантский узкий текст (proxy-URI + статусы, зажатые в ширину панели).
-Решение: рисованной подсказки у супер-вкладок больше нет вообще — DOM поверх
-нативного движка не виден, native title запрещён (перехват ввода). Имя и
-приватность остаются в aria-label, data-super-hint остаётся непечатаемым
-атрибутом состояния без URI. Здесь закреплено: при нескольких суперах нет
-вертикального переполнения; hover/focus ничего не рисует ни в развёрнутой,
-ни в свёрнутой рейке; при многих суперах колесо и клавиатура достают до
-последней строки без видимого ползунка, строки не скрываются.
-Запускается в CI после сборки frontend; native-окно здесь не проверяется.
-"""
+"""Frontend-only: name-only native title, no phantom rail overflow; wheel and keyboard preserved."""
 import functools,http.server,json,pathlib,threading,os
 from playwright.sync_api import sync_playwright,expect
 root=pathlib.Path(__file__).resolve().parents[1]
@@ -72,7 +59,7 @@ try:
    row.focus();page.wait_for_timeout(200)
    paint=row.evaluate("e=>{const p=getComputedStyle(e,'::after');return {content:p.content,title:e.getAttribute('title'),name:e.getAttribute('data-super-name'),innerTitles:e.querySelectorAll('[title]').length}}")
    assert paint['content'] in ('none','normal','""'),('painted hint returned',sid,paint)
-   assert paint['title'] is None and paint['name'] is None and paint['innerTitles']==0,paint
+   assert paint['title']==row.get_attribute('aria-label').split(' — ')[0] and paint['name'] is None and paint['innerTitles']==0,paint
 
   # Сцена 1: мало суперов, невысокое окно — фантомного переполнения нет,
   # атрибут состояния чист от URI, доступное имя на месте.
@@ -86,7 +73,7 @@ try:
   for r in rows:
    assert isinstance(r['hint'],str) and isinstance(r['aria'],str),r
    assert 'vless' not in r['hint'] and 'node.example.test' not in r['hint'] and 'прямое соединение' not in r['hint'],('proxy/status leak',r)
-   assert r['title'] is None and r['innerTitles']==0,('native title is forbidden',r)
+   assert r['title']==r['aria'].split(' — ')[0] and r['innerTitles']==0,('name-only native title required',r)
   assert rows[0]['hint'].startswith('Работа') and rows[0]['aria'].startswith('Работа'),rows[0]
   assert rows[2]['hint'].startswith('Приватная Super') and 'приватная супер-вкладка' in rows[2]['aria'],rows[2]
   assert rows[4]['hint'].startswith('Площадка 5'),rows[4]
@@ -141,7 +128,7 @@ try:
   page3.close()
 
   assert not errors,errors
-  print(json.dumps({'few_supers_no_phantom_scroll':True,'no_painted_hint_hover_focus':True,'hint_attribute_no_uri':True,'aria_name_and_private':True,'native_title_absent':True,'many_supers_wheel_keyboard_scroll':True,'no_visible_thumb':True,'collapsed_abbreviation_accessible_name':True}))
+  print(json.dumps({'few_supers_no_phantom_scroll':True,'no_painted_hint_hover_focus':True,'hint_attribute_no_uri':True,'aria_name_and_private':True,'native_title_name_only':True,'many_supers_wheel_keyboard_scroll':True,'no_visible_thumb':True,'collapsed_abbreviation_accessible_name':True}))
   browser.close()
 finally:
  server.shutdown()

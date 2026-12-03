@@ -1,5 +1,6 @@
 import "./networkError.css";
 import {networkError} from "./networkError";
+import WindowControls from "./WindowControls";
 import BookmarkBar from "./BookmarkBar";
 import "./addressSuggestions.css";
 import AddressMenu from "./AddressMenu";
@@ -73,7 +74,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     document.documentElement.dataset.tesno = compact ? "da" : "";
     const neighbours=[...polosa.children].filter(e=>e!==group&&getComputedStyle(e).position!=="fixed"&&e.getBoundingClientRect().width>0);
     const available = polosa.clientWidth - px(css.paddingLeft) - px(css.paddingRight)
-      - neighbours.reduce((sum,e)=>sum+e.getBoundingClientRect().width,0)
+      - neighbours.reduce((sum,e)=>sum+(e.classList.contains("window-drag-space")?36:e.getBoundingClientRect().width),0)
       - px(css.columnGap)*neighbours.length - (plus?.getBoundingClientRect().width ?? 30) - 26
       - px(getComputedStyle(group).columnGap) - px(getComputedStyle(list).columnGap)*Math.max(0,tabs.length-1)
       - pinned*44;
@@ -82,6 +83,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     setShirina(s => s.predel === width && s.tesno === tight ? s : {predel: width, tesno: tight});
   }, []);
   useLayoutEffect(izmerit, [izmerit, skolko, zakrepleno]);
+  useLayoutEffect(()=>{lenta.current?.querySelector<HTMLElement>(`[data-id="${sessiya?.aktivnaya}"]`)?.scrollIntoView({block:"nearest",inline:"nearest"});},[sessiya?.aktivnaya,skolko]);
   useEffect(() => {
     const polosa = lenta.current?.closest(".polosa");
     if (!polosa) return;
@@ -316,7 +318,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
   }
   return <>
     <div className="polosa">
-      <span className="aktivnaya-imya" title={nazvanie}>{nazvanie}</span>
+
       {/* ⛔ min-width:0 у самого tab-group: у grid-элемента «min-width:auto»
           превращается в min-content содержимого, и при 20 узких вкладках
           группа распирала полосу (вкладки уезжали за край и под «+»). */}
@@ -341,6 +343,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       </div><button className="novaya-obychnaya" title="Новая обычная вкладка" aria-label="Новая обычная вкладка" disabled={!id}
         onClick={() => void poslat({ deystvie: "novaya", adres: novayaStranica })}><Icon name="plus" size={18} /></button><BrowserMenu label="Варианты новой вкладки" className="new-tab-options" items={[{label:"Новая обычная вкладка",shortcut:"Ctrl+T",action:()=>poslat({deystvie:"novaya",adres:novayaStranica})},{label:"Новая приватная вкладка",action:()=>poslat({deystvie:"novaya_privatnaya",adres:novayaStranica})}]}><Icon name="chevronDown" size={14}/></BrowserMenu>
       </div>
+      <WindowControls/>
     </div>
     {aktivnaya?.privatnaya&&<div className="private-notice">Приватная вкладка · История и cookies не сохраняются после закрытия приватных вкладок. Сетевой выход — этой супер-вкладки.</div>}
     <form className="navigaciya" onSubmit={(e) => {

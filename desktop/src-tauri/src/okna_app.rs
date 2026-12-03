@@ -106,7 +106,7 @@ fn create_window(app:&tauri::AppHandle,s:&Sostoyanie,id:String,privatnaya:bool,r
     let width=preferred.0.min(1200.).min(limit_w).max(900_f64.min(limit_w));let height=preferred.1.min(800.).min(limit_h).max(560_f64.min(limit_h));
     let theme=main.as_ref().and_then(|w|w.theme().ok());let maximized=main.as_ref().is_some_and(|w|w.is_maximized().unwrap_or(false));
     s.okna.0.lock().unwrap().insert(label.clone(),Okno{others,pending_close:Default::default(),super_id:id,engine:0,hwnd:None,mesto:None,sessiya:session,initial_session:None,hidden:false,closing:false,privatnaya,generation:Default::default(),recovery_key,recovery_lazy:recovering});
-    match tauri::WebviewWindowBuilder::new(app,&label,tauri::WebviewUrl::App(url.into())).title(title).focused(!recovering).inner_size(width,height).min_inner_size(900_f64.min(limit_w),560_f64.min(limit_h)).theme(theme).disable_drag_drop_handler().enable_clipboard_access().build(){
+    match tauri::WebviewWindowBuilder::new(app,&label,tauri::WebviewUrl::App(url.into())).title(title).decorations(false).focused(!recovering).inner_size(width,height).min_inner_size(900_f64.min(limit_w),560_f64.min(limit_h)).theme(theme).disable_drag_drop_handler().enable_clipboard_access().build(){
         Ok(window)=>{crate::browser_lock::install_shortcut(&window);if let Some(m)=monitor{let area=m.work_area();let pos=if area.size.width>0{area.position}else{*m.position()};let _=window.set_position(tauri::PhysicalPosition::new(pos.x+20,pos.y+20));}if maximized{let _=window.maximize();}persist(app,s);Ok(())},Err(e)=>{s.okna.0.lock().unwrap().remove(&label);Err(e.to_string())}
     }
 }

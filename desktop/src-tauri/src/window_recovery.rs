@@ -174,7 +174,7 @@ pub fn remap_command(before: &Sessiya, after: &Sessiya, mut command: crate::sess
         Komanda::OpenLink{opener_id,..} => target(opener_id)?,
         Komanda::Peremestit{id,pered} => { target(id)?; if let Some(id)=pered { target(id)?; } },
         Komanda::RouteApply{..}|Komanda::RouteFailed{..}|Komanda::PasswordForm{..}|Komanda::PerevodOtvet{..}
-        |Komanda::OknoKomanda{..}|Komanda::PageSaveTarget{..} => return Err("Операция относится к прежнему движку".into()),
+        |Komanda::OknoKomanda{..}|Komanda::RestoreClosed{..}|Komanda::PageSaveTarget{..} => return Err("Операция относится к прежнему движку".into()),
         _ => {},
     }
     Ok(command)
@@ -185,7 +185,7 @@ pub fn remap_command(before: &Sessiya, after: &Sessiya, mut command: crate::sess
 pub fn user_command_can_wake(command: &crate::sessiya::Komanda) -> bool {
     use crate::sessiya::Komanda;
     matches!(command, Komanda::Novaya{..}|Komanda::NovayaPrivatnaya{..}|Komanda::OpenLink{..}
-        |Komanda::VosstanovitZakrytuyu|Komanda::Skachat{..}|Komanda::Vybrat{..}|Komanda::Zakryt{..}
+        |Komanda::VosstanovitZakrytuyu|Komanda::RestoreClosed{..}|Komanda::Skachat{..}|Komanda::Vybrat{..}|Komanda::Zakryt{..}
         |Komanda::ZakrytDrugie{..}|Komanda::Zakrepit{..}|Komanda::Pereyti{..}|Komanda::Nazad{..}
         |Komanda::Vpered{..}|Komanda::Obnovit{..}|Komanda::ObnovitBezKesha{..}|Komanda::Instrumenty{..}
         |Komanda::Nayti{..}|Komanda::PoiskZakryt{..}|Komanda::Perevesti{..}|Komanda::PerevodOriginal{..}

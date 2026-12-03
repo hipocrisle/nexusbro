@@ -99,7 +99,7 @@ pub async fn popup_menu_open(
     y: f64,
     view: Option<String>,
 ) -> Result<Option<usize>, String> {
-    if view.as_deref().is_some_and(|v| v != "downloads") {
+    if view.as_deref().is_some_and(|v| !matches!(v,"downloads"|"tabs")) {
         return Err("Неизвестный вид панели".into());
     }
     let downloads = view.as_deref() == Some("downloads");
@@ -191,6 +191,10 @@ pub async fn popup_menu_open(
     if downloads {
         width = (416. * monitor_scale).min(max_w);
         height = ((114. + download_rows as f64 * 138.).min(470.) * monitor_scale).min(max_h);
+    }
+    if view.as_deref() == Some("tabs") {
+        width = (520. * monitor_scale).min(max_w);
+        height = (570. * monitor_scale).min(max_h);
     }
     let left = anchor_x.clamp(
         area_position.x as f64 + margin,
@@ -515,4 +519,30 @@ pub async fn popup_download_action(app: tauri::AppHandle, window: WebviewWindow,
         return Err("Неизвестное действие загрузки".into());
     }
     crate::zagruzki::zagruzka_deystvie(app.clone(), owner, app.state::<crate::Sostoyanie>(), super_id, id, action).await
+}
+
+fn tab_search_owner(app: &tauri::AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    if crate::browser_lock::locked_global() { return Err("Браузер заблокирован".into()); }
+    let owner = app.state::<PopupMenuState>().menus.lock().unwrap()
+        .get(window.label()).filter(|p| p.ready && p.data.view.as_deref() == Some("tabs"))
+        .map(|p| p.owner.clone()).ok_or("Поиск закрыт")?;
+    if app.get_webview_window(&owner).is_none() { return Err("Родительское окно закрыто".into()); }
+    Ok(())
+}
+#[tauri::command]
+pub async fn popup_tab_search_snapshot(app: tauri::AppHandle, window: WebviewWindow) -> Result<Vec<crate::tab_search::Entry>, String> {
+    // Snapshot may be requested while the themed DOM is preparing its first paint.
+    if crate::browser_lock::locked_global() { return Err("Браузер заблокирован".into()); }
+    let valid = app.state::<PopupMenuState>().menus.lock().unwrap().get(window.label())
+        .is_some_and(|p| p.data.view.as_deref()==Some("tabs") && app.get_webview_window(&p.owner).is_some());
+    if !valid { return Err("Поиск закрыт".into()); }
+    crate::tab_search::tab_search_snapshot(app.state::<crate::Sostoyanie>()).await
+}
+#[tauri::command]
+pub async fn popup_tab_search_activate(app: tauri::AppHandle, window: WebviewWindow, entry: crate::tab_search::Entry) -> Result<(), String> {
+    tab_search_owner(&app,&window)?;
+    // Only the existing guarded activation accepts the entry; no caller URL is loaded.
+    crate::tab_search::tab_search_activate(app.clone(),app.state::<crate::Sostoyanie>(),entry).await?;
+    finish(&app,window.label(),None,false);
+    Ok(())
 }

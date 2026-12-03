@@ -83,7 +83,7 @@ def super_hint(tab,name):
  # Keep state metadata and the accessible name, without painting technical text.
  hint=tab.get_attribute('data-super-hint')
  assert isinstance(hint,str) and hint.startswith(name),hint
- assert tab.get_attribute('title') is None
+ assert tab.get_attribute('title') == name
  assert tab.locator('[title]').count()==0
  aria=tab.get_attribute('aria-label')
  assert isinstance(aria,str) and aria.startswith(name),aria

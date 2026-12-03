@@ -29,3 +29,7 @@ export async function openDownloadsPanel(anchor:DOMRect){
  });
  if(selected===0)window.dispatchEvent(new CustomEvent('nexusbro-library',{detail:'zagruzki'}));
 }
+
+export async function openTabSearchPanel(anchor:DOMRect){
+ await invoke('popup_menu_open',{items:[{text:'Поиск по вкладкам',enabled:true}],theme:popupTheme(),x:anchor.left,y:anchor.bottom+4,view:'tabs'});
+}

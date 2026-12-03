@@ -2,8 +2,7 @@ import {claimModal,settleModal,renderedModal,restoreModalContent} from "./modalG
 import BackupDialog from "./BackupDialog";
 import BrowserTasks from "./BrowserTasks";
 import {editableTarget} from "./addressSelection";
-import {popupMenu} from "./nativeMenu";
-import TabSearch from "./TabSearch";
+import {popupMenu,openTabSearchPanel} from "./nativeMenu";
 import {shortcutKey} from "./shortcuts";
 import SecuritySettings from "./SecuritySettings";
 import Biblioteka from "./Biblioteka";
@@ -57,7 +56,6 @@ export default function App() {
   const nastrojkiRef = useRef(nastrojki);
   const [nastroykiOtkryty, setNastroykiOtkryty] = useState(false);
   const [securityOpen,setSecurityOpen]=useState(false);
-  const [tabSearchOpen,setTabSearchOpen]=useState(false);
   const [tasksOpen,setTasksOpen]=useState(false);
   const [backupOpen,setBackupOpen]=useState(false);
   async function openGlobalModal(owner:string,setter:()=>void,allowedParent?:string){
@@ -68,7 +66,7 @@ export default function App() {
 
   useEffect(()=>{const open=()=>{void openGlobalModal("backup",()=>setBackupOpen(true));};window.addEventListener("nexusbro-backup",open);return()=>window.removeEventListener("nexusbro-backup",open);},[]);
   useEffect(()=>{const open=()=>{void openGlobalModal("tasks",()=>setTasksOpen(true));};const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||!e.shiftKey||e.key!=="Escape")return;e.preventDefault();open();};window.addEventListener("nexusbro-tasks",open);document.addEventListener("keydown",key);return()=>{window.removeEventListener("nexusbro-tasks",open);document.removeEventListener("keydown",key);};},[]);
-  useEffect(()=>{const open=()=>{void openGlobalModal("tab-search",()=>setTabSearchOpen(true));};const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.altKey||!(e.ctrlKey||e.metaKey)||!e.shiftKey||shortcutKey(e)!=="a")return;e.preventDefault();open();};window.addEventListener("nexusbro-tab-search",open);document.addEventListener("keydown",key);return()=>{window.removeEventListener("nexusbro-tab-search",open);document.removeEventListener("keydown",key);};},[]);
+  useEffect(()=>{const open=()=>{const anchor=document.querySelector(".tab-search-toggle")?.getBoundingClientRect();if(anchor)void openTabSearchPanel(anchor).catch(e=>setOshibka(String(e)));};const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.altKey||!(e.ctrlKey||e.metaKey)||!e.shiftKey||shortcutKey(e)!=="a")return;e.preventDefault();open();};window.addEventListener("nexusbro-tab-search",open);document.addEventListener("keydown",key);return()=>{window.removeEventListener("nexusbro-tab-search",open);document.removeEventListener("keydown",key);};},[]);
   const cloud=useSuperCloud(securityOpen);
   const [cloudSaved,setCloudSaved]=useState<Nastrojki[]>([]);
   useEffect(()=>{const open=()=>{void openGlobalModal("security",()=>setSecurityOpen(true),".nastrojki-okno");};window.addEventListener("nexusbro-security",open);return()=>window.removeEventListener("nexusbro-security",open);},[]);
@@ -407,7 +405,7 @@ export default function App() {
               data-cloud-state={cloud.state(v.id,v.privatnaya)}
               className={"vkladka" + (v.id === aktivnaya ? " aktivna" : "") + (dragSuper === v.id ? " drop-before" : "") + (superColor(v.cvet) ? " super-colored" : "") + (v.privatnaya ? " super-private" : "") + (cloud.selected(v.id,v.privatnaya)?" super-cloud-selected":"")}
               style={superColor(v.cvet) ? {"--super-color":v.cvet} as CSSProperties : undefined}
-              aria-label={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "")}
+              title={v.nazvanie} aria-label={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "")}
               draggable
               onDragStart={(e) => { e.dataTransfer.setData("application/nexusbro-super", v.id); e.dataTransfer.effectAllowed = "move"; void invoke("pokazat_dvizhki", { vidno: false }); }}
               onDragOver={(e) => { if (e.dataTransfer.types.includes("application/nexusbro-super")) { e.preventDefault(); e.stopPropagation(); setDragSuper(v.id); } }}
@@ -437,7 +435,7 @@ export default function App() {
               </span>
             </button></div>
   );}
-  function renderSaved(v:Nastrojki){return <div className="super-cloud-row super-cloud-row-saved" data-super-row={v.id} key={v.id}><button type="button" data-super-id={v.id} data-cloud-state={cloud.state(v.id)} data-cloud-saved="true" className={"vkladka super-cloud-saved"+(cloud.selected(v.id)?" super-cloud-selected":"")+(superColor(v.cvet)?" super-colored":"")} style={superColor(v.cvet)?{"--super-color":v.cvet} as CSSProperties:undefined} aria-label={v.nazvanie+" — сохранённая супер-вкладка, открыть"} data-super-hint={v.nazvanie+" · Сохранена на устройстве; открыть · "+cloud.label(v.id)} onClick={()=>void otkrytSohranennuyu(v.id)}>
+  function renderSaved(v:Nastrojki){return <div className="super-cloud-row super-cloud-row-saved" data-super-row={v.id} key={v.id}><button type="button" data-super-id={v.id} data-cloud-state={cloud.state(v.id)} data-cloud-saved="true" className={"vkladka super-cloud-saved"+(cloud.selected(v.id)?" super-cloud-selected":"")+(superColor(v.cvet)?" super-colored":"")} style={superColor(v.cvet)?{"--super-color":v.cvet} as CSSProperties:undefined} title={v.nazvanie} aria-label={v.nazvanie+" — сохранённая супер-вкладка, открыть"} data-super-hint={v.nazvanie+" · Сохранена на устройстве; открыть · "+cloud.label(v.id)} onClick={()=>void otkrytSohranennuyu(v.id)}>
     <span className="super-cloud-saved-name"><span className="imya">{v.nazvanie}</span><small>Сохранена · открыть</small></span><span className="kratkoe-imya">{Array.from(v.nazvanie).slice(0,3).join('')}</span>
   </button></div>;}
   return (
@@ -445,8 +443,7 @@ export default function App() {
       {/* Рейка супер-вкладок слева — как список серверов в NexusSSH:
           горизонтальная полоса съедала высоту широкоформатников. */}
       <div className="reika">
-        <div className="zagolovok"><span className="brand"><img src="/nexusbro.png" width="23" height="23" alt=""/>NexusBro</span><button className="svernut-panel" aria-label={nastrojki.panel_svernuta ? "Развернуть левую панель" : "Свернуть левую панель"}
-          onClick={() => { void sohranitNastrojki({ ...nastrojkiRef.current, panel_svernuta: !nastrojkiRef.current.panel_svernuta }).catch((e) => setOshibka(String(e))); }}>{nastrojki.panel_svernuta ? "»" : "«"}</button></div>
+        <div className="zagolovok"><button type="button" className="tab-search-toggle" aria-label="Поиск по вкладкам" title="Поиск и недавние вкладки · Ctrl+Shift+A" onClick={()=>window.dispatchEvent(new Event('nexusbro-tab-search'))}><Icon name="search" size={18}/><span>Поиск вкладок</span><span aria-hidden="true"><Icon name="chevronDown" size={14}/></span></button></div>
         <div className="spisok" onDragOver={(e) => { if (e.dataTransfer.types.includes("application/nexusbro-super")) e.preventDefault(); }} onDrop={(e) => void perenestiSuper(null, e)}>
           {hasCloud&&<section className="super-cloud-group" data-cloud-group="cloud" aria-label="Облако — выбраны для синхронизации">
             <SuperCloudHeading cloud receipt={cloud.lastSync} state={cloud.overall} busy={cloud.busy} onSync={syncCloud}/>
@@ -505,7 +502,7 @@ export default function App() {
           }}><Icon name="settings" /></button>
         </div>
         <Biblioteka superId={aktivnaya} superName={vkladki.find(v=>v.id===aktivnaya)?.nazvanie??aktivnaya??""}/>
-        <div className="versiya-app" title={"NexusBro " + (versiya || "…")}>v{versiya || "…"}</div>
+        <div className="rail-footer"><div className="versiya-app" title={"NexusBro " + (versiya || "…")}><img src="/nexusbro.png" width="23" height="23" alt="NexusBro"/><span className="footer-brand">NexusBro <small>v{versiya || "…"}</small></span></div><button className="svernut-panel" aria-label={nastrojki.panel_svernuta?"Развернуть левую панель":"Свернуть левую панель"} onClick={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_svernuta:!nastrojkiRef.current.panel_svernuta}).catch(e=>setOshibka(String(e)));}}>{nastrojki.panel_svernuta?"»":"«"}</button></div>
       </div>
 
       <div className="kolonka">
@@ -563,7 +560,6 @@ export default function App() {
 
       {backupOpen&&<BackupDialog onClose={()=>{setBackupOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {tasksOpen&&<BrowserTasks onClose={()=>{setTasksOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
-      {tabSearchOpen&&<TabSearch onClose={()=>{setTabSearchOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {securityOpen&&<SecuritySettings onClose={()=>{setSecurityOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {nastroykiOtkryty && <div hidden={securityOpen}><NastrojkiOkno value={nastrojki} onSave={sohranitNastrojki} onClose={() => {
         setNastroykiOtkryty(false); void restoreModalContent().catch(e=>setOshibka(String(e)));

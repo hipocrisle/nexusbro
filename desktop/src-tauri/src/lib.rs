@@ -1345,6 +1345,7 @@ pub fn run() {
                 popup_menu::popup_menu_open,popup_menu::popup_menu_data,popup_menu::popup_menu_ready,
                 popup_menu::popup_menu_choose,popup_menu::popup_menu_dismiss,popup_menu::popup_menu_lock,
                 popup_menu::popup_downloads_list,popup_menu::popup_download_action,
+                popup_menu::popup_tab_search_snapshot,popup_menu::popup_tab_search_activate,
                 browser_lock::browser_lock_status,browser_lock::browser_lock,browser_lock::browser_unlock,
                 browser_lock::browser_vault_backups,browser_lock::browser_vault_reset,browser_lock::browser_vault_restore,
 
@@ -1541,7 +1542,7 @@ pub fn run() {
             let label = invoke.message.webview_ref().label();
             let command = invoke.message.command();
             if label.starts_with("menu-") && !matches!(command,
-                "popup_menu_data" | "popup_menu_ready" | "popup_menu_choose" | "popup_menu_dismiss" | "popup_menu_lock" | "popup_downloads_list" | "popup_download_action" | "plugin:event|listen" | "plugin:event|unlisten")
+                "popup_menu_data" | "popup_menu_ready" | "popup_menu_choose" | "popup_menu_dismiss" | "popup_menu_lock" | "popup_downloads_list" | "popup_download_action" | "popup_tab_search_snapshot" | "popup_tab_search_activate" | "plugin:event|listen" | "plugin:event|unlisten")
             {
                 invoke.resolver.reject("Меню не имеет доступа к этой операции");
                 return true;
