@@ -5,8 +5,8 @@
   "machine_acceptance_complete": false,
   "candidate": {
     "status": "build_and_native_acceptance_pending",
-    "source": "afb557c94e11e05beb6f00d620f50cb199a39e8a",
-    "build_run": "47104400647",
+    "source": "7833d8b97623d0b23cdce7c7e19f7732c75a222c",
+    "build_run": "47122690776",
     "native_evidence": "native-ci-summary.json"
   },
   "release_policy": {
