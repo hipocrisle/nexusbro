@@ -1,0 +1,113 @@
+"""Frontend-only geometry and physical DOM input for the custom window row.
+
+Uses the current compiled frontend with a local IPC fixture. This does not
+prove OS window dragging/maximize, decorations, native CEF or popup layering.
+"""
+import ast
+import functools
+import http.server
+import json
+import os
+import pathlib
+import threading
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Read the literal fixture, never import/execute the other test module.
+TREE = ast.parse((ROOT / 'tests/frontend_controls.py').read_text())
+MOCK = next(ast.literal_eval(node.value) for node in TREE.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == 'mock' for target in node.targets))
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+def run():
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=ROOT / 'desktop/dist'))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    facts = []
+    errors = []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel=os.environ.get('NEXUSBRO_PLAYWRIGHT_CHANNEL', 'chrome') or None,
+                                         headless=True, args=['--no-sandbox'])
+            for width, height in ((900, 560), (1280, 820)):
+                for collapsed in (False, True):
+                    page = browser.new_page(viewport={'width': width, 'height': height})
+                    page.on('pageerror', lambda error: errors.append(str(error)))
+                    script = MOCK.replace('panel_svernuta:false', 'panel_svernuta:'+str(collapsed).lower())
+                    script += "window.__tabs=[{id:'layout',nazvanie:'Работа',proxy:'',adres:'about:blank',zapushchena:true,sohranena:false,pustaya:false}];window.__active='layout';window.__many=30;"
+                    page.add_init_script(script)
+                    page.goto(f'http://127.0.0.1:{server.server_port}/')
+                    expect(page.get_by_role('tab')).to_have_count(30)
+                    expect(page.locator('.okno')).to_have_class('okno panel-svernuta' if collapsed else 'okno')
+                    page.wait_for_timeout(300)
+                    geometry = page.evaluate('''() => {
+const r=selector=>{const b=document.querySelector(selector).getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
+return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-space'),tabs:r('.obychnye'),plus:r('.novaya-obychnaya'),disclosure:r('.new-tab-options'),search:r('.tab-search-toggle'),footer:r('.rail-footer'),last:r('.obychnye [role=tab]:last-child'),count:document.querySelectorAll('.window-controls button').length,scroll:document.querySelector('.obychnye').scrollWidth-document.querySelector('.obychnye').clientWidth,viewport:innerWidth};
+}''')
+                    facts.append({'width': width, 'height': height, 'collapsed': collapsed, **geometry})
+                    assert geometry['row']['top'] == 0 and geometry['row']['height'] == 40, facts[-1]
+                    assert geometry['controls']['right'] == width and geometry['controls']['top'] == 0, facts[-1]
+                    assert geometry['count'] == 3 and geometry['controls']['width'] >= 132, facts[-1]
+                    assert geometry['drag']['width'] >= 36, facts[-1]
+                    assert geometry['tabs']['right'] <= geometry['controls']['left'], facts[-1]
+                    assert geometry['plus']['right'] <= geometry['controls']['left'], facts[-1]
+                    assert geometry['disclosure']['right'] <= geometry['drag']['left']+1, facts[-1]
+                    assert geometry['search']['top'] <= 8 and geometry['search']['left'] <= 16, facts[-1]
+                    assert geometry['footer']['bottom'] <= height and geometry['footer']['top'] > height-100, facts[-1]
+                    expect(page.locator('.rail-footer img[alt=NexusBro]')).to_be_visible()
+                    if collapsed:
+                        expect(page.locator('.footer-brand')).to_be_hidden()
+                    else:
+                        expect(page.locator('.footer-brand')).to_be_visible()
+                        expect(page.locator('.footer-brand')).to_contain_text('NexusBro')
+                    # No duplicate automatic Tauri drag handler alongside the
+                    # explicit mousedown implementation.
+                    assert page.locator('[data-tauri-drag-region]').count() == 0
+                    page.evaluate('window.__args=[]')
+                    for label, command in [('Свернуть окно', 'plugin:window|minimize'),
+                                           ('Развернуть или восстановить окно', 'plugin:window|toggle_maximize'),
+                                           ('Закрыть окно', 'plugin:window|close')]:
+                        page.get_by_role('button', name=label, exact=True).click()
+                        calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
+                        assert calls[-1] == command, calls
+                    page.evaluate('window.__args=[]')
+                    page.locator('.window-drag-space').click()
+                    calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
+                    assert calls == ['plugin:window|start_dragging'], calls
+                    page.evaluate('window.__args=[]')
+                    page.locator('.window-drag-space').dblclick()
+                    calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
+                    assert calls.count('plugin:window|toggle_maximize') == 1, calls
+                    assert calls.count('plugin:window|start_dragging') == 1, calls
+                    page.evaluate('''() => {
+const tabs=Array.from({length:7},(_,i)=>({id:i+1,adres:'about:blank',zagolovok:'Tab number '+(i+1),zakreplena:false,otlozhena:false}));
+__callbacks[__events['obychnye-izmenilis']]({event:'obychnye-izmenilis',id:1,payload:{id:'layout',sessiya:{vkladki:tabs,aktivnaya:1}}});
+}''')
+                    expect(page.get_by_role('tab')).to_have_count(7)
+                    page.wait_for_timeout(200)
+                    readable = page.evaluate('''() => [...document.querySelectorAll('.obychnaya-imya')].map(e=>{const r=e.getBoundingClientRect();return {width:r.width,text:e.textContent};})''')
+                    facts[-1]['seven_tab_titles'] = readable
+                    assert all(row['width'] >= 8 for row in readable), facts[-1]
+                    if width == 1280 and not collapsed:
+                        output = ROOT / '.dev-check/header-030-front.png'
+                        output.parent.mkdir(exist_ok=True)
+                        page.screenshot(path=str(output))
+                    page.close()
+            assert not errors, errors
+            browser.close()
+        print(json.dumps({'frontend_only': True, 'sizes': 2, 'expanded_and_collapsed': True,
+                          'thirty_tab_container_does_not_cover_window_controls': True, 'top_row_40px': True,
+                          'window_commands': True, 'single_double_click_maximize': True,
+                          'geometry': facts}, ensure_ascii=False))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == '__main__':
+    run()
