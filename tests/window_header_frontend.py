@@ -65,9 +65,12 @@ return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-spa
                     else:
                         expect(page.locator('.footer-brand')).to_be_visible()
                         expect(page.locator('.footer-brand')).to_contain_text('NexusBro')
-                    # No duplicate automatic Tauri drag handler alongside the
-                    # explicit mousedown implementation.
-                    assert page.locator('[data-tauri-drag-region]').count() == 0
+                    # Tauri injects the native drag/double-click handler in the
+                    # real app. This browser fixture does NOT inject that code:
+                    # verify its declarative region and absence of duplicate
+                    # React IPC, never claim actual OS dragging/maximize here.
+                    expect(page.locator('.window-drag-space')).to_have_attribute('data-tauri-drag-region', '')
+                    assert page.locator('[data-tauri-drag-region]').count() == 1
                     page.evaluate('window.__args=[]')
                     for label, command in [('Свернуть окно', 'plugin:window|minimize'),
                                            ('Развернуть или восстановить окно', 'plugin:window|toggle_maximize'),
@@ -75,15 +78,13 @@ return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-spa
                         page.get_by_role('button', name=label, exact=True).click()
                         calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
                         assert calls[-1] == command, calls
+                    assert not page.evaluate("__args.some(c=>c.cmd==='fokus_obolochke')"), 'Window controls stole native focus through App capture'
                     page.evaluate('window.__args=[]')
                     page.locator('.window-drag-space').click()
-                    calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
-                    assert calls == ['plugin:window|start_dragging'], calls
-                    page.evaluate('window.__args=[]')
                     page.locator('.window-drag-space').dblclick()
                     calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
-                    assert calls.count('plugin:window|toggle_maximize') == 1, calls
-                    assert calls.count('plugin:window|start_dragging') == 1, calls
+                    assert calls == [], 'Duplicate React drag/maximize handler remains: '+str(calls)
+                    assert not page.evaluate("__args.some(c=>c.cmd==='fokus_obolochke')"), 'Drag region stole native focus through App capture'
                     page.evaluate('''() => {
 const tabs=Array.from({length:7},(_,i)=>({id:i+1,adres:'about:blank',zagolovok:'Tab number '+(i+1),zakreplena:false,otlozhena:false}));
 __callbacks[__events['obychnye-izmenilis']]({event:'obychnye-izmenilis',id:1,payload:{id:'layout',sessiya:{vkladki:tabs,aktivnaya:1}}});
@@ -102,7 +103,8 @@ __callbacks[__events['obychnye-izmenilis']]({event:'obychnye-izmenilis',id:1,pay
             browser.close()
         print(json.dumps({'frontend_only': True, 'sizes': 2, 'expanded_and_collapsed': True,
                           'thirty_tab_container_does_not_cover_window_controls': True, 'top_row_40px': True,
-                          'window_commands': True, 'single_double_click_maximize': True,
+                          'window_control_commands': True, 'declarative_native_drag_region': True,
+                          'no_duplicate_react_drag_or_maximize_handlers': True,
                           'geometry': facts}, ensure_ascii=False))
     finally:
         server.shutdown()
