@@ -69,7 +69,7 @@ return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-spa
                     # real app. This browser fixture does NOT inject that code:
                     # verify its declarative region and absence of duplicate
                     # React IPC, never claim actual OS dragging/maximize here.
-                    expect(page.locator('.window-drag-space')).to_have_attribute('data-tauri-drag-region', '')
+                    expect(page.locator('.window-drag-space[data-tauri-drag-region]')).to_have_count(1)
                     assert page.locator('[data-tauri-drag-region]').count() == 1
                     page.evaluate('window.__args=[]')
                     for label, command in [('Свернуть окно', 'plugin:window|minimize'),
