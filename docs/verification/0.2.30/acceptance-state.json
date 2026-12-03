@@ -4,7 +4,7 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "build_and_native_acceptance_pending",
+    "status": "native_acceptance_passed_real_playback_pending",
     "source": "2c0dc1bef7e7d1971892d34f1271d75f1b7e8159",
     "build_run": "47131291280",
     "native_evidence": "native-ci-summary.json"
@@ -21,7 +21,6 @@
     "prior_diagnostics_do_not_accept_candidate": true
   },
   "blockers": [
-    "Windows and Linux native acceptance",
     "new binary real playback proof",
     "verified public updater publication"
   ]
