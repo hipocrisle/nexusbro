@@ -9,6 +9,8 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub(crate) enum Sobytie {
+    #[cfg(target_os="linux")]
+    NativeGotFocus{tab:u64,browser:i32,epoch:u64},
     Sluzhebnoe(serde_json::Value),
     YoutubeReady(crate::youtube_light_jobs::Ready),
     YoutubeResumeFixtureReady(crate::cef_youtube_resume_fixture::Ready),
@@ -232,6 +234,11 @@ wrap_focus_handler! {
             i32::from(source == FocusSource::NAVIGATION)
         }
         fn on_got_focus(&self, browser: Option<&mut Browser>) {
+            #[cfg(target_os="linux")]
+            if let Some(browser)=browser.as_deref() {
+                let epoch=crate::cef_native_focus::epoch();
+                let _=self.tx.send(Sobytie::NativeGotFocus{tab:self.id,browser:browser.identifier(),epoch});
+            }
             crate::cef_focus_diagnostics::trace(self.id, browser.as_deref(), &self.tx,
                 crate::cef_focus_diagnostics::Stage::Got);
         }
@@ -1467,6 +1474,18 @@ impl Rabota {
                 Sobytie::RouteRefused(id,identity)=>{
                     if route_attempts.get(&id).is_some_and(|a|a.expected==identity){let a=route_attempts.remove(&id).unwrap();if let Some(tab)=s.vkladki.iter_mut().find(|v|v.id==id){tab.route_pending=false;tab.route_error=Some("Страница удерживает несохранённые данные".into());route_result(tx,id,a.generation,a.expected,tab.route_error.as_deref());izmeneno=true;}}continue;
                 }
+                #[cfg(target_os="linux")]
+                Sobytie::NativeGotFocus{tab,browser,epoch}=>{
+                    use crate::cef_native_focus as native;
+                    if epoch!=native::epoch(){native::diagnostic(native::Outcome::StaleEpoch);continue;}
+                    let pending=s.vkladki.iter().find(|v|v.id==tab).is_none_or(|v|v.memory_pending||v.otlozhena);
+                    let live=brauzery.get(&tab).map(|b|b.identifier()).unwrap_or(0);
+                    if !native::eligible(epoch,native::epoch(),tab,s.aktivnaya,browser,live,*browser_locked,*closing,pending){continue;}
+                    if let Some(current)=brauzery.get(&tab) {
+                        native::diagnostic(native::synchronize(&k.svyaz,k.okno,handle(current),epoch));
+                    }
+                    continue;
+                }
                 Sobytie::Komanda(Komanda::ShellFocusRelease{request,label:owner,tab,browser,deadline_ms})=>{
                     // Retain every request for a truthful ACK, with a fixed bound.
                     let pending = shell_focus_release.get_or_insert_with(Vec::new);
@@ -2117,7 +2136,11 @@ impl Rabota {
                     && s.vkladki.iter().any(|v|v.id==tab&&!v.otlozhena&&!v.memory_pending);
                 let host=if matched { brauzery.get(&tab).and_then(|b|b.host()) } else { None };
                 let ok=host.is_some();
-                if let Some(host)=host { host.set_focus(0); }
+                if let Some(host)=host {
+                    #[cfg(target_os="linux")]
+                    crate::cef_native_focus::shell_release();
+                    host.set_focus(0);
+                }
                 // Synchronous host invocation precedes the flushed ACK. No
                 // normal focus1 work remains below this barrier in this batch.
                 println!("NB-UI {}",serde_json::json!({"tip":"shell-focus-released","request":request,"label":owner,"tab":tab,"browser":browser,"ok":ok}));

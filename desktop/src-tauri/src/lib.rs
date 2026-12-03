@@ -19,6 +19,8 @@ mod brauzer;
 mod sessiya;
 #[cfg(target_os="linux")]
 mod shell_focus_handoff;
+#[cfg(target_os="linux")]
+mod cef_native_focus;
 mod app_shutdown_protocol;
 mod cef_app_shutdown;
 mod app_shutdown_parent;
