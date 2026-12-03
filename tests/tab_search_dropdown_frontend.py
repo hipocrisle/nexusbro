@@ -38,8 +38,8 @@ def run():
         entry = """
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import TabSearch from './src/TabSearch';
-createRoot(document.getElementById('root')).render(<TabSearch popup onClose={()=>{window.__closed=(window.__closed||0)+1;}}/>);
+import PopupMenu from './src/PopupMenu';
+createRoot(document.getElementById('root')).render(<PopupMenu/>);
 """
         build = """
 import {build} from 'esbuild';
@@ -68,6 +68,9 @@ await build({stdin:{contents:config.entry,resolveDir:process.cwd(),loader:'tsx'}
                 page.on('request', lambda request: external.append(request.url) if not request.url.startswith(f'http://127.0.0.1:{server.server_port}/') else None)
                 script = '''window.__rows=ROWS;window.__calls=[];window.__closed=0;
 window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{__calls.push({cmd,args});
+ if(cmd==='popup_menu_data')return {view:'tabs',items:[],theme:{colors:{'--fon2':[23,26,36]},font_family:'sans-serif',font_size:14}};
+ if(cmd==='popup_menu_ready')return null;
+ if(cmd==='popup_menu_dismiss'){window.__closed++;return null;}
  if(cmd==='popup_tab_search_snapshot')return __rows;
  if(cmd==='popup_tab_search_activate'){if(window.__fail)throw new Error('Вкладка уже закрыта');return null;}
  throw new Error('Unexpected command: '+cmd);
@@ -75,7 +78,7 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{__calls.push({cmd,args});
                 page.add_init_script(script)
                 url = f'http://127.0.0.1:{server.server_port}/'
                 page.goto(url)
-                expect(page.get_by_role('dialog', name='Поиск по вкладкам')).to_be_visible()
+                expect(page.locator('section[role=dialog]')).to_be_visible()
                 expect(page.get_by_role('option')).to_have_count(4)
                 assert page.get_by_role('option').nth(0).inner_text().startswith('С\nСервер')
                 expect(page.get_by_role('group', name='Открытые вкладки').get_by_role('option')).to_have_count(2)
@@ -121,6 +124,36 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{__calls.push({cmd,args});
                 expect(limited.get_by_role('option')).to_have_count(150)
                 expect(limited.get_by_role('group', name='Недавно закрытые')).to_be_visible()
                 expect(limited.get_by_role('status')).to_contain_text('показано 150')
+                # Real PopupMenu wrapper: DOM visibility alone does not mean a
+                # section lies inside the popup. Reach closed rows with OS wheel
+                # input, without scrollIntoView, JS scrolling, or locator clicks.
+                for height in (560, 340):
+                    limited.set_viewport_size({'width': 480, 'height': height})
+                    limited.reload()
+                    expect(limited.get_by_role('option')).to_have_count(150)
+                    bounds = limited.locator('.tab-search-results').bounding_box()
+                    assert bounds and bounds['y'] + bounds['height'] <= height, bounds
+                    assert limited.evaluate('document.documentElement.scrollHeight<=innerHeight')
+                    limited.mouse.move(bounds['x'] + bounds['width']/2, bounds['y'] + bounds['height']/2)
+                    limited.mouse.wheel(0, 100000)
+                    limited.wait_for_function("document.querySelector('.tab-search-results').scrollTop > 1000")
+                    limited.wait_for_function("(()=>{const e=document.querySelector('[aria-label=\"Недавно закрытые\"] h3'),r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()")
+                    limited.wait_for_timeout(150)
+                    assert limited.evaluate("(()=>{const r=document.querySelector('[aria-label=\"Недавно закрытые\"] h3').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()"), 'Hover snapped wheel scrolling back'
+                    limited.mouse.wheel(0, -100000)
+                    limited.wait_for_function("document.querySelector('.tab-search-results').scrollTop===0")
+                    limited.get_by_role('combobox').focus()
+                    for _ in range(149):
+                        limited.keyboard.press('ArrowDown')
+                    limited.wait_for_function("(()=>{const r=document.querySelector('[aria-label=\"Недавно закрытые\"] .tab-search-row[aria-selected=true]')?.getBoundingClientRect();return r&&r.top>=0&&r.bottom<=innerHeight})()")
+                # Restore an actually visible recently closed row with a physical
+                # pointer click, preserving the exact original entry payload.
+                last = limited.get_by_role('option').last.bounding_box()
+                limited.mouse.click(last['x']+last['width']/2, last['y']+last['height']/2)
+                limited.wait_for_function('__closed===1')
+                assert limited.evaluate("__calls.find(c=>c.cmd==='popup_tab_search_activate').args.entry") == ROWS[2]
+                limited.reload()
+                expect(limited.get_by_role('option')).to_have_count(150)
                 close = limited.get_by_role('button', name='Закрыть поиск по вкладкам')
                 close.focus()
                 limited.keyboard.press('Shift+Tab')
@@ -137,7 +170,9 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{__calls.push({cmd,args});
                 browser.close()
             print(json.dumps({'frontend_only': True, 'mru_order': True, 'cross_super_search': True,
                               'exact_closed_entry_restore_request': True, 'keyboard': True,
-                              'no_storage_or_external_requests': True, 'bounded_list': True}))
+                              'no_storage_or_external_requests': True, 'bounded_list': True,
+                              'real_popup_wrapper': True, 'wheel_reaches_closed': True,
+                              'small_popup_keyboard_and_restore': True}))
         finally:
             server.shutdown()
             server.server_close()
