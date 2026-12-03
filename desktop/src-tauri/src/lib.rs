@@ -1127,8 +1127,9 @@ fn shell_focus_selected(s:&Sostoyanie,label:&str)->Result<Option<(shell_focus_ha
     }else{
         let views=s.okna.0.lock().map_err(|_|"Список окон занят")?;
         let w=views.get(label).ok_or("Окно уже закрыто")?;
-        if w.closing||w.hidden{return Err("Окно уже скрыто".into());}
-        if w.recovery_lazy||w.hwnd.is_none(){return Ok(None);}
+        if w.closing{return Err("Окно уже закрыто".into());}
+        // hidden refers to CEF beneath a modal, not to the GTK shell itself.
+        if w.hidden||w.recovery_lazy||w.hwnd.is_none(){return Ok(None);}
         (w.super_id.clone(),Some((w.engine,w.sessiya.clone())))
     };
     let all=s.vkladki.lock().map_err(|_|"Список занят")?;
