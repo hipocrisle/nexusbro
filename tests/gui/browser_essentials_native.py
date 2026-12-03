@@ -202,9 +202,25 @@ def task_native_focus_snapshot(device,client=None):
         if native:native.close()
 
 
+CEF_FOCUS_HISTORY=r'''(()=>{
+const internal=window.__TAURI_INTERNALS__,started=performance.now();
+const state=window.__cefFocusHistory={rows:[],count:0,ready:false,failed:false};
+const callback=internal.transformCallback(e=>{const p=e?.payload,d=p?.data;
+if(p?.super_id!=='essentials-main'||d?.tip!=='cef-focus-trace')return;
+if(!['system','navigation','unknown_source','got','take_forward','take_reverse'].includes(d.stage)||!['none','browser_window','browser_descendant','browser_parent','parent_descendant','other','unknown','unsupported'].includes(d.role))return;
+state.count++;if(state.rows.length<32)state.rows.push({id:d.id,stage:d.stage,role:d.role,ms:Math.min(600000,Math.max(0,Math.round(performance.now()-started))),dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(d.id)});
+});
+// Any is intentional: this process's 32-callback limit includes its secondary
+// windows. A main-only target would miss those callbacks and miscount the cap.
+internal.invoke('plugin:event|listen',{event:'stranica-ui',target:{kind:'Any'},handler:callback}).then(()=>state.ready=true).catch(()=>state.failed=true);
+state.snapshot=expected=>({ready:state.ready,failed:state.failed,count:Math.min(state.count,64),source_limit:32,at_or_above_source_limit:state.count>=32,rows:state.rows.map(({id,...row})=>({...row,task_tab_matches:id===expected}))});
+return true;
+})()'''
+
+
 TASK_INPUT_OBSERVER=r'''(()=>{
 const internal=window.__TAURI_INTERNALS__,expected=__EXPECTED__,started=performance.now();
-const state=window.__taskInputObservation={keys:[],events:[],shell_input:[],listener_ready:false,listener_failed:false};
+const state=window.__taskInputObservation={keys:[],events:[],cef_focus:[],shell_input:[],listener_ready:false,listener_failed:false};
 const ms=()=>Math.min(60000,Math.max(0,Math.round(performance.now()-started)));
 const shell=()=>({document_focus:document.hasFocus(),dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(expected),dom_super_matches:document.querySelector('.vkladka.aktivna')?.dataset.superId==='essentials-main',task_dialog:!!document.querySelector('[aria-label="Диспетчер задач NexusBro"]')});
 const key=e=>{if(!['Shift','Escape'].includes(e.key)||state.keys.length>=16)return;const row={type:e.type,key:e.key,trusted:e.isTrusted===true,shift:e.shiftKey===true,ctrl:e.ctrlKey===true,alt:e.altKey===true,meta:e.metaKey===true,ms:ms(),prevented:e.defaultPrevented===true};state.keys.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented===true);};
@@ -212,10 +228,11 @@ const custom=()=>{if(state.events.length<16)state.events.push({tip:'nexusbro-tas
 const input=e=>{if(state.shell_input.length>=32)return;const t=e.target instanceof Element?e.target:null;state.shell_input.push({type:e.type,trusted:e.isTrusted===true,ms:ms(),target:t?.closest('input[aria-label="Адрес страницы"]')?'address':t?.closest('.pole')?'content':t?.closest('.window-controls,.window-drag-space')?'chrome':'other'});};
 const inputTypes=['pointerdown','mousedown','mouseup','click','focusin','focusout'];for(const type of inputTypes)window.addEventListener(type,input,{capture:true,passive:true});
 window.addEventListener('keydown',key,{capture:true,passive:true});window.addEventListener('keyup',key,{capture:true,passive:true});window.addEventListener('nexusbro-tasks',custom);
-const callback=internal.transformCallback(e=>{const p=e?.payload;if(p?.data?.tip==='browser-tasks'&&state.events.length<16)state.events.push({tip:'browser-tasks',super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,ms:ms(),...shell()});});
+const callback=internal.transformCallback(e=>{const p=e?.payload;if(p?.data?.tip==='browser-tasks'&&state.events.length<16)state.events.push({tip:'browser-tasks',super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,ms:ms(),...shell()});
+if(p?.data?.tip==='cef-focus-trace'&&state.cef_focus.length<32&&['system','navigation','unknown_source','got','take_forward','take_reverse'].includes(p.data.stage)&&['none','browser_window','browser_descendant','browser_parent','parent_descendant','other','unknown','unsupported'].includes(p.data.role))state.cef_focus.push({stage:p.data.stage,role:p.data.role,super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(p.data.id),ms:ms()});});
 let listener=null;
 internal.invoke('plugin:event|listen',{event:'stranica-ui',target:{kind:'AnyLabel',label:'main'},handler:callback}).then(id=>{listener=id;state.listener_ready=true;}).catch(()=>{state.listener_failed=true;});
-state.before=shell();state.snapshot=()=>({keys:state.keys,events:state.events,shell_input:state.shell_input,listener_ready:state.listener_ready,listener_failed:state.listener_failed,before:state.before,after:shell()});
+state.before=shell();state.snapshot=()=>({keys:state.keys,events:state.events,cef_focus:state.cef_focus,cef_focus_source_limit:32,cef_focus_source_exhaustion_unknown:true,shell_input:state.shell_input,listener_ready:state.listener_ready,listener_failed:state.listener_failed,before:state.before,after:shell()});
 state.stop=()=>{for(const type of inputTypes)window.removeEventListener(type,input,true);window.removeEventListener('keydown',key,true);window.removeEventListener('keyup',key,true);window.removeEventListener('nexusbro-tasks',custom);if(listener!==null)void internal.invoke('plugin:event|unlisten',{event:'stranica-ui',eventId:listener}).catch(()=>{});internal.unregisterCallback(callback);return state.snapshot();};return true;
 })()'''
 
@@ -700,9 +717,18 @@ def run(args):
         initial_client.close();device.client=None
         client=wait_for(lambda:connect_window(device,'main'),'Main native inspector unavailable',30)
         device.client=client
+        client.js(CEF_FOCUS_HISTORY)
+        js_wait(client,'window.__cefFocusHistory.ready||window.__cefFocusHistory.failed','Initial CEF focus observer did not settle',5)
+        require(client.js('window.__cefFocusHistory.ready') is True,'Initial CEF focus observer registration failed')
+        initial_rows=main_rows(client)['vkladki']
+        require(initial_rows and all(row.get('browser_id',0)==0 and row.get('otlozhena') for row in initial_rows),
+                'CEF focus history must begin before the first actual browser activation')
+        report['cef_focus_history_armed_while_all_main_rows_cold']=True
         focus_initial_shell(client)
         activate_saved(client,'essentials-main')
         loaded(client,base+'/loaded')
+        history_engine_pid=next(engine['pid'] for engine in call(client,'super_lifecycle_snapshot')['engines'] if engine['id']=='essentials-main')
+        history_engine_birth=psutil.Process(history_engine_pid).create_time()
         with count_lock:
             require(counts['/lazy-target']==0 and counts['/sleeping-super']==0,'Cold startup eagerly visited inactive tabs')
         report['native_header']=native_header(client)
@@ -863,6 +889,7 @@ def run(args):
                     task_trace['wm_before_pointer']=sample
                     return sample if sample.get('wm_main_active') is True else None
                 wait_for(main_activated,'WM did not acknowledge the exact owned main window before the single CEF click',5)
+            task_trace['cef_history_before_pointer']=client.js('window.__cefFocusHistory.snapshot('+json.dumps(lazy['id'])+')')
             pointer_before=counts['/physical-pointer/lazy-target']
             client.mouse(*point)
             wait_for(lambda:counts['/physical-pointer/lazy-target']>pointer_before,
@@ -870,6 +897,7 @@ def run(args):
             report['task_cef_trusted_pointer_http_witness']=True
             task_trace['native_before']=task_native_focus_snapshot(device)
             task_trace['native_immediately_before_key']=task_native_focus_snapshot(device)
+            task_trace['cef_history_before_key']=client.js('window.__cefFocusHistory.snapshot('+json.dumps(lazy['id'])+')')
             keys(device,'shift','esc')
             js_wait(client,'!!document.querySelector('+json.dumps(task)+')&&!!document.querySelector('+json.dumps(task+' tbody tr')+')',
                     'Physical CEF Shift+Escape did not open measured task manager')
@@ -878,6 +906,11 @@ def run(args):
             task_trace['cef_trusted_shift_escape_http_seen']=counts['/physical-shift-escape/lazy-target']>key_http_before
             try:task_trace['shell']=client.js('window.__taskInputObservation?.stop()')
             except Exception as error:task_trace['capture_error_type']=type(error).__name__
+            try:
+                task_trace['cef_history_after']=client.js('window.__cefFocusHistory.snapshot('+json.dumps(lazy['id'])+')')
+                current_pid=next(engine['pid'] for engine in call(client,'super_lifecycle_snapshot')['engines'] if engine['id']=='essentials-main')
+                task_trace['cef_history_engine_identity_stable']=current_pid==history_engine_pid and psutil.Process(current_pid).create_time()==history_engine_birth
+            except Exception as error:task_trace['cef_history_error_type']=type(error).__name__
             report['task_input_observation']=task_trace
             try:print('NEXUSBRO_TASK_INPUT_OBSERVATION '+json.dumps(task_trace),flush=True)
             except OSError:pass
