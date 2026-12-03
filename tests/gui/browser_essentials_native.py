@@ -258,6 +258,88 @@ def search_page_pixel(client,device):
     return (round(origin['x']+point['x']*point['k']),round(origin['y']+point['y']*point['k']))
 
 
+def popup_native_rect(device):
+    """OS client coordinates of the unique visible menu in the launched tree.
+
+    menu-* deliberately has no window geometry IPC permissions. Bind native
+    windows to the real app executable/PID birth, never widen those permissions
+    merely to let the test send a physical click to the popup input.
+    """
+    require(device.app is not None and device.app.poll() is None,'Popup owner is not alive')
+    wrapper=psutil.Process(device.app.pid)
+    family=[wrapper,*wrapper.children(recursive=True)]
+    require(len(family)<=128,'Owned popup process family exceeded fixture bound')
+    owners={}
+    for process in family:
+        try:
+            if pathlib.Path(process.exe()).resolve()!=device.exe.resolve():continue
+            args=process.cmdline()
+            if '--nb-dvizhok' in args or any(arg.startswith('--type=') for arg in args):continue
+            owners[process.pid]=process.create_time()
+        except (psutil.NoSuchProcess,psutil.AccessDenied):continue
+    require(owners,'Actual application executable missing from owned popup family')
+    matches=[]
+    if sys.platform=='win32':
+        import ctypes
+        from ctypes import wintypes
+        user=ctypes.WinDLL('user32',use_last_error=True)
+        user.IsWindowVisible.argtypes=[wintypes.HWND]
+        user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+        user.GetWindowTextW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+        callback=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+        def collect(hwnd,_parameter):
+            pid=wintypes.DWORD();user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+            if pid.value in owners and user.IsWindowVisible(hwnd):
+                title=ctypes.create_unicode_buffer(128);user.GetWindowTextW(hwnd,title,len(title))
+                if title.value=='NexusBro — меню':matches.append((hwnd,pid.value))
+            return True
+        user.EnumWindows.argtypes=[callback,wintypes.LPARAM]
+        user.EnumWindows(callback(collect),0)
+        require(len(matches)==1,'Visible owned native search popup is not unique')
+        hwnd,pid=matches[0]
+        user.GetClientRect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+        user.ClientToScreen.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.POINT)]
+        box=wintypes.RECT();origin=wintypes.POINT(0,0)
+        require(user.GetClientRect(hwnd,ctypes.byref(box)) and user.ClientToScreen(hwnd,ctypes.byref(origin)),
+                'Owned popup client geometry was unavailable')
+        rect=(origin.x,origin.y,box.right-box.left,box.bottom-box.top)
+    else:
+        env={**os.environ,'DISPLAY':device.display}
+        for pid in owners:
+            found=subprocess.run(['xdotool','search','--all','--onlyvisible','--pid',str(pid),'--name','^NexusBro — меню$'],
+                                 env=env,capture_output=True,text=True,timeout=5)
+            if found.returncode==0:matches.extend((xid,pid) for xid in found.stdout.split() if xid.isdecimal())
+        require(len(matches)==1,'Visible owned native search popup is not unique')
+        xid,pid=matches[0]
+        geometry=subprocess.run(['xdotool','getwindowgeometry','--shell',xid],env=env,capture_output=True,text=True,check=True,timeout=5)
+        values=dict(line.split('=',1) for line in geometry.stdout.split() if '=' in line)
+        rect=tuple(int(values[k]) for k in ('X','Y','WIDTH','HEIGHT'))
+    require(psutil.Process(pid).create_time()==owners[pid] and device.app.poll() is None,
+            'Native popup PID identity changed during geometry lookup')
+    require(rect[2]>200 and rect[3]>100,'Owned popup geometry is invalid')
+    return rect
+
+
+def bind_popup_physical_input(popup,device):
+    # Client.fill/click call self.mouse; replace only that geometry transport.
+    # DOM bounding boxes remain observations, and input is still OS mouse/keys.
+    def mouse(x,y,button=1):
+        require(popup.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')==popup.essentials_label,
+                'Popup inspector route changed before physical input')
+        left,top,width,height=popup_native_rect(device)
+        scale=popup.js('devicePixelRatio||1')
+        require(isinstance(scale,(int,float)) and .5<=scale<=4,'Popup scale is invalid')
+        px,py=round(x*scale),round(y*scale)
+        require(0<=px<width and 0<=py<height,'Physical input escaped owned popup client')
+        if sys.platform=='win32':
+            import pyautogui
+            pyautogui.click(left+px,top+py,button={1:'left',2:'middle',3:'right'}[button])
+        else:
+            subprocess.run(['xdotool','mousemove',str(left+px),str(top+py),'click',str(button)],
+                           env={**os.environ,'DISPLAY':device.display},check=True,timeout=5)
+    popup.mouse=mouse
+
+
 def attach_search_popup(client,device,pixel):
     def popup_labels():
         labels=call(client,'plugin:window|get_all_windows')
@@ -278,6 +360,7 @@ def attach_search_popup(client,device,pixel):
     js_wait(popup,'!!document.querySelector('+json.dumps(selector)+')',
             'Physical search command did not open the actual popup input')
     popup.essentials_label=popup.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
+    bind_popup_physical_input(popup,device)
     painted(popup)
     from PIL import ImageGrab
     def raster_ready():
