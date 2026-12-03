@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "version": "0.2.30",
+  "published": false,
+  "machine_acceptance_complete": false,
+  "candidate": {
+    "status": "build_and_native_acceptance_pending",
+    "source": "908406660bb4b54a9c7f837df97344ad7c09a188",
+    "build_run": "47080090633",
+    "native_evidence": "native-ci-summary.json"
+  },
+  "release_policy": {
+    "mode": "functional",
+    "performance_claim": false,
+    "memory_process_changed": false,
+    "playback_path": "default_compatible_same_height",
+    "reason": "Unified window header and recent-tabs search; media implementation and memory lifecycle policy unchanged. No performance claim."
+  },
+  "public_youtube": {
+    "playback_accepted": false,
+    "prior_diagnostics_do_not_accept_candidate": true
+  },
+  "blockers": [
+    "Windows and Linux native acceptance",
+    "new binary real playback proof",
+    "verified public updater publication"
+  ]
+}
