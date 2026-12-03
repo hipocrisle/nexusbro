@@ -16,6 +16,10 @@ pub struct Entry {
     pub address: String,
     pub sleeping: bool,
     #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub last_active: u64,
+    #[serde(default)]
     pub route_label: String,
     pub index: usize,
     pub route: crate::tab_routes::RouteChoice,
@@ -49,7 +53,8 @@ pub(crate) fn profile_guard(n: &crate::Nastrojki) -> String {
 /// Snapshot IDs are authoritative until a proved cold-view recreation. Identical
 /// URLs never authorize selecting a neighbouring/reordered live tab.
 pub(crate) fn validate(session: &Sessiya, entry: &Entry) -> Result<(), String> {
-    let row = session.vkladki.get(entry.index).ok_or(CHANGED)?;
+    let row = if entry.closed { session.zakrytye.get(entry.index) }
+        else { session.vkladki.get(entry.index) }.ok_or(CHANGED)?;
     if Some(row.id) != entry.tab_id
         || row.privatnaya
         || row.adres != entry.address
@@ -72,7 +77,8 @@ fn rows(
     connections: &std::collections::HashMap<String, String>,
     profile: &str,
 ) {
-    for (index, t) in session.vkladki.iter().enumerate() {
+    for (closed,index,t) in session.vkladki.iter().enumerate().map(|(i,t)|(false,i,t))
+        .chain(session.zakrytye.iter().enumerate().rev().take(30).map(|(i,t)|(true,i,t))) {
         if t.privatnaya {
             continue;
         }
@@ -87,6 +93,8 @@ fn rows(
             title: t.zagolovok.clone(),
             address: t.adres.clone(),
             sleeping: cold || t.otlozhena,
+            closed,
+            last_active: if closed { t.closed_at } else { t.last_active },
             index,
             route_label: match &t.route {
                 crate::tab_routes::RouteChoice::Inherit => "Путь супервкладки".into(),
@@ -238,6 +246,8 @@ pub async fn tab_search_snapshot(s: State<'_, Sostoyanie>) -> Result<Vec<Entry>,
                 title: n.nazvanie.clone(),
                 address: String::new(),
                 sleeping: true,
+                closed: false,
+                last_active: 0,
                 index: 0,
                 route_label: String::new(),
                 route: crate::tab_routes::RouteChoice::Inherit,
@@ -249,9 +259,10 @@ pub async fn tab_search_snapshot(s: State<'_, Sostoyanie>) -> Result<Vec<Entry>,
             });
         }
     }
-    out.sort_by(|a, b| {
-        (&a.super_name, &a.window, a.index).cmp(&(&b.super_name, &b.window, b.index))
-    });
+    out.sort_by(|a,b| a.closed.cmp(&b.closed)
+        .then_with(||b.last_active.cmp(&a.last_active))
+        .then_with(||(&a.super_name,&a.window).cmp(&(&b.super_name,&b.window)))
+        .then_with(||if a.closed {b.index.cmp(&a.index)} else {a.index.cmp(&b.index)}));
     unlocked()?;
     Ok(out)
 }
@@ -300,7 +311,7 @@ pub async fn tab_search_activate(
         .get_webview_window(&entry.window)
         .ok_or("Окно уже закрыто")?;
     if entry.tab_id.is_none() {
-        if entry.window != "main" {
+        if entry.closed || entry.window != "main" {
             return Err(CHANGED.into());
         }
         let saved = crate::zagruzit_sohranennye()
@@ -340,6 +351,7 @@ pub async fn tab_search_activate(
                 v.obychnye.clone(),
             )
         };
+        let mut restore_command=None;
         let (tab, engine) = if entry.window == "main" {
             if cold != entry.cold {
                 return Err(CHANGED.into());
@@ -402,7 +414,13 @@ pub async fn tab_search_activate(
                 unlocked()?;
                 if let Some(session) = live_session(&s, &entry, engine)? {
                     validate(&session, &entry)?;
-                    break (entry.tab_id.ok_or(CHANGED)?, engine);
+                    let tab=if entry.closed {
+                        restore_command=Some(Komanda::RestoreClosed {id:entry.tab_id.ok_or(CHANGED)?,
+                            index:entry.index,address:entry.address.clone(),route:entry.route.clone(),
+                            expected_next:session.sleduyushchaya});
+                        session.sleduyushchaya
+                    } else {entry.tab_id.ok_or(CHANGED)?};
+                    break (tab, engine);
                 }
                 if std::time::Instant::now() >= deadline {
                     return Err("Движок не ответил. Повторите поиск.".into());
@@ -410,9 +428,17 @@ pub async fn tab_search_activate(
                 tokio::time::sleep(std::time::Duration::from_millis(40)).await;
             }
         } else {
-            crate::okna_app::prepare_search(&app, &s, &target, &entry).await?
+            let prepared=crate::okna_app::prepare_search(&app, &s, &target, &entry).await?;
+            if entry.closed && !entry.cold {
+                let session=live_session(&s,&entry,prepared.1)?.ok_or(CHANGED)?;
+                validate(&session,&entry)?;
+                restore_command=Some(Komanda::RestoreClosed{id:entry.tab_id.ok_or(CHANGED)?,
+                    index:entry.index,address:entry.address.clone(),route:entry.route.clone(),
+                    expected_next:session.sleduyushchaya});
+                (session.sleduyushchaya,prepared.1)
+            } else {prepared}
         };
-        let command = Komanda::Vybrat { id: tab };
+        let command = restore_command.unwrap_or(Komanda::Vybrat { id: tab });
         let command = if entry.window == "main" {
             command
         } else {
@@ -431,10 +457,12 @@ pub async fn tab_search_activate(
                 let row = session
                     .vkladki
                     .iter()
-                    .find(|t| t.id == tab && !t.privatnaya && t.route == entry.route)
-                    .ok_or(CHANGED)?;
-                if session.aktivnaya == tab && !row.otlozhena {
-                    break;
+                    .find(|t| t.id == tab && !t.privatnaya && t.route == entry.route);
+                if let Some(row)=row {
+                    if row.adres != entry.address && entry.closed { return Err(CHANGED.into()); }
+                    if session.aktivnaya == tab && !row.otlozhena { break; }
+                } else if !entry.closed || session.sleduyushchaya > tab {
+                    return Err(CHANGED.into());
                 }
             }
             if std::time::Instant::now() >= deadline {
@@ -467,6 +495,8 @@ mod tests {
             title: String::new(),
             address: row.adres.clone(),
             sleeping: false,
+            closed: false,
+            last_active: 0,
             route_label: String::new(),
             index: 0,
             route: row.route.clone(),
@@ -496,6 +526,35 @@ mod tests {
         session.vkladki[0].privatnaya = true;
         assert!(validate(&session, &entry).is_err());
     }
+    #[test]
+    fn closed_search_uses_closed_index_and_rejects_stale_or_private_target() {
+        let (mut session,mut entry)=sample();
+        let row=session.vkladki.remove(0);session.zakrytye.push(row);
+        entry.closed=true;
+        assert!(validate(&session,&entry).is_ok());
+        assert!(validate(&session,&Entry{closed:false,..entry.clone()}).is_err());
+        session.zakrytye[0].route=crate::tab_routes::RouteChoice::Direct;
+        assert!(validate(&session,&entry).is_err());
+        session.zakrytye[0].route=entry.route.clone();
+        session.zakrytye[0].privatnaya=true;
+        assert!(validate(&session,&entry).is_err());
+    }
+
+    #[test]
+    fn snapshot_rows_include_known_activity_and_closed_privacy_filter_without_navigation() {
+        let (mut session,_)=sample();
+        session.vkladki[0].last_active=20;
+        let mut closed=session.vkladki[1].clone();closed.closed_at=30;
+        session.zakrytye.push(closed.clone());closed.id=44;closed.privatnaya=true;
+        session.zakrytye.push(closed);
+        let mut out=Vec::new();
+        rows(&mut out,"super","Super","main",&session,false,1,1,&Default::default(),"guard");
+        assert_eq!(out.len(),3);
+        assert_eq!(out.iter().find(|row|!row.closed&&row.index==0).unwrap().last_active,20);
+        assert_eq!(out.iter().find(|row|row.closed).unwrap().last_active,30);
+        assert!(out.iter().all(|row|row.tab_id!=Some(44)));
+    }
+
     #[test]
     fn profile_guard_changes_when_cold_inherited_route_changes() {
         let mut n:crate::Nastrojki=serde_json::from_value(serde_json::json!({"id":"super","nazvanie":"Super",

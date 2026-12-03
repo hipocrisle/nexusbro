@@ -1523,9 +1523,17 @@ impl Rabota {
                     else{if let Some(tab)=s.vkladki.iter_mut().find(|v|v.id==target){tab.otlozhena=false;}let queue=pending_downloads.entry(target).or_default();if queue.len()<4{queue.push(adres);}}
                 }
                 Sobytie::Komanda(Komanda::VosstanovitZakrytuyu) => {
-                    if let Some(old)=s.zakrytye.pop(){
-                        let id=s.dobavit(&old.adres);let current=s.vkladki.iter_mut().find(|v|v.id==id).unwrap();current.zagolovok=old.zagolovok;current.zakreplena=old.zakreplena;current.route=old.route.clone();k.choices.borrow_mut().insert(id,old.route.clone());
-                        if let Some(browser)=sozdat_brauzer(k,id,&old.adres,tx,false)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
+                    if let Some((index, old))=s.zakrytye.iter().enumerate().next_back().map(|(i,row)|(i,row.clone())) {
+                        if let Some(id)=s.restore_closed(index,old.id,&old.adres,&old.route,s.sleduyushchaya) {
+                            k.choices.borrow_mut().insert(id,old.route.clone());
+                            if let Some(browser)=sozdat_brauzer(k,id,&old.adres,tx,false)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
+                        }
+                    }
+                }
+                Sobytie::Komanda(Komanda::RestoreClosed{id,index,address,route,expected_next}) => {
+                    if let Some(id)=s.restore_closed(index,id,&address,&route,expected_next) {
+                        k.choices.borrow_mut().insert(id,route);
+                        if let Some(browser)=sozdat_brauzer(k,id,&address,tx,false)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
                     }
                 }
                 Sobytie::Komanda(Komanda::Vybrat { id }) => {
@@ -1737,7 +1745,7 @@ impl Rabota {
                     }
                     sleep_requests.remove(&id);memory_registrations.remove(&id);memory_scroll.remove(&id);memory_last_used.remove(&id);
                     crate::poisk::ochistit(id);
-                    if let Some(tab)=s.vkladki.iter().find(|v|v.id==id&&!v.privatnaya&&v.adres!="about:blank").cloned(){s.zakrytye.push(tab);if s.zakrytye.len()>30{s.zakrytye.remove(0);}}
+                    if let Some(mut tab)=s.vkladki.iter().find(|v|v.id==id&&!v.privatnaya&&v.adres!="about:blank").cloned(){tab.closed_at=Sessiya::now();s.zakrytye.push(tab);if s.zakrytye.len()>30{s.zakrytye.remove(0);}}
                     if s.aktivnaya == id {
                         // The close callback can arrive in a later relay tick
                         // than Komanda::Zakryt. Preserve focus for the neighbour.
@@ -2061,6 +2069,7 @@ impl Rabota {
             s.aktivnaya = s.vkladki[0].id;
             fokus = true;
         }
+        if fokus_klaviatury && !*browser_locked { s.mark_active(); izmeneno=true; }
         if fokus_klaviatury {
             if let Some(attempt)=sleep_requests.get_mut(&s.aktivnaya){
                 if attempt.stage==MemoryStage::Closing{attempt.wake=true;}

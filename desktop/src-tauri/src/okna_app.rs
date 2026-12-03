@@ -347,7 +347,8 @@ pub async fn prepare_search(
     entry: &crate::tab_search::Entry,
 ) -> Result<(u64, u64), String> {
     let changed = "Список вкладок изменился. Повторите поиск.";
-    let target = entry.tab_id.ok_or(changed)?;
+    let mut target = entry.tab_id.ok_or(changed)?;
+    let mut prepared_entry=entry.clone();
     let (running, engine_before) = {
         let all = s.vkladki.lock().map_err(|_| "Список занят")?;
         let v = all
@@ -386,13 +387,20 @@ pub async fn prepare_search(
                 false,
             )
         };
-        let before = session.ok_or(changed)?.clone();
+        let mut before = session.ok_or(changed)?.clone();
         if view != entry.view_generation
             || (lazy || !attached || view != engine_before) != entry.cold
         {
             return Err(changed.into());
         }
         crate::tab_search::validate(&before, entry)?;
+        if entry.closed && entry.cold {
+            target=before.restore_closed(entry.index,target,&entry.address,&entry.route,before.sleduyushchaya).ok_or(changed)?;
+            prepared_entry.closed=false;
+            prepared_entry.tab_id=Some(target);
+            prepared_entry.index=before.vkladki.iter().position(|row|row.id==target).ok_or(changed)?;
+            prepared_entry.route_generation=0;
+        }
         if w.super_id != entry.super_id {
             let old_id = w.super_id.clone();
             let old = Vid {
@@ -412,6 +420,7 @@ pub async fn prepare_search(
             w.initial_session = None;
         }
         if entry.cold {
+            w.sessiya=Some(before.clone());
             w.sessiya.as_mut().ok_or(changed)?.aktivnaya = target;
             // Prevent the engine startup callback from attaching this view with
             // an old active tab before this explicit search preparation finishes.
@@ -446,7 +455,7 @@ pub async fn prepare_search(
             .get_mut(&entry.window)
             .filter(|w| !w.closing && !w.privatnaya && w.super_id == entry.super_id)
             .ok_or(changed)?;
-        crate::tab_search::validate(w.sessiya.as_ref().ok_or(changed)?, entry)?;
+        crate::tab_search::validate(w.sessiya.as_ref().ok_or(changed)?, &prepared_entry)?;
         let attach = w.engine != engine || !w.hwnd.is_some_and(sistema::okno_zhivo);
         if attach {
             if !entry.cold {
@@ -501,7 +510,7 @@ pub async fn prepare_search(
             _ => return Err(changed.into()),
         }
     } else {
-        crate::tab_search::validate(&after, entry)?;
+        crate::tab_search::validate(&after, &prepared_entry)?;
         target
     };
     // A later live reorder is harmless: selection now uses the native ID from
@@ -513,7 +522,9 @@ pub async fn prepare_search(
             .and_then(|w| w.sessiya.clone())
             .ok_or(changed)?
     };
-    if !current.vkladki.iter().any(|t| {
+    if entry.closed && !entry.cold {
+        crate::tab_search::validate(&current,entry)?;
+    } else if !current.vkladki.iter().any(|t| {
         t.id == selected && !t.privatnaya && t.route == entry.route
     }) {
         return Err(changed.into());

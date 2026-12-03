@@ -7,6 +7,11 @@ pub static ZAPIS: Mutex<()> = Mutex::new(());
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Obychnaya {
     pub id: u64,
+    /// Real local selection/close times; legacy rows remain unknown (zero).
+    #[serde(default)]
+    pub last_active: u64,
+    #[serde(default)]
+    pub closed_at: u64,
     pub adres: String,
     pub zagolovok: String,
     #[serde(default)]
@@ -91,6 +96,7 @@ pub enum Komanda {
     OpenLink { opener_id:u64, adres:String, privatnaya:bool, background:bool },
     PageContextChoose { token:String, command_id:Option<i32> },
     VosstanovitZakrytuyu,
+    RestoreClosed { id:u64, index:usize, address:String, route:crate::tab_routes::RouteChoice, expected_next:u64 },
     ZagruzkaUpravlenie{id:u32,action:String},
     Skachat{adres:String,privatnaya:bool},
     Vybrat { id: u64 },
@@ -146,6 +152,8 @@ impl Sessiya {
         self.sleduyushchaya += 1;
         self.vkladki.push(Obychnaya {
             id,
+            last_active: Self::now(),
+            closed_at: 0,
             adres: adres.into(),
             zagolovok: "Новая вкладка".into(),
             zakreplena: false,
@@ -165,6 +173,46 @@ impl Sessiya {
         });
         self.aktivnaya = id;
         id
+    }
+
+    pub(crate) fn now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|v| v.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0)
+    }
+
+    pub(crate) fn mark_active(&mut self) {
+        if let Some(row) = self.vkladki.iter_mut().find(|row| row.id == self.aktivnaya) {
+            row.last_active = Self::now();
+        }
+    }
+
+    /// Restore a still-identical closed row with a fresh native ID. The
+    /// expected counter rejects concurrent creation instead of guessing an ID.
+    pub(crate) fn restore_closed(&mut self, index:usize, id:u64, address:&str,
+        route:&crate::tab_routes::RouteChoice, expected_next:u64) -> Option<u64> {
+        let old = self.zakrytye.get(index)?;
+        if old.id != id || old.privatnaya || old.adres != address || &old.route != route
+            || self.sleduyushchaya != expected_next
+            || self.vkladki.iter().any(|row| row.id == expected_next) { return None; }
+        let next=self.sleduyushchaya.checked_add(1)?;
+        let mut row = self.zakrytye.remove(index);
+        let id=self.sleduyushchaya;
+        self.sleduyushchaya=next;
+        row.id=id;
+        row.closed_at = 0;
+        row.last_active = Self::now();
+        row.browser_id = 0;
+        row.otlozhena = false;
+        row.memory_pending = false;
+        row.route_pending = false;
+        row.route_error = None;
+        row.route_generation = 0;
+        row.zagruzka = row.adres != "about:blank";
+        self.vkladki.push(row);
+        self.vkladki.sort_by_key(|row| !row.zakreplena);
+        self.aktivnaya = id;
+        self.sleduyushchaya = self.sleduyushchaya.max(id.saturating_add(1));
+        Some(id)
     }
 
     pub fn peremestit(&mut self, id: u64, pered: Option<u64>) {
@@ -336,6 +384,51 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn restore_exact_closed_row_preserves_route_and_allocates_fresh_identity() {
+        let mut s=Sessiya::novaya("https://live.test/");
+        let id=s.dobavit("https://closed.test/");
+        let mut old=s.vkladki.pop().unwrap();
+        old.route=crate::tab_routes::RouteChoice::Connection{id:crate::tab_routes::ConnectionId::parse("own-route").unwrap()};
+        old.zakreplena=true;old.browser_id=99;old.route_generation=4;old.closed_at=10;
+        let route=old.route.clone();s.zakrytye.push(old);
+        let next=s.sleduyushchaya;
+        let restored=s.restore_closed(0,id,"https://closed.test/",&route,next).unwrap();
+        assert_eq!(restored,next);assert_ne!(restored,id);
+        assert_eq!(s.aktivnaya,restored);assert!(s.zakrytye.is_empty());
+        let row=s.vkladki.iter().find(|row|row.id==restored).unwrap();
+        assert_eq!(row.route,route);assert!(row.zakreplena);
+        assert_eq!(row.browser_id,0);assert_eq!(row.route_generation,0);
+        assert_eq!(row.closed_at,0);assert!(row.last_active>0);
+    }
+
+    #[test]
+    fn stale_closed_identity_route_private_and_concurrent_counter_do_not_mutate_session() {
+        let mut s=Sessiya::novaya("https://live.test/");
+        let id=s.dobavit("https://duplicate.test/");
+        let old=s.vkladki.pop().unwrap();s.zakrytye.push(old);
+        let route=crate::tab_routes::RouteChoice::Inherit;let next=s.sleduyushchaya;
+        let before=serde_json::to_value(&s).unwrap();
+        assert!(s.restore_closed(0,id+100,"https://duplicate.test/",&route,next).is_none());
+        assert!(s.restore_closed(1,id,"https://duplicate.test/",&route,next).is_none());
+        assert!(s.restore_closed(0,id,"https://other.test/",&route,next).is_none());
+        assert!(s.restore_closed(0,id,"https://duplicate.test/",&crate::tab_routes::RouteChoice::Direct,next).is_none());
+        assert!(s.restore_closed(0,id,"https://duplicate.test/",&route,next+1).is_none());
+        assert_eq!(serde_json::to_value(&s).unwrap(),before);
+        s.zakrytye[0].privatnaya=true;
+        assert!(s.restore_closed(0,id,"https://duplicate.test/",&route,next).is_none());
+    }
+
+    #[test]
+    fn legacy_activity_is_unknown_and_private_closed_rows_do_not_reach_disk() {
+        let raw=r#"{"vkladki":[{"id":1,"adres":"https://old.test/","zagolovok":"Old"}],"aktivnaya":1,"sleduyushchaya":3,"zakrytye":[{"id":2,"adres":"https://private.test/","zagolovok":"Private","privatnaya":true}]}"#;
+        let mut s:Sessiya=serde_json::from_str(raw).unwrap();
+        assert_eq!(s.vkladki[0].last_active,0);
+        assert_eq!(s.zakrytye[0].closed_at,0);
+        assert!(s.public_snapshot().zakrytye.is_empty());
+        s.mark_active();assert!(s.vkladki[0].last_active>0);
     }
 
     #[test]
