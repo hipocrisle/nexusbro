@@ -88,6 +88,31 @@ class Fixture:
             self._server.shutdown(); self._server.server_close(); self._server = None
 
 
+def page_pixel_sample(client,receipt):
+    """Observe the existing probe pixel; never move/activate a window or page."""
+    import ctypes
+    from ctypes import wintypes
+    from PIL import ImageGrab
+    label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
+    origin=call(client,'plugin:window|inner_position',label=label)
+    point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {x:r.x+16,y:r.bottom-16,k:devicePixelRatio||1}})()')
+    x=round(origin['x']+point['x']*point['k']);y=round(origin['y']+point['y']*point['k'])
+    area=wintypes.RECT()
+    require(ctypes.windll.user32.SystemParametersInfoW(0x0030,0,ctypes.byref(area),0),'Native Windows work area is unavailable')
+    with ImageGrab.grab() as shot:
+        width,height=shot.size
+        inside=0<=x<width and 0<=y<height
+        in_work_area=area.left<=x<area.right and area.top<=y<area.bottom
+        receipt.update(screen_point=[x,y],screen_size=[width,height],
+                       native_work_area=[area.left,area.top,area.right,area.bottom],
+                       inside_screen=inside,inside_work_area=in_work_area,
+                       actual_rgb=list(shot.getpixel((x,y))[:3]) if inside else None)
+    if not inside:raise Blocked('downloads_page_pixel_outside_desktop')
+    if not in_work_area:raise Blocked('downloads_page_pixel_outside_native_work_area')
+    require(point['y']>500,'Owned page too short for unobscured bottom-edge pixel probe')
+    return receipt['actual_rgb']
+
+
 def win_click(client, x, y):
     """One physical click at shell-window CSS coordinates (pyautogui, no JS)."""
     import pyautogui
@@ -205,11 +230,20 @@ def run(args):
         deadline = time.monotonic() + remaining(60); tab = None
         while time.monotonic() < deadline:
             session = rows(client, identifier, timeout=remaining(3)); tab = session.get('aktivnaya')
-            if any(v.get('id') == tab and v.get('browser_id', 0) > 0 for v in session.get('vkladki', [])):
+            if any(v.get('id') == tab and v.get('browser_id', 0) > 0 and v.get('adres')==url
+                   and v.get('zagolovok')=='dl win fixture' and v.get('zagruzka') is False
+                   for v in session.get('vkladki', [])):
                 break
             time.sleep(.5)
         else:
             raise Blocked('downloads_tab_not_live')
+        report['page_loaded_before_download']=True
+        report['stage']='page-paint-baseline'
+        def page_painted():
+            receipt={};report['page_pixel_before_download']=receipt
+            rgb=page_pixel_sample(client,receipt)
+            return receipt if max(abs(a-b) for a,b in zip(rgb,(18,52,86)))<=3 else None
+        wait_for(page_painted,'Fixture page was not painted before starting any attachment download',remaining(15))
         report['stage'] = 'download'
         call(client, 'obychnaya_komanda', id=identifier,
              komanda={'deystvie': 'pereyti', 'id': tab, 'adres': origin + '/note.txt'})
@@ -301,6 +335,10 @@ def run(args):
         report['exception_type'] = type(error).__name__
         import traceback
         report['exception_sites'] = [{'file':Path(frame.filename).name[:100],'line':frame.lineno,'function':frame.name[:100]} for frame in traceback.extract_tb(error.__traceback__)[-4:]]
+        if client is not None:
+            report['failure_page_pixel']={}
+            try:page_pixel_sample(client,report['failure_page_pixel'])
+            except Exception as observed:report['failure_page_pixel_error_type']=type(observed).__name__
     finally:
         report['cleanup_components'] = {}
         proof = report.get('folder_proof')
