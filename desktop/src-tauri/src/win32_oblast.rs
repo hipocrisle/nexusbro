@@ -26,6 +26,14 @@ pub fn primenit(roditel: HWND, mesto: Option<Mesto>) -> anyhow::Result<()> {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         if pid != GetCurrentProcessId() || GetParent(h)? != d.roditel { return Ok(()) }
+        // Tauri owns a hollow resize-helper region. Resetting it while no CEF
+        // page is visible turns that helper into a full-window input shield.
+        // It is window chrome, not the WebView2 surface clipped for CEF.
+        let mut class = [0u16; 96];
+        let len = GetClassNameW(h, &mut class).max(0) as usize;
+        if class[..len].iter().copied().eq("TAURI_DRAG_RESIZE_BORDERS".encode_utf16()) {
+            return Ok(())
+        }
         let staraya = Oblast::rect(0, 0, 0, 0)?;
         let est = GetWindowRgn(h, staraya.0).0 != 0;
         let Some(m) = d.mesto else {
