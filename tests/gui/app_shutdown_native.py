@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 import psutil
 from security_native import Device, call, js_wait, require, super_record, wait_for
@@ -164,11 +165,15 @@ def run(args):
     previous = os.environ.get('NEXUSBRO_TEST_YOUTUBE_DNS_GUARD')
     code = 1
     try:
+        report['setup_substage']='trust_install'
         thumb = certificates(root/'tls'); trust = Trust(root, root/'tls/ca.crt', thumb); trust.install()
+        report['setup_substage']='tls_fixture'
         fixture = Fixture(root/'tls/server.crt', root/'tls/server.key', Path(args.video_webm), Path(args.audio_webm))
+        report['setup_substage']='tls_preflight'
         report['tls_preflight'] = tls_proxy_preflight(fixture.proxies['A'], HOST, 443,
                                                      root/'tls/ca.crt', root/'tls/server.crt')
         exe, cef = Path(args.exe).resolve(), Path(args.cef).resolve()
+        report['setup_substage']='device_construct'
         device = WindowsDevice(root/'device', exe, cef) if sys.platform == 'win32' else Device('prepare', root/'device', exe, cef)
         definitions = [super_record(OWNER, 'Prepare update fixture', 'about:blank',
                                     proxy='http://127.0.0.1:'+str(fixture.proxies['A']))]
@@ -180,19 +185,28 @@ def run(args):
         (device.data/'nastrojki.json').write_text(json.dumps(dict(avtoobnovleniya=False,
             apparatnoe_uskorenie=False)), encoding='utf-8')
         os.environ['NEXUSBRO_TEST_YOUTUBE_DNS_GUARD'] = '1'
+        report['setup_substage']='device_start'
         client = device.start()
         if sys.platform != 'win32':
+            report['setup_substage']='owned_window_manager'
             wm = OwnedWindowManager(device, root/'wm'); device.player_wm = wm
+        report['setup_substage']='foreground'
         foreground(device)
+        report['setup_substage']='vault_create'
         master = 'nb-prepare-'+secrets.token_hex(16)
         require(call(client, 'security_vault', action='create', password=master).get('unlocked') is True,
                 'Prepare vault unavailable')
+        report['setup_substage']='listeners'
         install_listeners(client)
+        report['setup_substage']='switch_super'
         switch_super(client, OWNER)
+        report['setup_substage']='deferred_browser_activation'
         if client.js('!!document.querySelector(".pusto button")'): click_control(client, '.pusto button', 20)
+        report['setup_substage']='native_browser_wait'
         session = wait_for(lambda: rows(client, OWNER) if any(t.get('browser_id', 0)>0
             and not t.get('zagruzka') for t in rows(client, OWNER)['vkladki']) else None,
             'Prepare native browser unavailable', 40)
+        report['setup_substage']='native_browser_ready'
         tab = session['aktivnaya']; report['stage'] = 'actual-media-before-prepare'
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie':'youtube_fixture', 'id':tab})
         wait_for(lambda: (lambda s: s if s.get('configured') and not s.get('disposed') else None)(
@@ -238,6 +252,11 @@ def run(args):
                                      known_owned_executions_exited=witness.counts()[1],actual_app_execution_exited=True,launcher_exit_zero=True))
         report.update(completed=True, stage='complete'); code = 0
     except Exception as error:
+        # Bounded source locations only: never exception text, locals, source
+        # lines, absolute paths, fixture credentials or request URLs.
+        report['exception_sites']=[{'file':Path(frame.filename).name[:100],
+            'function':frame.name[:100],'line':frame.lineno}
+            for frame in traceback.extract_tb(error.__traceback__)[-4:]]
         known = {'Prepare ownership invalid','Prepare ownership incomplete','Prepare identity changed',
             'Prepare native members missing','Prepare process observation bound','Prepare process observation incomplete',
             'Prepare listener unavailable','Prepare command timed out','Prepare command refused',
