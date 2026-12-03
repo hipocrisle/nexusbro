@@ -212,4 +212,38 @@ class Evidence(unittest.TestCase):
     else:state['release']={'draft':True}
    ensure_draft('owner/repo','v0.2.27',SOURCE,notes,invoke,read)
    self.assertEqual(len(writes),2);self.assertIn('--draft',writes[1]);self.assertNotIn('--draft=false',writes[1])
+class OwnerScopedPlaybackDeferral(unittest.TestCase):
+ def setUp(self):
+  import json
+  from prepare_release_draft import validate_public_playback_deferral
+  self.validate=validate_public_playback_deferral
+  root=pathlib.Path(__file__).resolve().parents[1]
+  self.state=json.loads((root/'docs/verification/0.2.30/acceptance-state.json').read_text())
+  self.baseline=json.loads((root/'docs/verification/0.2.29/light-functional-home-summary.json').read_text())
+  self.public=json.loads((root/'docs/verification/0.2.29/release-public.json').read_text())
+ def check(self,state=None,version='0.2.30',source='2c0dc1bef7e7d1971892d34f1271d75f1b7e8159',build='47131291280',changed=()):
+  return self.validate(state or self.state,version,source,build,changed,self.baseline,self.public)
+ def test_approved_ui_release_never_claims_current_public_playback(self):
+  receipt=self.check(changed=['desktop/src/App.tsx','desktop/src-tauri/src/cef_native_focus.rs'])
+  self.assertEqual(receipt['status'],'deferred_by_owner')
+  self.assertIs(receipt['new_binary_public_playback_verified'],False)
+ def test_approval_is_not_portable_to_another_version_source_or_build(self):
+  for args in ({'version':'0.2.31'},{'source':'f'*40},{'build':'47131291281'}):
+   with self.subTest(args=args),self.assertRaises(AssertionError):self.check(**args)
+ def test_media_changes_or_false_acceptance_and_unapproved_policy_refused(self):
+  import copy
+  for path in ('desktop/src-tauri/src/youtube_light_http.rs','desktop/resources/player.js','tools/package_youtube_components.py','third_party/player/data'):
+   with self.subTest(path=path),self.assertRaises(AssertionError):self.check(changed=[path])
+  for kind in ('unauthorized','performance','memory','claimed_playback','claimed_performance'):
+   bad=copy.deepcopy(self.state)
+   if kind=='unauthorized':bad['release_policy']['public_playback_deferral']['authorized']=False
+   elif kind=='performance':bad['release_policy']['performance_claim']=True
+   elif kind=='memory':bad['release_policy']['memory_process_changed']=True
+   elif kind=='claimed_playback':bad['public_youtube']['playback_accepted']=True
+   else:bad['paired_public_measurement']={'accepted':True}
+   with self.subTest(kind=kind),self.assertRaises(AssertionError):self.check(state=bad)
+ def test_invalid_prior_baseline_does_not_authorize_deferral(self):
+  self.public['source']='f'*40
+  with self.assertRaises(AssertionError):self.check()
+
 if __name__=='__main__':unittest.main()

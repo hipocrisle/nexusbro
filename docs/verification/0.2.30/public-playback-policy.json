@@ -1,0 +1,11 @@
+{
+  "status": "deferred_by_owner",
+  "new_binary_public_playback_verified": false,
+  "version": "0.2.30",
+  "source": "2c0dc1bef7e7d1971892d34f1271d75f1b7e8159",
+  "build_run": "47131291280",
+  "baseline_version": "0.2.29",
+  "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
+  "youtube_implementation_unchanged": true,
+  "native_acceptance_required": true
+}

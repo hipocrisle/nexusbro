@@ -189,6 +189,31 @@ def release_playback_path(state):
     return path
 
 
+def validate_public_playback_deferral(state,version,source,build,changed,baseline,public):
+    """Owner-authorized exception for this one native-accepted UI release.
+
+    Historical playback remains historical: this never accepts playback of
+    the new binary and cannot be carried forward to another release.
+    """
+    assert (version,source,str(build))==('0.2.30','2c0dc1bef7e7d1971892d34f1271d75f1b7e8159','47131291280'),'Playback deferral candidate mismatch'
+    assert release_gates(state)==('functional',False,False),'Playback deferral cannot waive performance or memory changes'
+    approval=state['release_policy'].get('public_playback_deferral')
+    assert isinstance(approval,dict) and approval.get('authorized') is True and approval.get('authorization_type')=='owner_instruction','Owner playback deferral missing'
+    assert (approval.get('version'),approval.get('source'),str(approval.get('build_run')))==(version,source,str(build)),'Owner playback deferral is not candidate-bound'
+    previous='cb06cf3193c8f9f60e702169c4869a1036e630de'
+    assert approval.get('baseline_version')=='0.2.29' and approval.get('baseline_source')==previous,'Playback baseline mismatch'
+    assert state.get('public_youtube',{}).get('playback_accepted') is False,'Deferred playback must not be reported accepted'
+    assert state.get('paired_public_measurement',{}).get('accepted') is not True,'Deferred playback cannot claim performance acceptance'
+    assert public.get('version')=='0.2.29' and public.get('source')==previous and str(public.get('build_run'))=='46676109338' and public.get('public_updater_verified') is True,'Previous public release is unverified'
+    media=[p for p in changed if p.startswith(('desktop/','tools/','third_party/')) and ('youtube' in p.lower() or '/player' in p.lower() or p.startswith(('third_party/','desktop/src-tauri/resources/','desktop/src-tauri/binaries/')))]
+    assert not media,'YouTube implementation or packaged media inputs changed'
+    validate_functional_playback(baseline,previous,'46676109338',baseline.get('binary_sha256'),expected_path='default_compatible_same_height')
+    return {'status':'deferred_by_owner','new_binary_public_playback_verified':False,
+            'version':version,'source':source,'build_run':str(build),
+            'baseline_version':'0.2.29','baseline_source':previous,
+            'youtube_implementation_unchanged':True,'native_acceptance_required':True}
+
+
 def validate_functional_playback(value,source,build,verified_binary_sha256,expected_path='default_vp9'):
     """Real two-minute playback on the policy-declared path. Never a
     performance comparison: buffering is disclosed per event, nothing claims
@@ -268,6 +293,15 @@ def main():
         native_jobs=native['jobs']
     validate_native_jobs(native_jobs,allow_producer=bool(evidence_request))
     mode,need_abba,need_soak=release_gates(state)
+    playback_deferral=None
+    if state.get('release_policy',{}).get('public_playback_deferral') is not None:
+        previous='cb06cf3193c8f9f60e702169c4869a1036e630de'
+        subprocess.run(['git','fetch','--no-tags','origin',previous],check=True)
+        changed=subprocess.check_output(['git','diff','--name-only',previous,source],text=True).splitlines()
+        baseline_root=pathlib.Path('docs/verification/0.2.29')
+        playback_deferral=validate_public_playback_deferral(state,version,source,build,changed,
+            json.loads((baseline_root/'light-functional-home-summary.json').read_text()),
+            json.loads((baseline_root/'release-public.json').read_text()))
     # Bind the measured ELF to the actual producer artifact, not just a SHA
     # string supplied by a report. This binding ALWAYS runs, in every mode.
     with tempfile.TemporaryDirectory(prefix='nb-paired-binary-') as directory:
@@ -284,23 +318,24 @@ def main():
         paired_report=json.loads(paired_bytes)
         validate_paired_report(paired_report,source,build)
         assert verified_binary_sha256==paired_report['provenance']['exe_sha256'], 'Measured binary differs from actual build artifact'
-    else:
+    elif playback_deferral is None:
         # Without an ABBA measurement a performance acceptance can never be
         # claimed; the functional proof replaces it, never imitates it.
         assert state.get('paired_public_measurement',{}).get('accepted') is not True,'Performance accepted cannot be claimed without ABBA'
         functional_path=pathlib.Path('docs/verification',version,'light-functional-home-summary.json')
         assert functional_path.is_file() and not functional_path.is_symlink() and functional_path.stat().st_size<=1024*1024,'Functional playback evidence missing'
         validate_functional_playback(json.loads(functional_path.read_text()),source,build,verified_binary_sha256,expected_path=release_playback_path(state))
-    light=json.loads(pathlib.Path('docs/verification',version,'light-home-summary.json').read_text())
-    validate_light_binary(light,verified_binary_sha256)
-    assert light.get('desktop_source')==source and str(light.get('producer_run'))==build
-    assert light.get('completed') is True and light.get('playing_observed') is True and light.get('extraction_completed') is True and light.get('decoded_frames_advanced') is True and light.get('position_delta_seconds',0)>=8
-    delta=light['position_delta_seconds'];assert type(delta) in (int,float) and math.isfinite(delta) and delta>=8
-    assert light['last_light_state']['decoded']>light['first_light_state']['decoded'] and light['last_light_state']['position']-light['first_light_state']['position']>=8
-    assert light.get('owned_exit',{}).get('parent_normal_exit') is True and light['owned_exit'].get('all_known_native_executions_exited') is True,'Public light playback exit unproven'
+    if playback_deferral is None:
+        light=json.loads(pathlib.Path('docs/verification',version,'light-home-summary.json').read_text())
+        validate_light_binary(light,verified_binary_sha256)
+        assert light.get('desktop_source')==source and str(light.get('producer_run'))==build
+        assert light.get('completed') is True and light.get('playing_observed') is True and light.get('extraction_completed') is True and light.get('decoded_frames_advanced') is True and light.get('position_delta_seconds',0)>=8
+        delta=light['position_delta_seconds'];assert type(delta) in (int,float) and math.isfinite(delta) and delta>=8
+        assert light['last_light_state']['decoded']>light['first_light_state']['decoded'] and light['last_light_state']['position']-light['first_light_state']['position']>=8
+        assert light.get('owned_exit',{}).get('parent_normal_exit') is True and light['owned_exit'].get('all_known_native_executions_exited') is True,'Public light playback exit unproven'
     out=pathlib.Path('.dev-check/publish');out.mkdir(parents=True,exist_ok=True)
     if evidence_request:
-        (out/'native-evidence.json').write_text(json.dumps({'source':source,'build_run':build,'verification_run':current,'evidence_runs':json.loads(evidence_request),'all_required_native_checks_verified':True},indent=2)+'\n')
+        (out/'native-evidence.json').write_text(json.dumps({'source':source,'build_run':build,'verification_run':current,'evidence_runs':json.loads(evidence_request),'all_required_native_checks_verified':True,'public_playback':playback_deferral or {'status':'verified_on_current_binary'}},indent=2)+'\n')
     if need_soak:
         resource=str(state['resource_soak_pending']['run']);assert re.fullmatch('[1-9][0-9]*',resource)
         deadline=time.monotonic()+2700
@@ -323,6 +358,6 @@ def main():
         (out/'resource-acceptance.json').write_text(json.dumps({'resource_soak':'not_required_by_policy','memory_process_changed':False},indent=2)+'\n')
         resource_verified=False
     ensure_draft(repo,tag,source,pathlib.Path('docs','RELEASE-'+version+'.md'))
-    print(json.dumps({'candidate_draft_prepared':True,'release_mode':mode,'performance_claim':need_abba,'resource_acceptance_verified':resource_verified,'public_light_playback_evidence_verified':True,'published':False}))
+    print(json.dumps({'candidate_draft_prepared':True,'release_mode':mode,'performance_claim':need_abba,'resource_acceptance_verified':resource_verified,'public_light_playback_evidence_verified':playback_deferral is None,'public_playback_status':'deferred_by_owner' if playback_deferral else 'verified_on_current_binary','published':False}))
 
 if __name__=='__main__':main()
