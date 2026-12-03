@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.2.30",
-  "published": false,
-  "machine_acceptance_complete": false,
+  "published": true,
+  "machine_acceptance_complete": true,
   "candidate": {
-    "status": "native_acceptance_passed_publication_pending",
+    "status": "published_and_public_updater_verified",
     "source": "2c0dc1bef7e7d1971892d34f1271d75f1b7e8159",
     "build_run": "47131291280",
     "native_evidence": "native-ci-summary.json"
@@ -31,7 +31,11 @@
     "prior_diagnostics_do_not_accept_candidate": true,
     "status": "deferred_by_owner_for_this_ui_release"
   },
-  "blockers": [
-    "verified public updater publication"
-  ]
+  "blockers": [],
+  "publication": {
+    "run": 47140530824,
+    "attempt": 2,
+    "public_packages_verified": 3,
+    "public_updater_verified": true
+  }
 }
