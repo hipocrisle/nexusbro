@@ -154,6 +154,43 @@ def failure_diagnostics(device,out,report):
     copy_failure_logs(device,out,report)
 
 
+def task_native_focus_snapshot(device):
+    """Read-only Linux XRes creator role; does NOT claim exact main ancestry."""
+    if sys.platform=='win32':return {'available':False,'unsupported_platform':True}
+    native=None
+    try:
+        from x11_owned_cef_focus import NativeX11
+        from resource_soak import kernel_birth
+        family={device.app.pid}|{p.pid for p in psutil.Process(device.app.pid).children(recursive=True)}
+        require(len(family)<=128,'Owned focus family bound exceeded')
+        native=NativeX11(device.display);focus=native.input_focus();pid=native.pid_of(focus)
+        role='other'
+        if pid in family:
+            process=psutil.Process(pid);birth=kernel_birth(pid,'linux_ticks');args=process.cmdline()
+            if pathlib.Path(process.exe()).resolve()==device.exe.resolve() and kernel_birth(pid,'linux_ticks')==birth:
+                role='owned_cef' if '--nb-dvizhok' in args or any(arg.startswith('--type=') for arg in args) else 'owned_shell'
+        return {'available':True,'focus_role':role,'main_ancestry_checked':False}
+    except Exception as error:return {'available':False,'error_type':type(error).__name__}
+    finally:
+        if native:native.close()
+
+
+TASK_INPUT_OBSERVER=r'''(()=>{
+const internal=window.__TAURI_INTERNALS__,expected=__EXPECTED__,started=performance.now();
+const state=window.__taskInputObservation={keys:[],events:[],listener_ready:false,listener_failed:false};
+const ms=()=>Math.min(60000,Math.max(0,Math.round(performance.now()-started)));
+const shell=()=>({document_focus:document.hasFocus(),dom_tab_matches:document.querySelector('.obychnaya[aria-selected=true]')?.dataset.id===String(expected),dom_super_matches:document.querySelector('.vkladka.aktivna')?.dataset.superId==='essentials-main',task_dialog:!!document.querySelector('[aria-label="Диспетчер задач NexusBro"]')});
+const key=e=>{if(!['Shift','Escape'].includes(e.key)||state.keys.length>=16)return;const row={type:e.type,key:e.key,trusted:e.isTrusted===true,shift:e.shiftKey===true,ctrl:e.ctrlKey===true,alt:e.altKey===true,meta:e.metaKey===true,ms:ms(),prevented:e.defaultPrevented===true};state.keys.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented===true);};
+const custom=()=>{if(state.events.length<16)state.events.push({tip:'nexusbro-tasks',ms:ms(),...shell()});};
+window.addEventListener('keydown',key,{capture:true,passive:true});window.addEventListener('keyup',key,{capture:true,passive:true});window.addEventListener('nexusbro-tasks',custom);
+const callback=internal.transformCallback(e=>{const p=e?.payload;if(p?.data?.tip==='browser-tasks'&&state.events.length<16)state.events.push({tip:'browser-tasks',super_matches:p.super_id==='essentials-main',tab_matches:p.data.id===expected,ms:ms(),...shell()});});
+let listener=null;
+internal.invoke('plugin:event|listen',{event:'stranica-ui',target:{kind:'AnyLabel',label:'main'},handler:callback}).then(id=>{listener=id;state.listener_ready=true;}).catch(()=>{state.listener_failed=true;});
+state.before=shell();state.snapshot=()=>({keys:state.keys,events:state.events,listener_ready:state.listener_ready,listener_failed:state.listener_failed,before:state.before,after:shell()});
+state.stop=()=>{window.removeEventListener('keydown',key,true);window.removeEventListener('keyup',key,true);window.removeEventListener('nexusbro-tasks',custom);if(listener!==null)void internal.invoke('plugin:event|unlisten',{event:'stranica-ui',eventId:listener}).catch(()=>{});internal.unregisterCallback(callback);return state.snapshot();};return true;
+})()'''
+
+
 def main_rows(client):
     return call(client,'obychnye_spisok',id='essentials-main')
 
@@ -573,7 +610,7 @@ def run(args):
             def do_GET(self):
                 path=urllib.parse.urlsplit(self.path).path
                 with count_lock: counts[path]+=1
-                body=b'<!doctype html><meta charset="utf-8"><title>EssentialsNativeFixture</title><style>html,body{margin:0;background:#185541;color:white;min-height:100vh}</style><main>Real native essentials fixture</main><script>addEventListener("pointerdown",e=>{if(e.isTrusted)fetch("/physical-pointer"+location.pathname)})</script>'
+                body=b'<!doctype html><meta charset="utf-8"><title>EssentialsNativeFixture</title><style>html,body{margin:0;background:#185541;color:white;min-height:100vh}</style><main>Real native essentials fixture</main><script>addEventListener("pointerdown",e=>{if(e.isTrusted)fetch("/physical-pointer"+location.pathname)});addEventListener("keydown",e=>{if(e.isTrusted&&e.key==="Escape"&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey)fetch("/physical-shift-escape"+location.pathname)},{passive:true})</script>'
                 self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
                 self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
 
@@ -768,10 +805,27 @@ def run(args):
         wait_for(lambda:counts['/physical-pointer/lazy-target']>pointer_before,
                  'Physical task-manager click did not reach the owning main CEF page',15)
         report['task_cef_trusted_pointer_http_witness']=True
-        keys(device,'shift','esc')
         task='[role="dialog"][aria-label="Диспетчер задач NexusBro"]'
-        js_wait(client,'!!document.querySelector('+json.dumps(task)+')&&!!document.querySelector('+json.dumps(task+' tbody tr')+')',
-                'Physical CEF Shift+Escape did not open measured task manager')
+        task_trace={'native_before':task_native_focus_snapshot(device)}
+        try:
+            client.js(TASK_INPUT_OBSERVER.replace('__EXPECTED__',json.dumps(lazy['id'])))
+            js_wait(client,'window.__taskInputObservation.listener_ready||window.__taskInputObservation.listener_failed',
+                    'Task-input event observer did not settle',3)
+        except Exception as error:task_trace['observer_error_type']=type(error).__name__
+        key_http_before=counts['/physical-shift-escape/lazy-target']
+        task_trace['native_immediately_before_key']=task_native_focus_snapshot(device)
+        try:
+            keys(device,'shift','esc')
+            js_wait(client,'!!document.querySelector('+json.dumps(task)+')&&!!document.querySelector('+json.dumps(task+' tbody tr')+')',
+                    'Physical CEF Shift+Escape did not open measured task manager')
+        finally:
+            task_trace['native_after']=task_native_focus_snapshot(device)
+            task_trace['cef_trusted_shift_escape_http_seen']=counts['/physical-shift-escape/lazy-target']>key_http_before
+            try:task_trace['shell']=client.js('window.__taskInputObservation?.stop()')
+            except Exception as error:task_trace['capture_error_type']=type(error).__name__
+            report['task_input_observation']=task_trace
+            try:print('NEXUSBRO_TASK_INPUT_OBSERVATION '+json.dumps(task_trace),flush=True)
+            except OSError:pass
         js_wait(client,'document.hasFocus()&&document.activeElement?.getAttribute("aria-label")==="Закрыть диспетчер задач"','CEF-opened task manager did not own keyboard focus')
         task_layout=client.js('(()=>{const t=document.querySelector(".browser-task-table"),p=t?.parentElement;if(!t||!p)return null;const r=p.getBoundingClientRect();return {width:document.querySelector(".browser-tasks").getBoundingClientRect().width,overflow:p.scrollWidth>p.clientWidth+1,cells:[...t.querySelectorAll("th,td")].every(c=>{const q=c.getBoundingClientRect();return q.left>=r.left-1&&q.right<=r.right+1;})};})()')
         require(task_layout and not task_layout['overflow'] and task_layout['cells'],'Native task table clipped a column or required horizontal scrolling')
