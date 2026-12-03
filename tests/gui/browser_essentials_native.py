@@ -26,6 +26,7 @@ from client import Client
 from security_native import Device, call, js_wait, painted, require, settings, super_record, wait_for
 from tab_routes import WindowsDevice, WindowsClient, activate_saved, click_control, write_json
 from download_popup_probe import connect_popup
+from youtube_player_native import OwnedWindowManager
 
 
 def keys(device, *names):
@@ -262,6 +263,41 @@ def search_page_pixel(client,device):
     return (round(origin['x']+point['x']*point['k']),round(origin['y']+point['y']*point['k']))
 
 
+def native_window_controls(client,device):
+    """One actual maximize/restore button pair and two real header double-clicks."""
+    label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
+    require(label=='main','Window-control fixture must target its actual main shell')
+    require(call(client,'plugin:window|is_maximized',label=label) is False,
+            'Window-control fixture did not start restored')
+    control='.window-controls button[aria-label="Развернуть или восстановить окно"]'
+    click_control(client,control,10)
+    wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is True,
+             'Physical maximize button did not maximize the actual window',10)
+    click_control(client,control,10)
+    wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is False,
+             'Physical restore button did not restore the actual window',10)
+    def double_click_drag():
+        painted(client)
+        point=client.js('(()=>{const e=document.querySelector(".window-drag-space");if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width>=16&&r.height>=16&&document.elementFromPoint(x,y)===e?{x,y,k:devicePixelRatio||1}:null})()')
+        require(point,'Native header drag area is not physically reachable')
+        origin=call(client,'plugin:window|inner_position',label=label)
+        x=round(origin['x']+point['x']*point['k']);y=round(origin['y']+point['y']*point['k'])
+        if sys.platform=='win32':
+            import pyautogui
+            pyautogui.doubleClick(x,y,interval=.12,button='left')
+        else:
+            subprocess.run(['xdotool','mousemove',str(x),str(y),'click','--clearmodifiers','--repeat','2','--delay','120','1'],
+                           env={**os.environ,'DISPLAY':device.display},check=True,timeout=5)
+    double_click_drag()
+    wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is True,
+             'Physical header double-click did not maximize the actual window',10)
+    double_click_drag()
+    wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is False,
+             'Physical header double-click did not restore the actual window',10)
+    return {'physical_maximize_button':True,'physical_restore_button':True,
+            'physical_header_double_click_maximize':True,'physical_header_double_click_restore':True}
+
+
 def seed_legacy_window_state(device,report):
     if sys.platform!='linux':
         # WindowsDevice does not isolate KnownFolder RoamingAppData. Never
@@ -420,7 +456,7 @@ def run(args):
     report={'schema':1,'completed':False,'platform':sys.platform,'checks':[],
             'scope':'one native app; real CEF/IPC, OS metrics and physical input',
             'coverage':{'search':'not_executed','tasks':'not_executed','network_error':'not_executed'}}
-    device=server=recovered_server=unrelated=extra_client=blocked=None
+    device=server=recovered_server=unrelated=extra_client=blocked=wm=None
     counts=collections.Counter()
     count_lock=threading.Lock()
     try:
@@ -468,6 +504,8 @@ def run(args):
                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         seed_legacy_window_state(device,report)
         initial_client=device.start()
+        if sys.platform=='linux':
+            wm=OwnedWindowManager(device,out/'wm');device.player_wm=wm
         # Device's bootstrap connection has no recorded endpoint. Close it
         # explicitly before creating the fixture-owned, route-cached observers.
         initial_client.close();device.client=None
@@ -485,6 +523,8 @@ def run(args):
                     'Window-state migration did not consume the real legacy geometry')
             report['legacy_window_state']['actual_restored_size']=actual_size
             report['checks'].append('legacy_decorated_true_restores_geometry_without_system_title_bar')
+        report['native_window_controls']=native_window_controls(client,device)
+        report['checks'].append('physical_native_window_buttons_and_header_double_click_maximize_restore')
         pixel=search_page_pixel(client,device)
         snapshot=call(client,'tab_search_snapshot')
         require(any(r['address']==base+'/lazy-target' and r['sleeping'] for r in snapshot),'Lazy tab absent from search')
@@ -744,6 +784,7 @@ def run(args):
             if report.get('failure_type'):
                 copy_failure_logs(device,out,report)
                 write_json(out/'results.json',report)
+        if wm:wm.close()
         if blocked: blocked.close()
         for fixture in (server,recovered_server):
             if fixture: fixture.shutdown();fixture.server_close()
