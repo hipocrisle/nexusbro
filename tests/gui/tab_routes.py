@@ -638,11 +638,30 @@ def tooltip_input_is_empty(hit):
         and type(v.get('input_rectangles')) is int and v['input_rectangles']==0 and v.get('input_empty') is True for v in values)
 
 
-def route_tooltip_hover_point(element):
-    """Single interior text hover for the real tab-row title (CSS pixels)."""
+def route_tooltip_hover_point(element,cursor=None,origin=(0,0),scale=1):
+    """Choose ONCE inside the middle half of the title; never probe by moving.
+
+    Return CSS coordinates. If a native cursor is supplied, choose a point
+    whose rounded native coordinate differs by >1 pixel from that cursor.
+    Center +/-1 cannot do this when select() already left the pointer at the
+    center. Quarter-interior alternatives avoid that geometry-only refusal
+    without boundary hover, retries, or changing the native overlap criterion.
+    """
+    import math
     left,top,width,height=element
+    values=[left,top,width,height,*origin,scale,*(cursor or ())]
+    require(all(type(v) in (int,float) and math.isfinite(v) for v in values)
+            and 0<scale<=4,'Natural title element has no safe interior')
     require(width>2 and height>4,'Natural title element has no safe interior')
-    return left+width/2,top+height/2
+    center=(left+width/2,top+height/2)
+    if cursor is None:return center
+    require(len(cursor)==2 and len(origin)==2,'Route tooltip cursor unavailable')
+    candidates=(center,(center[0],top+height*3/4),(center[0],top+height/4),
+                (left+width/4,center[1]),(left+width*3/4,center[1]))
+    for point in candidates:
+        native=(round(origin[0]+point[0]*scale),round(origin[1]+point[1]*scale))
+        if max(abs(native[0]-cursor[0]),abs(native[1]-cursor[1]))>1:return point
+    require(False,'Route tooltip hover point unavailable')
 
 
 def tooltip_observation_facts(hit):
@@ -711,14 +730,17 @@ def _natural_route_tooltip_hover(client):
     # The accepted reference uses the tab title above the toolbar. Avoid the
     # close button's separate title by hovering the actual label interior.
     # Overlap is still proved by native observation, never inferred here.
-    hover_css_x, hover_css_y = route_tooltip_hover_point((left, top, width, height))
+    hover_css_x, hover_css_y = route_tooltip_hover_point((left, top, width, height),
+        (cursor['X'],cursor['Y']),(origin['x'],origin['y']),geometry['scale'])
     neutral_point = (round(origin['x'] + geometry['neutral'][0] * geometry['scale']),
                      round(origin['y'] + geometry['neutral'][1] * geometry['scale']))
-    candidates = [(round(origin['x'] + (hover_css_x + offset) * geometry['scale']),
-                   round(origin['y'] + hover_css_y * geometry['scale'])) for offset in (1, -1)]
-    hover = next((point for point in candidates if max(abs(point[0] - cursor['X']), abs(point[1] - cursor['Y'])) > 1), None)
-    require(hover is not None, 'Route tooltip hover point unavailable')
+    hover=(round(origin['x']+hover_css_x*geometry['scale']),
+           round(origin['y']+hover_css_y*geometry['scale']))
+    delta=(hover[0]-cursor['X'],hover[1]-cursor['Y'])
+    require(max(abs(value) for value in delta)>1 and all(abs(value)<=16384 for value in delta),
+            'Route tooltip hover point unavailable')
     receipt = {'move_count': 0, 'neutral_move_count': 0, 'neutral_exit_observed': False, 'observations': 0, 'mapped_covering_tooltip_observed': False,
+               'cursor_to_hover_dx':delta[0],'cursor_to_hover_dy':delta[1],
                'journal': {'mapped_seen': 0, 'covering_seen': 0, 'incomplete': 0, 'scan_incomplete': 0, 'foreign_cover': 0}}
     client.route_open_native = {'hover': receipt}
     # select() just clicked this tab. An in-row motion is not a fresh hover
@@ -921,7 +943,7 @@ def safe_route_open_native(value,depth=0):
         'dom_has_focus','dom_button_hovered','dom_button_enabled','dom_title_present','dom_pointer_on_svg','dom_title_element_hovered',
         'gtk_settings_observed','gtk_enabled','pointer_buttons_down','native_trace_library_mapped',
         'mapped_tooltip_before_click','input_empty_before_click','one_physical_click','trusted_dom_click','dialog_present','neutral_exit_observed','neutral_quiescence_observed'}
-    limits={'neutral_wait_ms':(600,5000),'gtk_timeout_ms':(0,120000),'gtk_browse_timeout_ms':(0,120000),'cursor_dx':(-16384,16384),'cursor_dy':(-16384,16384),'input_rectangles':(0,256),
+    limits={'neutral_wait_ms':(600,5000),'gtk_timeout_ms':(0,120000),'gtk_browse_timeout_ms':(0,120000),'cursor_dx':(-16384,16384),'cursor_dy':(-16384,16384),'cursor_to_hover_dx':(-16384,16384),'cursor_to_hover_dy':(-16384,16384),'input_rectangles':(0,256),
         'crop_width':(1,4096),'crop_height':(1,520),'observations':(0,50),'move_count':(0,1),'neutral_move_count':(0,1)}
     enums={'role':{'ownedApp','cef','other'},'focus_role':{'ownedApp','cef','other'},
         'visual_top_role':{'ownedApp','cef','other'},'window_type':{'normal','dialog','tooltip','popup_menu',
@@ -1038,6 +1060,35 @@ def route_open_trace_self_test():
     try:route_tooltip_hover_point((100,50,1,1))
     except Exception:pass
     else:raise AssertionError('Degenerate title hover accepted')
+    # Regression: select() can leave the pointer exactly at the title center;
+    # the old center +/-1 candidates are then ALL too close, before any move.
+    assert all(max(abs(x-200),abs(y-67))<=1 for x,y in ((201,67),(199,67)))
+    centered=route_tooltip_hover_point((100,50,200,34),(200,67))
+    assert centered==(200,75.5)
+    # A translated, fractional-DPI fixture must use the SAME rounding as the
+    # one eventual xdotool move. Every chosen CSS point remains quarter-inset.
+    for element in ((100,50,200,34),(100,50,8,16),(101.5,50.25,8.5,17.5)):
+        left,top,width,height=element
+        for scale in (.75,1,1.25,1.5,2,4):
+            origin=(-37.25,81.5)
+            center=route_tooltip_hover_point(element)
+            native_center=(round(origin[0]+center[0]*scale),round(origin[1]+center[1]*scale))
+            for dy in (-1,0,1):
+                cursor=(native_center[0],native_center[1]+dy)
+                point=route_tooltip_hover_point(element,cursor,origin,scale)
+                assert left+width/4<=point[0]<=left+width*3/4
+                assert top+height/4<=point[1]<=top+height*3/4
+                native=(round(origin[0]+point[0]*scale),round(origin[1]+point[1]*scale))
+                assert max(abs(native[0]-cursor[0]),abs(native[1]-cursor[1]))>1
+            far=(native_center[0]+100,native_center[1]+100)
+            assert route_tooltip_hover_point(element,far,origin,scale)==center
+    try:route_tooltip_hover_point((100,50,3,5),(10,5),scale=.1)
+    except Exception:pass
+    else:raise AssertionError('No-separated-physical-point geometry accepted')
+    geometry_receipt=safe_route_open_native({'hover':{'cursor_to_hover_dx':0,'cursor_to_hover_dy':8,
+        'global_cursor_x':200,'global_cursor_y':67,'private':'not geometry'}})
+    assert geometry_receipt=={'hover':{'cursor_to_hover_dx':0,'cursor_to_hover_dy':8}}
+    assert safe_route_open_native({'hover':{'cursor_to_hover_dx':16385,'cursor_to_hover_dy':True}})=={'hover':{}}
     facts=tooltip_observation_facts(dict(complete=True,visual_scan_complete=True,nonowned_cover=False,
         mapped_owned_tooltips=[dict(role='ownedApp',window_type='tooltip',mapped=True,covers_expected=True)]))
     assert facts['mapped'] is True and facts['covering'] is True and facts['foreign'] is False
