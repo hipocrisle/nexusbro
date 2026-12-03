@@ -263,7 +263,69 @@ def search_page_pixel(client,device):
     return (round(origin['x']+point['x']*point['k']),round(origin['y']+point['y']*point['k']))
 
 
-def native_window_controls(client,device):
+# Read-only observation of the ACTUAL document events and chrome IPC. Never
+# dispatch events, prevent input, call chrome actions, or replace IPC results.
+HEADER_INPUT_OBSERVER=r'''(()=>{
+const internal=window.__TAURI_INTERNALS__;if(typeof internal?.invoke!=="function")return false;
+const previous=window.__nativeHeaderInputObserver;if(previous?.stop)previous.stop();
+const original=internal.invoke,started=performance.now(),events=[],ipc=[];
+const types=['mousedown','mouseup','click','dblclick'];
+const commands=new Set(['plugin:window|minimize','plugin:window|maximize','plugin:window|unmaximize','plugin:window|toggle_maximize','plugin:window|internal_toggle_maximize','plugin:window|close','plugin:window|start_dragging','plugin:window|start_resize_dragging']);
+let live=true;
+const attribute=value=>value===null||value===''||value==='true'||value==='false'?value:'other';
+const region=document.querySelector('.window-drag-space');
+const regionFact={drag_region_present:!!region?.hasAttribute('data-tauri-drag-region'),drag_region_value:attribute(region?.getAttribute('data-tauri-drag-region')??null)};
+const ms=()=>Math.min(60000,Math.max(0,Math.round(performance.now()-started)));
+const action=(command,phase)=>{if(live&&ipc.length<64)ipc.push({command,phase,ms:ms()});};
+function wrapped(command){
+ if(commands.has(command))action(command,'request');
+ const result=Reflect.apply(original,this,arguments);
+ if(commands.has(command))try{result?.then(()=>action(command,'resolved'),()=>action(command,'rejected'));}catch{}
+ return result;
+}
+const capture=event=>{
+ if(!live||events.length>=64)return;
+ const target=event.target instanceof Element?event.target:null;
+ const target_class=target?.classList.contains('window-drag-space')?'window-drag-space':target?.closest('.window-controls button')?'window-control-button':target?.closest('.window-controls')?'window-controls':target?.closest('.window-resize-edges')?'window-resize-edges':'other';
+ const row={type:event.type,trusted:event.isTrusted===true,detail:Math.max(0,Math.min(8,Math.floor(event.detail||0))),ms:ms(),target_class,drag_region:!!target?.hasAttribute('data-tauri-drag-region'),drag_region_value:attribute(target?.getAttribute('data-tauri-drag-region')??null),default_prevented:event.defaultPrevented===true};
+ events.push(row);queueMicrotask(()=>{row.default_prevented=event.defaultPrevented===true;});
+};
+internal.invoke=wrapped;
+for(const type of types)window.addEventListener(type,capture,{capture:true,passive:true});
+window.__nativeHeaderInputObserver={stop:()=>{
+ live=false;for(const type of types)window.removeEventListener(type,capture,true);
+ const restored=internal.invoke===wrapped;if(restored)internal.invoke=original;
+ return {available:true,wrapper_restored:restored,...regionFact,events,ipc};
+}};
+return true;
+})()'''
+
+
+def safe_header_input_observation(value):
+    """Fixed enums/booleans/relative time only; discard arguments/text/positions."""
+    if not isinstance(value,dict):return {'available':False}
+    result={'available':value.get('available') is True,'wrapper_restored':value.get('wrapper_restored') is True,
+            'events':[],'ipc':[],'drag_region_present':value.get('drag_region_present') is True,
+            'drag_region_value':value.get('drag_region_value') if value.get('drag_region_value') in (None,'','true','false') else 'other'}
+    types={'mousedown','mouseup','click','dblclick'}
+    classes={'window-drag-space','window-control-button','window-controls','window-resize-edges','other'}
+    commands={'plugin:window|'+name for name in ('minimize','maximize','unmaximize','toggle_maximize',
+        'internal_toggle_maximize','close','start_dragging','start_resize_dragging')}
+    for row in value.get('events',[])[:64]:
+        if not isinstance(row,dict) or row.get('type') not in types or row.get('target_class') not in classes:continue
+        if type(row.get('detail')) is not int or not 0<=row['detail']<=8:continue
+        if type(row.get('ms')) is not int or not 0<=row['ms']<=60000:continue
+        result['events'].append({key:row[key] for key in ('type','detail','ms','target_class')})
+        result['events'][-1].update({key:row.get(key) is True for key in ('trusted','drag_region','default_prevented')})
+        result['events'][-1]['drag_region_value']=row.get('drag_region_value') if row.get('drag_region_value') in (None,'','true','false') else 'other'
+    for row in value.get('ipc',[])[:64]:
+        if not isinstance(row,dict) or row.get('command') not in commands or row.get('phase') not in {'request','resolved','rejected'}:continue
+        if type(row.get('ms')) is not int or not 0<=row['ms']<=60000:continue
+        result['ipc'].append({key:row[key] for key in ('command','phase','ms')})
+    return result
+
+
+def native_window_controls(client,device,report=None):
     """One actual maximize/restore button pair and two real header double-clicks."""
     label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
     require(label=='main','Window-control fixture must target its actual main shell')
@@ -288,12 +350,29 @@ def native_window_controls(client,device):
         else:
             subprocess.run(['xdotool','mousemove',str(x),str(y),'click','--clearmodifiers','--repeat','2','--delay','120','1'],
                            env={**os.environ,'DISPLAY':device.display},check=True,timeout=5)
-    double_click_drag()
-    wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is True,
-             'Physical header double-click did not maximize the actual window',10)
-    double_click_drag()
-    wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is False,
-             'Physical header double-click did not restore the actual window',10)
+    observation={'available':False,'installation_observed':False}
+    try:
+        observation['installation_observed']=client.js(HEADER_INPUT_OBSERVER) is True
+    except Exception as error:
+        observation['install_error_type']=type(error).__name__
+    try:
+        double_click_drag()
+        wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is True,
+                 'Physical header double-click did not maximize the actual window',10)
+        double_click_drag()
+        wait_for(lambda:call(client,'plugin:window|is_maximized',label=label) is False,
+                 'Physical header double-click did not restore the actual window',10)
+    finally:
+        try:
+            captured=safe_header_input_observation(client.js('window.__nativeHeaderInputObserver?.stop()'))
+            captured['installation_observed']=observation['installation_observed']
+            observation=captured
+        except Exception as error:
+            observation['capture_error_type']=type(error).__name__
+        if report is not None:report['native_header_input_observation']=observation
+        # A failed observation never replaces the actual maximize assertion.
+        try:print('NEXUSBRO_HEADER_INPUT_OBSERVATION '+json.dumps(observation),flush=True)
+        except OSError:pass
     return {'physical_maximize_button':True,'physical_restore_button':True,
             'physical_header_double_click_maximize':True,'physical_header_double_click_restore':True}
 
@@ -523,7 +602,7 @@ def run(args):
                     'Window-state migration did not consume the real legacy geometry')
             report['legacy_window_state']['actual_restored_size']=actual_size
             report['checks'].append('legacy_decorated_true_restores_geometry_without_system_title_bar')
-        report['native_window_controls']=native_window_controls(client,device)
+        report['native_window_controls']=native_window_controls(client,device,report)
         report['checks'].append('physical_native_window_buttons_and_header_double_click_maximize_restore')
         pixel=search_page_pixel(client,device)
         snapshot=call(client,'tab_search_snapshot')
