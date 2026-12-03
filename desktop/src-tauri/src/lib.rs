@@ -1548,7 +1548,7 @@ pub fn run() {
                 return true;
             }
             if browser_lock::locked_global() && !matches!(command,
-                "plugin:window|minimize" | "plugin:window|toggle_maximize" | "plugin:window|close" |
+                "plugin:window|minimize" | "plugin:window|toggle_maximize" | "plugin:window|internal_toggle_maximize" | "plugin:window|close" |
                 "plugin:window|start_dragging" | "plugin:window|start_resize_dragging" |
                 "app_restart" | "browser_lock_status" | "browser_lock" | "browser_unlock" |
                 "browser_vault_backups" | "browser_vault_reset" | "browser_vault_restore")
