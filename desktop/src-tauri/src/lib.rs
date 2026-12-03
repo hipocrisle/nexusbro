@@ -1134,7 +1134,9 @@ fn shell_focus_selected(s:&Sostoyanie,label:&str)->Result<Option<(shell_focus_ha
     let Some(channel)=v.kanal.clone().filter(|_|v.proc.is_some())else{return Ok(None)};
     let session=if let Some((engine,ref session))=view {
         if engine!=v.zapusk_id{return Err("Движок окна уже изменился".into());}session.as_ref()
-    }else{v.obychnye.as_ref()}.ok_or("Сессия ещё запускается")?;
+    }else{v.obychnye.as_ref()};
+    // A starting engine has not created a selected native browser to release.
+    let Some(session)=session else{return Ok(None)};
     let tab=session.vkladki.iter().find(|t|t.id==session.aktivnaya).ok_or("Вкладка уже закрыта")?;
     if tab.otlozhena||tab.browser_id==0{return Ok(None);}
     Ok(Some((shell_focus_handoff::Identity{super_id:id,engine:v.zapusk_id,label:if label=="main"{String::new()}else{label.into()},tab:tab.id,browser:tab.browser_id},channel)))
