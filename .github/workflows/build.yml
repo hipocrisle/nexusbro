@@ -1279,6 +1279,46 @@ jobs:
           path: .dev-check/package
           run-id: ${{ inputs.runtime_build }}
           github-token: ${{ github.token }}
+      - name: Extract exact Windows package for early native acceptance
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem .dev-check/package -Recurse -Filter *.exe)
+          if ($installers.Count -ne 1) { throw "Expected exactly one accepted Windows installer" }
+          7z x -y $installers[0].FullName "-o.dev-check/installed"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install Pillow pyautogui pywinauto psutil websocket-client cryptography
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch controlled media for exact Windows package acceptance
+        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        uses: actions/download-artifact@v4
+        with:
+          name: youtube-controlled-media
+          path: .dev-check/youtube-media-fixture
+          run-id: ${{ inputs.runtime_build }}
+          github-token: ${{ github.token }}
+      - name: Native browser essentials of the same Windows installer
+        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          python tests/gui/browser_essentials_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/browser-essentials
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native Windows prepare-update drains engines before runtime
+        if: ${{ always() && !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          NEXUSBRO_TEST_COLD_CEF: '1'
+        run: |
+          python tests/gui/app_shutdown_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/app-shutdown --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve exact Windows prepare-update acceptance
+        if: always() && !inputs.runtime_memory_only && !inputs.runtime_baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-shutdown-native-windows-reuse
+          path: .dev-check/app-shutdown/result.json
+          retention-days: 14
       - name: Extract installer and check actual Windows screen
         shell: pwsh
         run: |
@@ -1303,14 +1343,6 @@ jobs:
           path: .dev-check/windows-render/results.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Fetch controlled media for exact Windows package acceptance
-        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
-        uses: actions/download-artifact@v4
-        with:
-          name: youtube-controlled-media
-          path: .dev-check/youtube-media-fixture
-          run-id: ${{ inputs.runtime_build }}
-          github-token: ${{ github.token }}
       - name: Native Windows media playback lock and normal exit
         if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
         timeout-minutes: 10
@@ -1419,13 +1451,6 @@ jobs:
             .dev-check/windows-memory/data/profili/*/cef*.log
             .dev-check/windows-memory/data/profili/*/obychnye.json
           retention-days: 14
-      - name: Native browser essentials of the same Windows installer
-        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
-        timeout-minutes: 6
-        shell: pwsh
-        run: |
-          python tests/gui/browser_essentials_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/browser-essentials
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always() && !inputs.runtime_memory_only && !inputs.runtime_baseline
         with:
@@ -1622,6 +1647,10 @@ jobs:
           path: .dev-check/youtube-media-fixture
           run-id: ${{ steps.producer_request.outputs.run }}
           github-token: ${{ github.token }}
+      - name: Native browser essentials from exact existing binary
+        if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
+        timeout-minutes: 8
+        run: python3 tests/gui/browser_essentials_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/browser-essentials
       - name: Verify native media and normal owned exit with typed diagnostics
         if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
         timeout-minutes: 8
@@ -1687,7 +1716,7 @@ jobs:
           path: .dev-check/native-memory-diagnostic/results.json
           retention-days: 14
       - name: Native per-tab routes, isolated profiles and trusted HTTPS
-        if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
+        if: ${{ always() && !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
         timeout-minutes: 10
         env:
           ROUTE_CORE_ONLY: ${{ steps.producer_request.outputs.core_only }}
@@ -1748,11 +1777,10 @@ jobs:
             .dev-check/security-native/*/*.log
           retention-days: 14
 
-      - name: Native browser essentials from exact existing binary
+      - name: Native recovery sync and backup from exact existing binary
         if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
         run: |
           BIN=.dev-check/native-binary/nexusbro
-          python3 tests/gui/browser_essentials_native.py --exe "$BIN" --cef .dev-check/cef --out .dev-check/browser-essentials
           python3 tests/gui/session_recovery.py --exe "$BIN" --cef .dev-check/cef --out .dev-check/session-recovery-native
           python3 tests/gui/sync_history_native.py --exe "$BIN" --cef .dev-check/cef --out .dev-check/sync-history-native
           python3 tests/gui/backup_native.py --exe "$BIN" --cef .dev-check/cef --out .dev-check/backup-native
