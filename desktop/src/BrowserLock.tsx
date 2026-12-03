@@ -3,6 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {shortcutKey} from './shortcuts';
 import Vybor from './Vybor';
+import WindowControls from './WindowControls';
 import './BrowserLock.css';
 
 type VaultBackup={id:string;created:number};
@@ -60,7 +61,7 @@ export default function BrowserGuard({children}:{children:ReactNode}){
   finally{unlocking.current=false;if(alive.current)setBusy(false);}
  }
  function copyLabel(copy:VaultBackup,index:number){const date=new Date(copy.created<1e12?copy.created*1000:copy.created);return `${Number.isNaN(date.getTime())?'Дата неизвестна':date.toLocaleString('ru-RU')} · копия ${index+1}`;}
- if(!status||status.locked)return <main className="browser-lock-screen" aria-label="Браузер заблокирован">
+ if(!status||status.locked)return <><div className="locked-window-header"><WindowControls/></div><main className="browser-lock-screen" aria-label="Браузер заблокирован">
   <section className={"browser-lock-card"+(mode!=='unlock'?' browser-lock-recovery':'')}>
    <img className="browser-lock-icon" src="/nexusbro.png" alt=""/>
    <h1>NexusBro</h1>
@@ -86,6 +87,6 @@ export default function BrowserGuard({children}:{children:ReactNode}){
     </>:<div className="browser-lock-actions"><button className="browser-lock-secondary" type="button" disabled={busy} onClick={()=>changeMode('unlock')}>Назад</button>{mode==='reset'?<button className="browser-lock-secondary" type="button" disabled={busy} onClick={()=>changeMode('restore')}>Восстановить из копии</button>:<button className="browser-lock-secondary" type="button" disabled={busy} onClick={()=>void loadBackups()}>Обновить список копий</button>}</div>}
    </>}
   </section>
- </main>;
+ </main></>;
  return <>{children}{hint&&<aside className="browser-lock-hint" role="status"><span>{hint}</span><button type="button" onClick={()=>{setHint('');window.dispatchEvent(new Event('nexusbro-security'));}}>Настроить защиту</button><button type="button" aria-label="Закрыть подсказку блокировки" onClick={()=>setHint('')}>×</button></aside>}</>;
 }

@@ -228,6 +228,7 @@ jobs:
           python3 tests/super_sidebar_029.py
           python3 tests/tab_search_dropdown_frontend.py
           python3 tests/window_header_frontend.py
+          python3 tests/locked_window_header_frontend.py
           python3 tests/browser_ui_0213.py
           python3 tests/address_selection.py
           git fetch --no-tags --depth=1 origin 097a6595440609f1a060bd5a9de2d6c51d40bfe6
@@ -761,6 +762,7 @@ jobs:
           python3 tests/super_sidebar_029.py
           python3 tests/tab_search_dropdown_frontend.py
           python3 tests/window_header_frontend.py
+          python3 tests/locked_window_header_frontend.py
           python3 tests/browser_ui_0213.py
           python3 tests/address_selection.py
           git fetch --no-tags --depth=1 origin 097a6595440609f1a060bd5a9de2d6c51d40bfe6

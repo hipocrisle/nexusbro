@@ -1,4 +1,4 @@
-import {claimModal,settleModal,renderedModal,restoreModalContent} from "./modalGate";
+import {claimModal,settleModal,renderedModal,restoreModalContent,modalIsBusy} from "./modalGate";
 import BackupDialog from "./BackupDialog";
 import BrowserTasks from "./BrowserTasks";
 import {editableTarget} from "./addressSelection";
@@ -66,7 +66,7 @@ export default function App() {
 
   useEffect(()=>{const open=()=>{void openGlobalModal("backup",()=>setBackupOpen(true));};window.addEventListener("nexusbro-backup",open);return()=>window.removeEventListener("nexusbro-backup",open);},[]);
   useEffect(()=>{const open=()=>{void openGlobalModal("tasks",()=>setTasksOpen(true));};const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||!e.shiftKey||e.key!=="Escape")return;e.preventDefault();open();};window.addEventListener("nexusbro-tasks",open);document.addEventListener("keydown",key);return()=>{window.removeEventListener("nexusbro-tasks",open);document.removeEventListener("keydown",key);};},[]);
-  useEffect(()=>{const open=()=>{const anchor=document.querySelector(".tab-search-toggle")?.getBoundingClientRect();if(anchor)void openTabSearchPanel(anchor).catch(e=>setOshibka(String(e)));};const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.altKey||!(e.ctrlKey||e.metaKey)||!e.shiftKey||shortcutKey(e)!=="a")return;e.preventDefault();open();};window.addEventListener("nexusbro-tab-search",open);document.addEventListener("keydown",key);return()=>{window.removeEventListener("nexusbro-tab-search",open);document.removeEventListener("keydown",key);};},[]);
+  useEffect(()=>{const open=()=>{if(modalIsBusy())return;const anchor=document.querySelector(".tab-search-toggle")?.getBoundingClientRect();if(anchor)void openTabSearchPanel(anchor).catch(e=>setOshibka(String(e)));};const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.altKey||!(e.ctrlKey||e.metaKey)||!e.shiftKey||shortcutKey(e)!=="a")return;e.preventDefault();open();};window.addEventListener("nexusbro-tab-search",open);document.addEventListener("keydown",key);return()=>{window.removeEventListener("nexusbro-tab-search",open);document.removeEventListener("keydown",key);};},[]);
   const cloud=useSuperCloud(securityOpen);
   const [cloudSaved,setCloudSaved]=useState<Nastrojki[]>([]);
   useEffect(()=>{const open=()=>{void openGlobalModal("security",()=>setSecurityOpen(true),".nastrojki-okno");};window.addEventListener("nexusbro-security",open);return()=>window.removeEventListener("nexusbro-security",open);},[]);

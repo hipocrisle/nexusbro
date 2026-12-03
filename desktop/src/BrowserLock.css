@@ -27,3 +27,8 @@
 .browser-lock-card .browser-lock-danger{background:#bd5d5d;color:#fff}
 .browser-lock-card .vybor>button{margin:0;background:var(--fon,#11131a);color:var(--tekst,#e6e9f2);border:1px solid var(--kraj,#272c3a);font-weight:400}
 body:has(.browser-lock-screen)>.vybor-popup{z-index:10010}
+
+.locked-window-header{position:fixed;left:0;right:0;top:0;height:40px;display:flex;background:var(--fon2,#171a24);color:var(--tekst,#e6e9f2);z-index:10001}
+.browser-lock-screen{padding-top:64px;scroll-padding-top:48px}
+.browser-lock-card{margin:auto}
+.locked-window-header .window-controls{margin-right:0}
