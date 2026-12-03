@@ -291,6 +291,7 @@ const capture=event=>{
  events.push(row);queueMicrotask(()=>{row.default_prevented=event.defaultPrevented===true;});
 };
 internal.invoke=wrapped;
+const ipc_observation_available=internal.invoke===wrapped;
 for(const type of types)window.addEventListener(type,capture,{capture:true,passive:true});
 window.__nativeHeaderInputObserver={stop:()=>{
  live=false;for(const type of types)window.removeEventListener(type,capture,true);
@@ -305,6 +306,7 @@ def safe_header_input_observation(value):
     """Fixed enums/booleans/relative time only; discard arguments/text/positions."""
     if not isinstance(value,dict):return {'available':False}
     result={'available':value.get('available') is True,'wrapper_restored':value.get('wrapper_restored') is True,
+            'ipc_observation_available':value.get('ipc_observation_available') is True,
             'events':[],'ipc':[],'drag_region_present':value.get('drag_region_present') is True,
             'drag_region_value':value.get('drag_region_value') if value.get('drag_region_value') in (None,'','true','false') else 'other'}
     types={'mousedown','mouseup','click','dblclick'}
@@ -373,8 +375,31 @@ def native_window_controls(client,device,report=None):
         # A failed observation never replaces the actual maximize assertion.
         try:print('NEXUSBRO_HEADER_INPUT_OBSERVATION '+json.dumps(observation),flush=True)
         except OSError:pass
+    # Verify a real drag as well: preserving double-click must not disable moving.
+    painted(client)
+    point=client.js('(()=>{const e=document.querySelector(".window-drag-space"),r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,k:devicePixelRatio||1}})()')
+    origin=call(client,'plugin:window|inner_position',label=label)
+    before=call(client,'plugin:window|outer_position',label=label)
+    x=round(origin['x']+point['x']*point['k']);y=round(origin['y']+point['y']*point['k'])
+    if sys.platform=='win32':
+        import pyautogui
+        pyautogui.moveTo(x,y);pyautogui.mouseDown(button='left')
+        try:
+            pyautogui.moveRel(8,8,duration=.1);time.sleep(.2)
+            pyautogui.moveRel(24,16,duration=.2)
+        finally:pyautogui.mouseUp(button='left')
+    else:
+        subprocess.run(['xdotool','mousemove',str(x),str(y),'mousedown','1',
+                        'mousemove_relative','--','8','8','sleep','0.2',
+                        'mousemove_relative','--','24','16','mouseup','1'],
+                       env={**os.environ,'DISPLAY':device.display},check=True,timeout=5)
+    def moved():
+        after=call(client,'plugin:window|outer_position',label=label)
+        return abs(after['x']-before['x'])>=8 or abs(after['y']-before['y'])>=8
+    wait_for(moved,'Physical header drag did not move the actual window',10)
     return {'physical_maximize_button':True,'physical_restore_button':True,
-            'physical_header_double_click_maximize':True,'physical_header_double_click_restore':True}
+            'physical_header_double_click_maximize':True,'physical_header_double_click_restore':True,
+            'physical_header_drag_moves_window':True}
 
 
 def seed_legacy_window_state(device,report):
