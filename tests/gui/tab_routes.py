@@ -94,12 +94,80 @@ class WindowsClient(Client):
             return reply.get('result', {}).get('result', {}).get('value')
 
     def mouse(self, x, y, button=1):
+        import ctypes
+        from ctypes import wintypes
         import pyautogui
         label = self.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
         origin = self.command('plugin:window|inner_position', label=label)
         scale = self.js('devicePixelRatio||1')
-        pyautogui.click(round(origin['x'] + x * scale), round(origin['y'] + y * scale),
-                        button={1: 'left', 2: 'middle', 3: 'right'}[button])
+        point=(round(origin['x'] + x * scale),round(origin['y'] + y * scale))
+        diagnostic={'window_role':'main' if label=='main' else 'browser' if label.startswith('browser-') else 'menu' if label.startswith('menu-') else 'other',
+                    'css_point':[round(x,3),round(y,3)],'device_pixel_ratio':scale,
+                    'ipc_client_origin':[origin['x'],origin['y']],'requested_screen_point':list(point)}
+        user=ctypes.WinDLL('user32',use_last_error=True)
+        try:
+            # Read-only native geometry; the physical click below intentionally
+            # keeps the original transform until a real trace proves it wrong.
+            title=self.command('plugin:window|title',label=label)
+            user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+            user.GetWindowTextW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+            user.GetClassNameW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+            user.IsWindowVisible.argtypes=[wintypes.HWND]
+            callback=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+            user.EnumWindows.argtypes=[callback,wintypes.LPARAM]
+            matches=[]
+            def collect(hwnd,_parameter):
+                if not user.IsWindowVisible(hwnd):return True
+                text=ctypes.create_unicode_buffer(256);user.GetWindowTextW(hwnd,text,len(text))
+                if text.value!=title:return True
+                pid=wintypes.DWORD();user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+                try:
+                    process=psutil.Process(pid.value)
+                    if pathlib.Path(process.exe()).name.lower()!='nexusbro.exe':return True
+                    args=process.cmdline()
+                    if '--nb-dvizhok' in args or any(arg.startswith('--type=') for arg in args):return True
+                    matches.append((int(hwnd),pid.value,process.create_time()))
+                except (psutil.NoSuchProcess,psutil.AccessDenied):pass
+                return len(matches)<16
+            user.EnumWindows(callback(collect),0)
+            diagnostic['native_owner_matches']=len(matches)
+            user.GetAncestor.argtypes=[wintypes.HWND,wintypes.UINT];user.GetAncestor.restype=wintypes.HWND
+            user.GetForegroundWindow.restype=wintypes.HWND
+            user.WindowFromPoint.argtypes=[wintypes.POINT];user.WindowFromPoint.restype=wintypes.HWND
+            user.GetCursorPos.argtypes=[ctypes.POINTER(wintypes.POINT)]
+            def hit_receipt():
+                hit=user.WindowFromPoint(wintypes.POINT(*point));root=user.GetAncestor(hit,2) if hit else 0
+                name=ctypes.create_unicode_buffer(128)
+                if hit:user.GetClassNameW(hit,name,len(name))
+                foreground=user.GetForegroundWindow();cursor=wintypes.POINT();have_cursor=user.GetCursorPos(ctypes.byref(cursor))
+                receipt={'hit_handle':int(hit or 0),'hit_root':int(root or 0),'hit_class':name.value[:100],
+                         'foreground':int(foreground or 0),'cursor':list((cursor.x,cursor.y)) if have_cursor else None}
+                if len(matches)==1:
+                    receipt.update(hit_root_is_expected=int(root or 0)==matches[0][0],foreground_is_expected=int(foreground or 0)==matches[0][0])
+                return receipt
+            diagnostic['before_os']=hit_receipt()
+            if len(matches)==1:
+                hwnd,pid,birth=matches[0]
+                user.GetClientRect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+                user.ClientToScreen.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.POINT)]
+                rect=wintypes.RECT();native=wintypes.POINT(0,0)
+                if user.GetClientRect(hwnd,ctypes.byref(rect)) and user.ClientToScreen(hwnd,ctypes.byref(native)):
+                    diagnostic['native_client']={'handle':hwnd,'pid':pid,'birth':birth,
+                        'origin':[native.x,native.y],'size':[rect.right-rect.left,rect.bottom-rect.top],
+                        'ipc_minus_native_origin':[origin['x']-native.x,origin['y']-native.y],
+                        'same_css_point_native_screen':[round(native.x+x*scale),round(native.y+y*scale)],
+                        'pid_birth_rechecked':psutil.Process(pid).create_time()==birth}
+                    if hasattr(user,'GetDpiForWindow'):
+                        user.GetDpiForWindow.argtypes=[wintypes.HWND];user.GetDpiForWindow.restype=wintypes.UINT
+                        diagnostic['native_client']['dpi']=user.GetDpiForWindow(hwnd)
+            diagnostic['dom_at_css_point']=self.js('(()=>{const e=document.elementFromPoint('+json.dumps(x)+','+json.dumps(y)+');return {tag:e?.tagName??null,expected_super:!!e?.closest(".vkladka[data-super-id]"),window_drag:!!e?.closest(".window-drag-space"),window_control:!!e?.closest(".window-controls"),viewport:[innerWidth,innerHeight]}})()')
+        except Exception as error:
+            diagnostic['observation_error_type']=type(error).__name__
+        self.last_mouse_diagnostic=diagnostic
+        pyautogui.click(*point,button={1:'left',2:'middle',3:'right'}[button])
+        try:diagnostic['after_os']=hit_receipt()
+        except Exception as error:diagnostic['after_observation_error_type']=type(error).__name__
+
 
 
 def painted_interaction_point(client, *, offset=(50,30), color=(123,31,162)):
@@ -387,17 +455,39 @@ def switch_super(client, owner, timeout=30):
     deadline = time.monotonic() + timeout
     remaining = lambda: max(.1, deadline - time.monotonic())
     selector = '.vkladka[data-super-id="' + owner + '"]'
-    # IPC pereklyuchit updates native state but an already-running engine does
-    # not emit the shell selection event. Only the actual sidebar click also
-    # runs App's setAktivnaya handler; waiting after raw IPC cannot replace it.
-    click_control(client, selector, remaining())
-    active = '.vkladka.aktivna[data-super-id="' + owner + '"]'
-    js_wait(client, '!!document.querySelector(' + json.dumps(active) + ')'
-            '&&!!document.querySelector(".obychnaya[aria-selected=true]")',
-            'Physical Super switch did not mount the requested shell owner', remaining())
-    wait_for(lambda: call(client, 'aktivnaya', timeout=remaining()) == owner
-             and any(v['id'] == owner and v['zapushchena'] for v in call(client, 'spisok', timeout=remaining())),
-             'Physical Super switch did not start/select its native engine', remaining())
+    observing=sys.platform=='win32'
+    if observing:
+        # Capturing observers record ONLY actual trusted input. They never
+        # dispatch events, prevent input, invoke commands or mutate app state.
+        client.js('(()=>{window.__superInputCleanup?.();const selector='+json.dumps(selector)+';'
+            'const trace=window.__superInputTrace={events:[],before:{document_has_focus:document.hasFocus()}};'
+            'const observe=e=>{if(trace.events.length>=8)return;const expected=document.querySelector(selector);'
+            'const target=e.target instanceof Element?e.target:null;'
+            'trace.events.push({type:e.type,trusted:e.isTrusted,button:e.button,x:Math.round(e.clientX),y:Math.round(e.clientY),'
+            'inside_expected:!!expected&&!!target&&(target===expected||expected.contains(target)),'
+            'target_role:target?.closest(".window-drag-space")?"window_drag":target?.closest(".window-controls")?"window_control":target?.closest(".vkladka[data-super-id]")?"super":target?.closest(".tab-search-toggle")?"tab_search":"other"});};'
+            'document.addEventListener("pointerdown",observe,true);document.addEventListener("click",observe,true);'
+            'window.__superInputCleanup=()=>{document.removeEventListener("pointerdown",observe,true);document.removeEventListener("click",observe,true);};return true;})()')
+    try:
+        # IPC pereklyuchit updates native state but an already-running engine
+        # does not emit the shell selection event. Preserve one actual click.
+        click_control(client, selector, remaining())
+        active = '.vkladka.aktivna[data-super-id="' + owner + '"]'
+        js_wait(client, '!!document.querySelector(' + json.dumps(active) + ')'
+                '&&!!document.querySelector(".obychnaya[aria-selected=true]")',
+                'Physical Super switch did not mount the requested shell owner', remaining())
+        wait_for(lambda: call(client, 'aktivnaya', timeout=remaining()) == owner
+                 and any(v['id'] == owner and v['zapushchena'] for v in call(client, 'spisok', timeout=remaining())),
+                 'Physical Super switch did not start/select its native engine', remaining())
+    finally:
+        if observing:
+            diagnostic={'mouse':getattr(client,'last_mouse_diagnostic',None)}
+            try:
+                diagnostic['input']=client.js('(()=>{window.__superInputCleanup?.();const e=document.querySelector('+json.dumps(selector)+');return {...window.__superInputTrace,after:{document_has_focus:document.hasFocus(),expected_present:!!e,expected_active:!!e?.classList.contains("aktivna"),selected_tabs:document.querySelectorAll(".obychnaya[aria-selected=true]").length}}})()')
+                diagnostic['backend_active_matches']=call(client,'aktivnaya',timeout=2)==owner
+                diagnostic['backend_engine_running']=any(v['id']==owner and v['zapushchena'] for v in call(client,'spisok',timeout=2))
+            except Exception as error:diagnostic['observation_error_type']=type(error).__name__
+            print('NEXUSBRO_SUPER_INPUT_DIAG '+json.dumps(diagnostic,ensure_ascii=True),flush=True)
 
 
 def target_dom(client, owner, identifier, timeout=20, route_button=False):
