@@ -423,7 +423,7 @@ class NativeEvidenceTest(unittest.TestCase):
             all_calls.extend((path.name, *c) for c in calls)
         # Только известные импортёры; новый сайт обязан провалить тест.
         self.assertEqual(set(importers), {'tab_routes.py', 'page_save_native.py',
-                                          'youtube_paired_native.py'})
+                                          'youtube_paired_native.py', 'browser_essentials_native.py'})
         for name, found in importers.items():
             for line, reachable, func in found:
                 # Единственный непокрытый сайт — тело focus_normal_cef;

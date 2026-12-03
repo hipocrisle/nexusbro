@@ -156,10 +156,11 @@ def failure_diagnostics(device,out,report):
 
 def task_native_focus_snapshot(device,client=None):
     """Read-only Linux XRes creator role; does NOT claim exact main ancestry."""
-    if sys.platform=='win32':return {'available':False,'unsupported_platform':True}
+    if sys.platform!='linux':return {'available':False,'unsupported_platform':True}
     native=None
     try:
-        from x11_owned_cef_focus import NativeX11
+        if sys.platform=='linux':
+            from x11_owned_cef_focus import NativeX11
         from resource_soak import kernel_birth
         family={device.app.pid}|{p.pid for p in psutil.Process(device.app.pid).children(recursive=True)}
         require(len(family)<=128,'Owned focus family bound exceeded')
