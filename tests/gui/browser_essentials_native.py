@@ -25,6 +25,7 @@ import websocket
 from client import Client
 from security_native import Device, call, js_wait, painted, require, settings, super_record, wait_for
 from tab_routes import WindowsDevice, WindowsClient, activate_saved, click_control, write_json
+from download_popup_probe import connect_popup
 
 
 def keys(device, *names):
@@ -173,6 +174,9 @@ def connect_window(device,label):
     clients=getattr(device,'essentials_clients',None)
     if clients is None:
         clients={};device.essentials_clients=clients;device.essentials_routes=set()
+    if sys.platform!='win32' and label not in clients:
+        detach_shell_observers(device)
+        clients=device.essentials_clients
     if label in clients:
         require(device.app.poll() is None,'Native application exited before inspector lookup')
         require(clients[label].js('window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label')==label,
@@ -215,6 +219,8 @@ def connect_window(device,label):
             if not isinstance(actual,str) or not actual:
                 candidate.close();continue
             require(actual not in clients,'One shell label advertised multiple inspector routes')
+            if sys.platform!='win32' and actual!=label:
+                candidate.close();continue
             candidate.essentials_endpoint=endpoint_url
             clients[actual]=candidate;device.essentials_routes.add(endpoint_url)
             if actual==label:
@@ -223,6 +229,72 @@ def connect_window(device,label):
             if getattr(candidate,'ws',None): candidate.close()
             else: transport.close()
     return None
+
+
+def detach_shell_observers(device):
+    """Transfer the one WebKit inspector lease before attaching an owned popup."""
+    if sys.platform=='win32':return
+    for observer in list(getattr(device,'essentials_clients',{}).values()):
+        observer.close()
+    device.essentials_clients={};device.essentials_routes=set();device.client=None
+
+
+def native_header(client):
+    fact=client.js('(()=>{const row=document.querySelector(".polosa"),controls=document.querySelector(".window-controls");if(!row||!controls)return null;const r=row.getBoundingClientRect();return {top:r.top,height:r.height,buttons:[...controls.querySelectorAll("button")].map(e=>{const b=e.getBoundingClientRect();return {name:e.getAttribute("aria-label"),visible:b.width>10&&b.height>10&&b.right<=innerWidth+1&&b.top>=0}})}})()')
+    require(fact and abs(fact['top'])<=1 and 28<=fact['height']<=60,
+            'Ordinary tab row is not at the native client top edge')
+    require(len(fact['buttons'])==3 and all(row['visible'] for row in fact['buttons']),
+            'Three custom native window controls are not visible')
+    require({row['name'] for row in fact['buttons']}=={'Свернуть окно','Развернуть или восстановить окно','Закрыть окно'},
+            'Custom native window controls do not expose their real actions')
+    return fact
+
+
+def search_page_pixel(client,device):
+    label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
+    origin=call(client,'plugin:window|inner_position',label=label)
+    point=client.js('(()=>{const r=document.querySelector(".pole").getBoundingClientRect();return {x:r.x+16,y:r.bottom-16,k:devicePixelRatio||1}})()')
+    require(point['y']>600,'Native search fixture is too short for an uncovered page raster sample')
+    return (round(origin['x']+point['x']*point['k']),round(origin['y']+point['y']*point['k']))
+
+
+def attach_search_popup(client,device,pixel):
+    def popup_labels():
+        labels=call(client,'plugin:window|get_all_windows')
+        menus=[label for label in labels if label.startswith('menu-')]
+        return (labels,menus) if menus else None
+    labels,menus=wait_for(popup_labels,'Physical command did not create an owned popup window',10)
+    require(len(menus)==1,'Expected one native search popup, found ambiguous menu ownership')
+    detach_shell_observers(device)
+    # The shared downloads helper covers its main+popup topology (indices0/1).
+    # This fixture also has a recovered secondary window; do not silently miss
+    # the third actual WebKit page. Its exact native label was read above.
+    if sys.platform!='win32' and len(labels)>2:
+        popup=wait_for(lambda:connect_window(device,menus[0]),'Exact owned search inspector unavailable',10)
+    else:
+        popup=connect_popup(device,10)
+    require(call(popup,'popup_menu_data')['view']=='tabs','Owned popup is not the native tab-search view')
+    selector='.tab-search-popup input[aria-label="Найти вкладку или супервкладку"]'
+    js_wait(popup,'!!document.querySelector('+json.dumps(selector)+')',
+            'Physical search command did not open the actual popup input')
+    popup.essentials_label=popup.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
+    painted(popup)
+    from PIL import ImageGrab
+    def raster_ready():
+        rgb=ImageGrab.grab(**({'xdisplay':device.display} if sys.platform!='win32' else {})).convert('RGB').getpixel(pixel)
+        return list(rgb) if max(abs(a-b) for a,b in zip(rgb,(24,85,65)))<=3 else None
+    wait_for(raster_ready,'Native CEF page was hidden or blank beneath tab-search popup',5)
+    return popup
+
+
+def release_search_popup(popup,device):
+    label=popup.essentials_label
+    popup.close()
+    client=wait_for(lambda:connect_window(device,'main'),'Main inspector did not reconnect after popup input',15)
+    device.client=client
+    wait_for(lambda:label not in call(client,'plugin:window|get_all_windows'),
+             'Native search popup did not close after physical input',40)
+    return client
 
 
 def image(device,path):
@@ -294,29 +366,70 @@ def run(args):
         loaded(client,base+'/loaded')
         with count_lock:
             require(counts['/lazy-target']==0 and counts['/sleeping-super']==0,'Cold startup eagerly visited inactive tabs')
-        foreground(client);keys(device,'ctrl','shift','a')
-        search='[role="dialog"][aria-labelledby="tab-search-title"]'
-        js_wait(client,'!!document.querySelector('+json.dumps(search)+')','Physical shell Ctrl+Shift+A did not open search')
+        report['native_header']=native_header(client)
+        pixel=search_page_pixel(client,device)
         snapshot=call(client,'tab_search_snapshot')
         require(any(r['address']==base+'/lazy-target' and r['sleeping'] for r in snapshot),'Lazy tab absent from search')
         require(any(r['super_id']=='essentials-saved' and r['tab_id'] is None for r in snapshot),'Saved Super absent from search')
         require(all(not r['super_id'].startswith('pvt-') and '/private' not in r['address'] for r in snapshot),'Private Super leaked into global search')
-        time.sleep(.3)
+        foreground(client);keys(device,'ctrl','shift','a')
+        popup=attach_search_popup(client,device,pixel)
+        popup_snapshot=call(popup,'popup_tab_search_snapshot')
+        require(any(r['address']==base+'/lazy-target' for r in popup_snapshot),'Actual popup IPC omitted the lazy target')
+        require(all(not r['super_id'].startswith('pvt-') and '/private' not in r['address'] for r in popup_snapshot),'Private Super leaked into actual popup snapshot')
         with count_lock:
             require(counts['/lazy-target']==0 and counts['/sleeping-super']==0,'Search snapshot launched a lazy tab or engine')
-        states=call(client,'spisok')
-        require(not next(r for r in states if r['id']=='essentials-sleeping')['zapushchena'],'Search launched a sleeping Super engine')
-        fill_search(client,'lazy-target')
-        js_wait(client,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Search did not filter exact lazy target')
-        keys(device,'enter');lazy=loaded(client,base+'/lazy-target')
+        fill_search(popup,'lazy-target')
+        js_wait(popup,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Search did not filter exact lazy target')
+        keys(device,'enter');client=release_search_popup(popup,device)
+        lazy=loaded(client,base+'/lazy-target')
         require(lazy['route']=={'kind':'direct'},'Search changed the lazy target route')
-        js_wait(client,'!document.querySelector('+json.dumps(search)+')','Search did not close after activation')
-        report['checks'].append('physical_shell_search_lazy_exact_row_route_no_background_engine_start')
+        require(not next(r for r in call(client,'spisok') if r['id']=='essentials-sleeping')['zapushchena'],'Search launched an unrelated sleeping Super engine')
+        report['checks'].append('physical_shell_owned_popup_search_lazy_exact_row_route_no_background_engine_start')
+        # Two actual native closes prove that a chosen older closed result is
+        # restored, rather than blindly popping the newest closed row.
+        click_control(client,'.obychnaya[data-id="'+str(lazy['id'])+'"] .zakryt-obychnuyu',10)
+        wait_for(lambda:all(t['id']!=lazy['id'] for t in main_rows(client)['vkladki']),'Native target close did not complete',15)
+        call(client,'obychnaya_komanda',id='essentials-main',komanda={'deystvie':'novaya','adres':base+'/closed-other'})
+        other=loaded(client,base+'/closed-other')
+        click_control(client,'.obychnaya[data-id="'+str(other['id'])+'"] .zakryt-obychnuyu',10)
+        wait_for(lambda:all(t['id']!=other['id'] for t in main_rows(client)['vkladki']),'Native newer close did not complete',15)
+        loaded(client,base+'/loaded')
+        closed=call(client,'tab_search_snapshot')
+        require(any(r.get('closed') and r['address']==base+'/lazy-target' for r in closed),'Actual closed target absent from search')
+        require(any(r.get('closed') and r['address']==base+'/closed-other' for r in closed),'Newer closed fixture absent from search')
+        # Open through the actual top-left button as well as the shortcut.
+        click_control(client,'button[aria-label="Поиск по вкладкам"]',10)
+        popup=attach_search_popup(client,device,pixel)
+        fill_search(popup,'lazy-target')
+        closed_group='[role=group][aria-label="Недавно закрытые"]'
+        js_wait(popup,'document.querySelectorAll("#tab-search-results [role=option]").length===1&&!!document.querySelector('+json.dumps(closed_group)+')',
+                'Closed search did not expose the exact older closed row')
+        keys(device,'enter');client=release_search_popup(popup,device)
+        previous_lazy=lazy;lazy=loaded(client,base+'/lazy-target')
+        require(lazy['id']!=previous_lazy['id'] and lazy['route']=={'kind':'direct'},'Closed result did not get a fresh ID with its exact route')
+        require(any(r.get('closed') and r['address']==base+'/closed-other' for r in call(client,'tab_search_snapshot')),
+                'Restoring the older chosen row consumed the newest unrelated closed row')
+        report['checks'].append('physical_top_left_dropdown_restores_exact_older_closed_row_with_original_route')
+        # An explicit cross-Super choice must load only that selected Super.
+        foreground(client);keys(device,'ctrl','shift','a')
+        popup=attach_search_popup(client,device,pixel);fill_search(popup,'sleeping-super')
+        js_wait(popup,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Cross-Super search target was not unique')
+        keys(device,'enter');client=release_search_popup(popup,device)
+        wait_for(lambda:counts['/sleeping-super']>0,'Explicit search did not activate the selected Super',35)
+        chosen=call(client,'obychnye_spisok',id='essentials-sleeping')
+        require(next(t for t in chosen['vkladki'] if t['id']==chosen['aktivnaya'])['adres']==base+'/sleeping-super','Search selected the wrong Super page')
+        activate_saved(client,'essentials-main');loaded(client,base+'/lazy-target')
+        report['checks'].append('owned_dropdown_activates_selected_super_and_preserves_previous_super_tab')
         # A private ordinary tab is visible in its native view, never in global search.
         call(client,'obychnaya_komanda',id='essentials-main',komanda={'deystvie':'novaya_privatnaya','adres':base+'/private-ordinary'})
         wait_for(lambda:any(t.get('privatnaya') and t['adres']==base+'/private-ordinary' and not t['zagruzka'] for t in main_rows(client)['vkladki']),
                  'Actual private ordinary fixture did not load')
         require(all('/private' not in r['address'] for r in call(client,'tab_search_snapshot')),'Private ordinary page leaked into search')
+        private_row=next(t for t in main_rows(client)['vkladki'] if t.get('privatnaya') and t['adres']==base+'/private-ordinary')
+        click_control(client,'.obychnaya[data-id="'+str(private_row['id'])+'"] .zakryt-obychnuyu',10)
+        wait_for(lambda:all(t['id']!=private_row['id'] for t in main_rows(client)['vkladki']),'Private native close did not complete',15)
+        require(all('/private' not in r['address'] for r in call(client,'tab_search_snapshot')),'Closed private page leaked into recently closed search')
         call(client,'obychnaya_komanda',id='essentials-main',komanda={'deystvie':'vybrat','id':lazy['id']})
         loaded(client,base+'/lazy-target')
         # Keyboard event starts in CEF, not a shell input.
@@ -324,10 +437,12 @@ def run(args):
         point=js_wait(client,'(()=>{const e=document.querySelector(".pole");if(!e)return null;const r=e.getBoundingClientRect();return r.width>300&&r.height>200?[r.x+200,r.y+150]:null})()',
                       'Native CEF area unavailable')
         client.mouse(*point);keys(device,'ctrl','shift','a')
-        js_wait(client,'!!document.querySelector('+json.dumps(search)+')','Physical CEF Ctrl+Shift+A did not open search')
-        keys(device,'esc')
-        js_wait(client,'!document.querySelector('+json.dumps(search)+')','Escape did not close CEF-opened search')
-        report['checks'].append('physical_cef_search_shortcut_and_private_ordinary_exclusion')
+        popup=attach_search_popup(client,device,pixel)
+        require(all('/private' not in row['address'] for row in call(popup,'popup_tab_search_snapshot')),'Private open/closed page leaked through actual popup IPC')
+        click_control(popup,'input[aria-label="Найти вкладку или супервкладку"]',10)
+        js_wait(popup,'document.hasFocus()','Actual search popup did not own keyboard focus before Escape',5)
+        keys(device,'esc');client=release_search_popup(popup,device)
+        report['checks'].append('physical_cef_owned_popup_shortcut_escape_and_open_closed_private_exclusion')
         # Select the SECOND row of a cold recovered window via real search.
         # The first row was active on disk and must never make a request.
         def cold_entry():
@@ -340,11 +455,10 @@ def run(args):
                     'Cold recovered window eagerly navigated before search')
         before=main_rows(client)['aktivnaya']
         foreground(client);keys(device,'ctrl','shift','a')
-        js_wait(client,'!!document.querySelector('+json.dumps(search)+')','Search absent for cold secondary target')
-        fill_search(client,'cold-secondary-target')
-        js_wait(client,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Cold-window result was not unique')
-        keys(device,'enter')
-        js_wait(client,'!document.querySelector('+json.dumps(search)+')','Cold-window native selection did not finish',40)
+        popup=attach_search_popup(client,device,pixel)
+        fill_search(popup,'cold-secondary-target')
+        js_wait(popup,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Cold-window result was not unique')
+        keys(device,'enter');client=release_search_popup(popup,device)
         extra_client=wait_for(lambda:connect_window(device,entry['window']),'Recovered secondary inspector unavailable',30)
         def cold_selected():
             session=call(extra_client,'obychnye_spisok',id='essentials-main')
@@ -356,23 +470,28 @@ def run(args):
         with count_lock:
             require(counts['/cold-secondary-target']>0 and counts['/cold-secondary-old']==0,
                     'Cold search loaded the previous active page before its intended target')
+        report['secondary_native_header']=native_header(extra_client)
+        client=wait_for(lambda:connect_window(device,'main'),'Main inspector did not reconnect after secondary verification',15);device.client=client
         require(main_rows(client)['aktivnaya']==before,'Cold secondary search changed main-window selection')
         report['checks'].append('cold_secondary_search_second_row_native_ID_remap_no_previous_active_HTTP')
         # The same extra window is now warm and reuses this one Super engine.
+        extra_client=wait_for(lambda:connect_window(device,entry['window']),'Warm secondary inspector unavailable',15)
         extra=call(extra_client,'obychnye_spisok',id='essentials-main')
         call(extra_client,'obychnaya_komanda',id='essentials-main',komanda={'deystvie':'pereyti','id':extra['aktivnaya'],'adres':base+'/window-target'})
+        client=wait_for(lambda:connect_window(device,'main'),'Main inspector did not reconnect for cross-window search',15);device.client=client
         wait_for(lambda:any(r['window']==entry['window'] and r['address']==base+'/window-target' for r in call(client,'tab_search_snapshot')),
                  'Actual extra-window navigation absent from global search')
         foreground(client);keys(device,'ctrl','shift','a')
-        js_wait(client,'!!document.querySelector('+json.dumps(search)+')','Main search absent for cross-window target')
-        fill_search(client,'window-target')
-        js_wait(client,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Cross-window result was not unique')
-        keys(device,'enter')
-        js_wait(client,'!document.querySelector('+json.dumps(search)+')','Cross-window activation did not finish')
-        require(call(extra_client,'plugin:window|is_focused',label=entry['window']),'Search did not focus the actual target window')
+        popup=attach_search_popup(client,device,pixel)
+        fill_search(popup,'window-target')
+        js_wait(popup,'document.querySelectorAll("#tab-search-results [role=option]").length===1','Cross-window result was not unique')
+        keys(device,'enter');client=release_search_popup(popup,device)
         require(main_rows(client)['aktivnaya']==before,'Cross-window search selected a different main-window tab')
+        extra_client=wait_for(lambda:connect_window(device,entry['window']),'Activated secondary inspector unavailable',15)
+        require(call(extra_client,'plugin:window|is_focused',label=entry['window']),'Search did not focus the actual target window')
         extra=call(extra_client,'obychnye_spisok',id='essentials-main')
         require(next(t for t in extra['vkladki'] if t['id']==extra['aktivnaya'])['adres']==base+'/window-target','Wrong extra-window tab activated')
+        client=wait_for(lambda:connect_window(device,'main'),'Main inspector did not reconnect for remaining essentials',15);device.client=client
         report['checks'].append('search_targets_actual_other_window_without_changing_main_selection')
         report['coverage']['search']='passed'
         # This scenario requires CEF keyboard focus, not an address-input focus.
