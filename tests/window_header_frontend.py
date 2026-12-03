@@ -65,12 +65,10 @@ return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-spa
                     else:
                         expect(page.locator('.footer-brand')).to_be_visible()
                         expect(page.locator('.footer-brand')).to_contain_text('NexusBro')
-                    # Tauri injects the native drag/double-click handler in the
-                    # real app. This browser fixture does NOT inject that code:
-                    # verify its declarative region and absence of duplicate
-                    # React IPC, never claim actual OS dragging/maximize here.
-                    expect(page.locator('.window-drag-space[data-tauri-drag-region]')).to_have_count(1)
-                    assert page.locator('[data-tauri-drag-region]').count() == 1
+                    # React owns the stationary double-click. A declarative
+                    # Tauri region would start a native grab on the FIRST press
+                    # and can consume the second Linux click before React sees it.
+                    assert page.locator('[data-tauri-drag-region]').count() == 0
                     page.evaluate('window.__args=[]')
                     for label, command in [('Свернуть окно', 'plugin:window|minimize'),
                                            ('Развернуть или восстановить окно', 'plugin:window|toggle_maximize'),
@@ -79,11 +77,29 @@ return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-spa
                         calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
                         assert calls[-1] == command, calls
                     assert not page.evaluate("__args.some(c=>c.cmd==='fokus_obolochke')"), 'Window controls stole native focus through App capture'
+                    drag = page.locator('.window-drag-space')
+                    box = drag.bounding_box()
+                    cx, cy = box['x'] + box['width']/2, box['y'] + box['height']/2
                     page.evaluate('window.__args=[]')
-                    page.locator('.window-drag-space').click()
-                    page.locator('.window-drag-space').dblclick()
+                    drag.click()
+                    page.mouse.move(cx+8, cy)
                     calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
-                    assert calls == [], 'Duplicate React drag/maximize handler remains: '+str(calls)
+                    assert calls == [], 'Stationary click or released pointer started native drag: '+str(calls)
+                    page.evaluate('window.__args=[]')
+                    drag.dblclick()
+                    calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
+                    assert calls == ['plugin:window|toggle_maximize'], 'Stationary double-click must maximize once without dragging: '+str(calls)
+                    page.evaluate('window.__args=[]')
+                    page.mouse.move(cx, cy)
+                    page.mouse.down(button='left')
+                    page.mouse.move(cx+3, cy)
+                    calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
+                    assert calls == [], 'Below-threshold pointer movement started native drag: '+str(calls)
+                    page.mouse.move(cx+4, cy)
+                    page.mouse.move(cx+8, cy)
+                    page.mouse.up(button='left')
+                    calls = page.evaluate("__args.filter(c=>c.cmd.startsWith('plugin:window|')).map(c=>c.cmd)")
+                    assert calls == ['plugin:window|start_dragging'], 'Threshold gesture must start exactly one native drag: '+str(calls)
                     assert not page.evaluate("__args.some(c=>c.cmd==='fokus_obolochke')"), 'Drag region stole native focus through App capture'
                     page.evaluate('''() => {
 const tabs=Array.from({length:7},(_,i)=>({id:i+1,adres:'about:blank',zagolovok:'Tab number '+(i+1),zakreplena:false,otlozhena:false}));
@@ -103,8 +119,9 @@ __callbacks[__events['obychnye-izmenilis']]({event:'obychnye-izmenilis',id:1,pay
             browser.close()
         print(json.dumps({'frontend_only': True, 'sizes': 2, 'expanded_and_collapsed': True,
                           'thirty_tab_container_does_not_cover_window_controls': True, 'top_row_40px': True,
-                          'window_control_commands': True, 'declarative_native_drag_region': True,
-                          'no_duplicate_react_drag_or_maximize_handlers': True,
+                          'window_control_commands': True, 'stationary_double_click_one_maximize_no_drag': True,
+                          'drag_only_at_four_pixel_threshold_once': True,
+                          'pointer_release_clears_drag_intent': True,
                           'geometry': facts}, ensure_ascii=False))
     finally:
         server.shutdown()
