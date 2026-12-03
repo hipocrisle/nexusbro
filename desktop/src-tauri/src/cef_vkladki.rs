@@ -1100,6 +1100,8 @@ impl Rabota {
         let mut fokus = false;
         let mut fokus_klaviatury = false;
         let mut fokus_posle_devtools=false;
+        // Scoped to this batch/view; release only after its normal focus work.
+        let mut shell_focus_release = None;
         let mut handled_events = 0;
         for sobytie in incoming {
             handled_events += 1;
@@ -1464,6 +1466,12 @@ impl Rabota {
                 }
                 Sobytie::RouteRefused(id,identity)=>{
                     if route_attempts.get(&id).is_some_and(|a|a.expected==identity){let a=route_attempts.remove(&id).unwrap();if let Some(tab)=s.vkladki.iter_mut().find(|v|v.id==id){tab.route_pending=false;tab.route_error=Some("Страница удерживает несохранённые данные".into());route_result(tx,id,a.generation,a.expected,tab.route_error.as_deref());izmeneno=true;}}continue;
+                }
+                Sobytie::Komanda(Komanda::ShellFocusRelease{request,label:owner,tab,browser,deadline_ms})=>{
+                    // Retain every request for a truthful ACK, with a fixed bound.
+                    let pending = shell_focus_release.get_or_insert_with(Vec::new);
+                    if pending.len()<16 { pending.push((request,owner,tab,browser,deadline_ms)); }
+                    continue;
                 }
                 Sobytie::Komanda(Komanda::OknoKomanda{label:target,komanda})=>{if let Some(extra)=extras.get(&target){let _=extra.tx.send(Sobytie::Komanda(*komanda));}continue;}
                 Sobytie::Komanda(Komanda::OknoZakryt{label:target})=>{
@@ -2099,6 +2107,21 @@ impl Rabota {
         {
             if let Some(h) = brauzery.get(&s.aktivnaya).filter(|_|!s.vkladki.iter().any(|v|v.id==s.aktivnaya&&v.memory_pending)).and_then(|b| b.host()) {
                 h.set_focus(1);
+            }
+        }
+        if let Some(requests)=shell_focus_release {
+            for (request,owner,tab,browser,deadline_ms) in requests {
+                let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|v|v.as_millis() as u64).unwrap_or(u64::MAX);
+                let matched=owner==*label && s.aktivnaya==tab && !*browser_locked && !*closing
+                    && now<=deadline_ms && brauzery.get(&tab).is_some_and(|b|b.identifier()==browser)
+                    && s.vkladki.iter().any(|v|v.id==tab&&!v.otlozhena&&!v.memory_pending);
+                let host=if matched { brauzery.get(&tab).and_then(|b|b.host()) } else { None };
+                let ok=host.is_some();
+                if let Some(host)=host { host.set_focus(0); }
+                // Synchronous host invocation precedes the flushed ACK. No
+                // normal focus1 work remains below this barrier in this batch.
+                println!("NB-UI {}",serde_json::json!({"tip":"shell-focus-released","request":request,"label":owner,"tab":tab,"browser":browser,"ok":ok}));
+                std::io::stdout().flush()?;
             }
         }
         for tab in &mut s.vkladki{

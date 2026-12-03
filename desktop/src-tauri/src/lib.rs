@@ -17,6 +17,8 @@ mod fon_konteynera;
 mod okna_app;
 mod brauzer;
 mod sessiya;
+#[cfg(target_os="linux")]
+mod shell_focus_handoff;
 mod app_shutdown_protocol;
 mod cef_app_shutdown;
 mod app_shutdown_parent;
@@ -659,6 +661,11 @@ async fn podgotovit_dvizhok(
             // Поздние сообщения завершённого движка не должны менять новый сеанс.
             { let s:State<Sostoyanie>=h_ui.state();
               if !s.vkladki.lock().unwrap().get(&id_ui).is_some_and(|v|v.zapusk_id==zapusk_id){return;} }
+            if data["tip"]=="shell-focus-released"{
+                #[cfg(target_os="linux")]
+                shell_focus_ack(&id_ui,zapusk_id,&data);
+                return;
+            }
             if data["tip"]=="browser-lock"{browser_lock::request_lock(h_ui.clone());return;}
             if app_shutdown_parent::receive(&h_ui,&id_ui,zapusk_id,&data){return;}
             if tab_route_parent::receive(&h_ui,&id_ui,zapusk_id,&data){return;}
@@ -1096,15 +1103,88 @@ async fn perezagruzit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, id: Strin
     Ok(zapustit_vnutri(&app, &s, &id).await)
 }
 
+#[cfg(target_os="linux")]
+type ShellFocusWaiters = shell_focus_handoff::Pending<tokio::sync::oneshot::Sender<bool>>;
+#[cfg(target_os="linux")]
+fn shell_focus_waiters()->&'static Mutex<ShellFocusWaiters> {
+    static WAITERS:std::sync::OnceLock<Mutex<ShellFocusWaiters>>=std::sync::OnceLock::new();
+    WAITERS.get_or_init(||Mutex::new(Default::default()))
+}
+#[cfg(target_os="linux")]
+struct ShellFocusCancel(u64);
+#[cfg(target_os="linux")]
+impl Drop for ShellFocusCancel { fn drop(&mut self) { if let Ok(mut p)=shell_focus_waiters().lock(){p.cancel(self.0);} } }
+#[cfg(target_os="linux")]
+fn shell_focus_selected(s:&Sostoyanie,label:&str)->Result<Option<(shell_focus_handoff::Identity,std::sync::mpsc::SyncSender<sessiya::Komanda>)>,String> {
+    if label!="main" && !label.starts_with("browser-"){return Err("Окно не является оболочкой браузера".into());}
+    if browser_lock::locked_global(){return Ok(None);}
+    if label=="main" && s.dvizhki_skryty.load(std::sync::atomic::Ordering::Acquire){return Ok(None);}
+    let (id,view)=if label=="main" {
+        let Some(id)=s.aktivnaya.lock().map_err(|_|"Список занят")?.clone() else {return Ok(None)};
+        (id,None)
+    }else{
+        let views=s.okna.0.lock().map_err(|_|"Список окон занят")?;
+        let w=views.get(label).ok_or("Окно уже закрыто")?;
+        if w.closing||w.hidden{return Err("Окно уже скрыто".into());}
+        if w.recovery_lazy||w.hwnd.is_none(){return Ok(None);}
+        (w.super_id.clone(),Some((w.engine,w.sessiya.clone())))
+    };
+    let all=s.vkladki.lock().map_err(|_|"Список занят")?;
+    let v=all.get(&id).ok_or("Супер-вкладка уже закрыта")?;
+    let Some(channel)=v.kanal.clone().filter(|_|v.proc.is_some())else{return Ok(None)};
+    let session=if let Some((engine,ref session))=view {
+        if engine!=v.zapusk_id{return Err("Движок окна уже изменился".into());}session.as_ref()
+    }else{v.obychnye.as_ref()}.ok_or("Сессия ещё запускается")?;
+    let tab=session.vkladki.iter().find(|t|t.id==session.aktivnaya).ok_or("Вкладка уже закрыта")?;
+    if tab.otlozhena||tab.browser_id==0{return Ok(None);}
+    Ok(Some((shell_focus_handoff::Identity{super_id:id,engine:v.zapusk_id,label:if label=="main"{String::new()}else{label.into()},tab:tab.id,browser:tab.browser_id},channel)))
+}
+#[cfg(target_os="linux")]
+fn shell_focus_ack(id:&str,engine:u64,data:&serde_json::Value)->bool {
+    if data["tip"]!="shell-focus-released"{return false;}
+    if let (Some(request),Some(label),Some(tab),Some(browser),Some(ok))=(data["request"].as_u64(),data["label"].as_str(),data["tab"].as_u64(),data["browser"].as_i64().and_then(|v|i32::try_from(v).ok()),data["ok"].as_bool()) {
+        let identity=shell_focus_handoff::Identity{super_id:id.into(),engine,label:label.into(),tab,browser};
+        if let Ok(mut waiters)=shell_focus_waiters().lock(){if let Some(sender)=waiters.take(request,&identity){let _=sender.send(ok);}}
+    }
+    true // Never expose internal acknowledgements to frontend listeners.
+}
+#[cfg(target_os="linux")]
+async fn shell_focus_release(window:&tauri::WebviewWindow)->Result<Option<shell_focus_handoff::Identity>,String> {
+    use std::sync::atomic::{AtomicU64,Ordering};
+    static NEXT:AtomicU64=AtomicU64::new(1);
+    let state:State<Sostoyanie>=window.app_handle().state();
+    let Some((identity,channel))=shell_focus_selected(&state,window.label())?else{return Ok(None)};
+    let request=NEXT.fetch_add(1,Ordering::Relaxed);
+    let (sender,receiver)=tokio::sync::oneshot::channel();
+    shell_focus_waiters().lock().map_err(|_|"Передача фокуса занята")?.insert(request,identity.clone(),sender).map_err(|_|"Передача фокуса занята")?;
+    let _cancel=ShellFocusCancel(request);
+    let deadline_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|"Недоступны часы")?.as_millis() as u64+2000;
+    let command=sessiya::Komanda::ShellFocusRelease{request,label:identity.label.clone(),tab:identity.tab,browser:identity.browser,deadline_ms};
+    let command=if identity.label.is_empty(){command}else{sessiya::Komanda::OknoKomanda{label:identity.label.clone(),komanda:Box::new(command)}};
+    channel.try_send(command).map_err(|_|"Движок не принял передачу фокуса")?;
+    let ok=tokio::time::timeout(std::time::Duration::from_secs(2),receiver).await.map_err(|_|"Движок не подтвердил передачу фокуса")?.map_err(|_|"Движок остановлен")?;
+    if !ok{return Err("Вкладка уже изменилась".into());}
+    let current=shell_focus_selected(&state,window.label())?.map(|(owner,_)|owner);
+    if current.as_ref()!=Some(&identity){return Err("Окно уже изменилось".into());}
+    Ok(Some(identity))
+}
+
 #[tauri::command]
 async fn fokus_obolochke(window: tauri::WebviewWindow) -> Result<(),String> {
     #[cfg(target_os = "linux")]
     {
+        let released=shell_focus_release(&window).await?;
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let shell = window.clone();
         window.run_on_main_thread(move || {
             let result = (|| -> Result<(), String> {
                 use gtk::prelude::*;
+                if let Some(expected)=released.as_ref() {
+                    let state:State<Sostoyanie>=shell.app_handle().state();
+                    if shell_focus_selected(&state,shell.label())?.map(|(owner,_)|owner).as_ref()!=Some(expected) {
+                        return Err("Окно уже изменилось".into());
+                    }
+                }
                 shell.gtk_window().map_err(|e|e.to_string())?.present();
                 let nashe = nash_descriptor(&shell).ok_or("не найдено окно оболочки")?;
                 sistema::fokus_obolochke(nashe).map_err(|e|e.to_string())?;

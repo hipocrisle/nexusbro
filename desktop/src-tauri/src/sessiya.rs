@@ -63,6 +63,7 @@ pub enum Komanda {
     OknoKomanda { label:String, komanda:Box<Komanda> },
     OknoZakryt { label:String },
     ObnovitInterfeys,
+    ShellFocusRelease { request:u64, label:String, tab:u64, browser:i32, deadline_ms:u64 },
     #[serde(rename="youtube_light")]
     YoutubeLight { id:u64 },
     #[serde(rename="youtube_snapshot")]
