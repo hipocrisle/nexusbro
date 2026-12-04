@@ -60,14 +60,19 @@ pub struct Pending {
     _ui_thread: PhantomData<ThreadBound<()>>,
 }
 impl Pending {
+    // Chromium 156 Storage.{get,set}Cookies without browserContextId uses
+    // the GLOBAL default context, even when called on a different page target.
+    // Network.{getAllCookies,setCookies} instead uses the target renderer's
+    // actual StoragePartition (NetworkHandler::SetRenderer/GetAllCookies/
+    // SetCookies). This keeps each CEF RequestContext/route jar isolated.
     pub fn get(browser: &Browser) -> Result<Self, String> {
-        Self::start(browser, "Storage.getCookies", None)
+        Self::start(browser, "Network.getAllCookies", None)
     }
     /// Only session CookieParam objects are sent. Caller must subsequently get
     /// and call CookieSnapshot::verify_readback_at before admitting navigation.
     pub fn restore(browser: &Browser, snapshot: &CookieSnapshot) -> Result<Self, String> {
         let params = snapshot.session_params()?;
-        Self::start(browser, "Storage.setCookies", Some(&params))
+        Self::start(browser, "Network.setCookies", Some(&params))
     }
     fn start(browser: &Browser, method: &str, cookies: Option<&[u8]>) -> Result<Self, String> {
         if currently_on(ThreadId::UI) == 0 || browser.is_valid() == 0 {

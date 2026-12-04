@@ -744,12 +744,42 @@ def run(args):
                 'Expected two distinct normal profile identities before timezone edit')
         command(a, 'zakryt', id=routed['id']); command(a, 'vybrat', id=1)
         loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False, absent_ids=(routed['id'], private['id']))
+        # Control the closed-context lifetime BEFORE touching timezone/restart.
+        # Each command is sent once; only exact native snapshots are polled.
+        report['stage'] = 'closed-route-context-before-timezone-edit'
+        control_ids = {item['id'] for item in rows(client, a)['vkladki']}
+        control_prepare_url = fixture.url(a, 'route-before-edit-prepare')
+        floor = fixture.count(); command(a, 'novaya', adres=control_prepare_url)
+        control = loaded(a, address=control_prepare_url, private=False, new_ids=control_ids)
+        observation(a, 'route-before-edit-prepare', 'Asia/Almaty', floor)
+        same_control_route = {'kind': 'connection', 'id': 'timezone-socks'}
+        call(client, 'tab_route_set', id=a, tabId=control['id'], route=same_control_route,
+             expectedGeneration=control.get('route_generation', 0), timeout=remaining())
+        control_routed = loaded(a, tab_id=control['id'], address=control_prepare_url, private=False,
+                               route=same_control_route, route_generation=control.get('route_generation', 0) + 1,
+                               replaced_browser=control['browser_id'])
+        control_url = fixture.url(a, 'route-before-edit-control')
+        floor = fixture.count(); command(a, 'pereyti', id=control_routed['id'], adres=control_url)
+        loaded(a, tab_id=control_routed['id'], address=control_url, private=False,
+               browser_id=control_routed['browser_id'], route=same_control_route)
+        closed_route_control = observation(a, 'route-before-edit-control', 'Asia/Almaty', floor, 'Socks')
+        control_cookie_state = cookie_continuity(route_receipt, closed_route_control)
+        report.setdefault('cookie_continuity', {})['route_before_timezone_edit'] = control_cookie_state
+        if not all(control_cookie_state.values()):
+            report['cookie_failure_category'] = 'closed_route_cookie_loss_before_timezone_edit'
+        require(all(control_cookie_state.values()),
+                'Closed normal SOCKS context lost persistent/session cookies before any timezone edit')
+        require(normal_profile_identities(a) == route_profiles_before_edit,
+                'Closed route control changed its profile identity before timezone edit')
+        report['checks'].append({'closed_route_cookie_lifetime_control_before_timezone_edit': True})
+        command(a, 'zakryt', id=control_routed['id']); command(a, 'vybrat', id=1)
+        loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False, absent_ids=(control_routed['id'],))
         report['stage'] = 'normal-profile-before-timezone-edit'
         floor = fixture.count(); command(a, 'obnovit', id=1)
         loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False,
                evidence=(floor, 'initial', 'Asia/Almaty'))
         before_edit = observation(a, 'initial', 'Asia/Almaty', floor)
-        report['cookie_continuity'] = {'before_timezone_edit': cookie_continuity(initial, before_edit)}
+        report['cookie_continuity']['before_timezone_edit'] = cookie_continuity(initial, before_edit)
         require(all(report['cookie_continuity']['before_timezone_edit'].values()),
                 'Private close or route operations changed normal persistent/session cookies before timezone edit')
         report['stage'] = 'selected-super-edit'
