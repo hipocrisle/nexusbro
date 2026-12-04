@@ -122,7 +122,7 @@ def restart_log_events(cef_text, parent_text, owner):
     """Strict structured allowlist: never retain raw IPC frames, keys or jars."""
     require(owner in FIXTURE_OWNERS, 'Restart trace owner is not a fixture Super')
     cef = []
-    pattern = (r'^NEXUSBRO_SUPER_RESTART phase=(carriers_ready|final_cookie_custody|all_normal_jars_verified)'
+    pattern = (r'^NEXUSBRO_SUPER_RESTART phase=(carriers_ready|carriers_loaded|final_cookie_custody|all_normal_jars_verified)'
                r' engine=(\d{1,20})(?!\d)(?: normal_contexts=(\d{1,3})(?!\d))?')
     for phase, engine, contexts in re.findall(pattern, cef_text, re.M):
         if int(engine) >= 2 ** 64 or contexts and int(contexts) > 256:
@@ -135,6 +135,10 @@ def restart_log_events(cef_text, parent_text, owner):
             r'^NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine=(\d{1,20})(?!\d) stage=(enable|stop) success=(true|false)\s*$', cef_text, re.M):
         if int(engine) < 2 ** 64:
             cef.append({'phase': 'service_worker_ack', 'engine': int(engine), 'stage': stage, 'success': success == 'true'})
+    for engine, stage, ordinal in re.findall(
+            r'^NEXUSBRO_SUPER_RESTART phase=capture_refused engine=(\d{1,20})(?!\d) stage=(drain|anchor_load|shared_workers|service_workers|cookie_request|cookie_reply|cookie_schema|cookie_seal|cookie_flush|cookie_flush_wait|snapshot_export|parent_custody_ack|carrier_close) context_ordinal=(\d{1,3})(?!\d)\s*$', cef_text, re.M):
+        if int(engine) < 2 ** 64 and int(ordinal) <= 256:
+            cef.append({'phase': 'capture_refused', 'engine': int(engine), 'stage': stage, 'context_ordinal': int(ordinal)})
     parent = []
     for marker, name in (('сохранение входов перед изменением', 'cookie_custody_begin'),
                          ('входы сохранены, CEF завершён и дерево процессов освобождено', 'owned_exit_and_custody_confirmed')):
@@ -1008,6 +1012,12 @@ def self_test():
     require(restart_failure_category('Не удалось подтвердить сохранение входов. private-canary') == 'cookie_custody_unconfirmed'
             and restart_failure_category('arbitrary private-canary') == 'unclassified_failure',
             'Restart failure classification retained arbitrary native error text')
+    refused = restart_log_events(
+        'NEXUSBRO_SUPER_RESTART phase=capture_refused engine=123 stage=cookie_reply context_ordinal=1\n'
+        'NEXUSBRO_SUPER_RESTART phase=capture_refused engine=123 stage=private-canary context_ordinal=1\n'
+        'NEXUSBRO_SUPER_RESTART phase=capture_refused engine=123 stage=cookie_reply context_ordinal=999\n', '', OWNERS[0])
+    require(refused['cef'] == [{'phase': 'capture_refused', 'engine': 123, 'stage': 'cookie_reply', 'context_ordinal': 1}]
+            and 'private-canary' not in json.dumps(refused), 'Restart refusal trace accepted arbitrary stages or unbounded context ordinals')
     import tempfile
     with tempfile.TemporaryDirectory(prefix='timezone-restart-trace-') as folder:
         data = pathlib.Path(folder)

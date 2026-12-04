@@ -19,7 +19,16 @@ use zeroize::Zeroizing;
 const DEADLINE: Duration = Duration::from_secs(25);
 wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>}impl LifeSpanHandler{fn on_before_close(&self,_browser:Option<&mut Browser>){self.closed.store(true,Ordering::Release);}}}
 wrap_request_handler! {struct BlankOnly{}impl RequestHandler{fn on_before_browse(&self,_b:Option<&mut Browser>,_f:Option<&mut Frame>,r:Option<&mut Request>,_u:i32,_redirect:i32)->i32{if r.is_some_and(|r|CefString::from(&r.url()).to_string()=="about:blank"){0}else{1}}}}
-wrap_client! {struct Carrier{closed:Arc<AtomicBool>}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone()))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}}}
+fn carrier_ready(valid_browser: bool, valid_frame: bool, main: bool, url: &str) -> bool {
+    valid_browser && valid_frame && main && url == "about:blank"
+}
+wrap_load_handler! {struct CarrierLoaded{loaded:Arc<AtomicBool>}impl LoadHandler{
+ fn on_load_end(&self,b:Option<&mut Browser>,f:Option<&mut Frame>,_http_status_code:i32){
+  let browser_id=b.as_ref().filter(|b|b.is_valid()!=0).map(|b|b.identifier());
+  if let Some(frame)=f{let bound=frame.browser().is_some_and(|b|Some(b.identifier())==browser_id);let url=CefString::from(&frame.url()).to_string();if carrier_ready(bound,frame.is_valid()!=0,frame.is_main()!=0,&url){self.loaded.store(true,Ordering::Release);}}
+ }
+}}
+wrap_client! {struct Carrier{closed:Arc<AtomicBool>,loaded:Arc<AtomicBool>}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone()))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}fn load_handler(&self)->Option<LoadHandler>{Some(CarrierLoaded::new(self.loaded.clone()))}}}
 wrap_completion_callback! {struct Flushed{done:Arc<AtomicBool>}impl CompletionCallback{fn on_complete(&self){self.done.store(true,Ordering::Release);}}}
 #[derive(Debug, PartialEq, Eq)]
 enum WorkerAck {
@@ -255,6 +264,7 @@ struct Anchor {
     browser: Browser,
     context: RequestContext,
     closed: Arc<AtomicBool>,
+    loaded: Arc<AtomicBool>,
     pending: Option<Pending>,
     snapshot: Option<ContextSnapshot>,
     flushed: Arc<AtomicBool>,
@@ -280,6 +290,9 @@ struct State {
     closing: bool,
     snapshot_wire: Option<Zeroizing<String>>,
     shared: SharedDrain,
+    loaded_logged: bool,
+    last_phase: &'static str,
+    last_ordinal: usize,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
 fn profile() -> Option<String> {
@@ -300,6 +313,7 @@ fn emit(value: serde_json::Value) -> anyhow::Result<()> {
 }
 fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Result<Anchor> {
     let closed = Arc::new(AtomicBool::new(false));
+    let loaded = Arc::new(AtomicBool::new(false));
     #[cfg(target_os = "windows")]
     let parent = sys::HWND(k.okno as usize as *mut sys::HWND__);
     #[cfg(not(target_os = "windows"))]
@@ -319,7 +333,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
     );
     let browser = browser_host_create_browser_sync(
         Some(&info),
-        Some(&mut Carrier::new(closed.clone())),
+        Some(&mut Carrier::new(closed.clone(), loaded.clone())),
         Some(&CefString::from("about:blank")),
         Some(&BrowserSettings::default()),
         None,
@@ -332,6 +346,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
         browser,
         context,
         closed,
+        loaded,
         pending: None,
         snapshot: None,
         flushed: Arc::new(AtomicBool::new(false)),
@@ -367,36 +382,55 @@ pub fn active() -> bool {
 pub fn poll(pages_closed: bool) -> bool {
     STATE.with(|slot|{
  let mut s=slot.borrow_mut();if s.prepare.is_none(){return true;}if s.failed{return false;}
+ let mut failure_phase=if s.last_phase.is_empty(){"drain"}else{s.last_phase};
+ let mut ordinal=s.last_ordinal;
  let work=(||->anyhow::Result<bool>{
   anyhow::ensure!(s.started.is_some_and(|t|t.elapsed()<DEADLINE),"restart cookie timeout");
   if !pages_closed{return Ok(false);}
+  failure_phase="anchor_load";
+  if let Some((index,_))=s.anchors.iter().enumerate().find(|(_,a)|!a.loaded.load(Ordering::Acquire)){ordinal=index+1;return Ok(false);}
+  if !s.loaded_logged{eprintln!("NEXUSBRO_SUPER_RESTART phase=carriers_loaded engine={} normal_contexts={}",s.prepare.as_ref().unwrap().request.engine,s.anchors.len());s.loaded_logged=true;}
   let prepare=s.prepare.as_ref().unwrap().clone();let key=EphemeralKey::from_base64(prepare.key.expose()).map_err(anyhow::Error::msg)?;let profile=profile().ok_or_else(||anyhow::anyhow!("restart profile"))?;
   if !s.sent{
+   failure_phase="shared_workers";
    if let Some(browser)=s.anchors.first().map(|a|a.browser.clone()){if !s.shared.poll(&browser)?{return Ok(false);}}
-   for a in &mut s.anchors{
+   for (index,a) in s.anchors.iter_mut().enumerate(){
+    ordinal=index+1;
     if a.snapshot.is_some(){continue;}
+    failure_phase="service_workers";
     // Real page close callbacks completed. Stop
     // context service workers before the final jar read; no late writer is
     // allowed between custody capture and normal CefShutdown.
     if a.workers.is_none(){a.workers=Some(StopWorkers::start(&a.browser)?);}
     match a.workers.as_ref().unwrap().done.load(Ordering::Acquire){0|3=>continue,1=>{},_=>anyhow::bail!("restart worker stop failed")}
+    failure_phase="cookie_request";
     if a.pending.is_none(){a.pending=Some(Pending::get(&a.browser).map_err(anyhow::Error::msg)?);}
+    failure_phase="cookie_reply";
     if let Some(reply)=a.pending.as_mut().and_then(|p|p.poll()){
-     let clear=reply.map_err(anyhow::Error::msg)?;let cookies=CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
+     let clear=reply.map_err(anyhow::Error::msg)?;failure_phase="cookie_schema";let cookies=CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
      let scope=Scope{profile_key:profile.clone(),context_key:a.key.clone(),generation:prepare.request.engine,attempt:1};
+     failure_phase="cookie_seal";
      let sealed=escrow::seal(&scope,&key,&cookies.canonical_bytes()).map_err(anyhow::Error::msg)?;a.pending=None;a.snapshot=Some(ContextSnapshot{scope,sealed});
+     failure_phase="cookie_flush";
      let manager=a.context.cookie_manager(None).ok_or_else(||anyhow::anyhow!("restart cookie manager"))?;anyhow::ensure!(manager.flush_store(Some(&mut Flushed::new(a.flushed.clone())))!=0,"restart flush refused");
     }
    }
-   if !s.anchors.iter().all(|a|a.snapshot.is_some()&&a.flushed.load(Ordering::Acquire)){return Ok(false);}
+   if let Some((index,a))=s.anchors.iter().enumerate().find(|(_,a)|a.snapshot.is_none()){
+    ordinal=index+1;failure_phase=if a.pending.is_some(){"cookie_reply"}else{"service_workers"};return Ok(false);
+   }
+   failure_phase="cookie_flush_wait";
+   if let Some((index,_))=s.anchors.iter().enumerate().find(|(_,a)|!a.flushed.load(Ordering::Acquire)){ordinal=index+1;return Ok(false);}
+   failure_phase="snapshot_export";
    let snapshot=Snapshot{request:prepare.request.clone(),contexts:s.anchors.iter_mut().filter_map(|a|a.snapshot.take()).collect()};
    eprintln!("NEXUSBRO_SUPER_RESTART phase=final_cookie_custody engine={} normal_contexts={}",prepare.request.engine,snapshot.contexts.len());
    let value=serde_json::json!({"tip":"super-restart-snapshot","snapshot":snapshot});let encoded=Zeroizing::new(serde_json::to_string(&value)?);anyhow::ensure!(encoded.len()<=wire::MAX_TOTAL_BYTES,"restart frame bound");s.snapshot_wire=Some(encoded);emit(value)?;s.sent=true;
   }
+  failure_phase="parent_custody_ack";
   if !s.acked{return Ok(false);}
+  failure_phase="carrier_close";
   if !s.closing{for a in &s.anchors{if let Some(host)=a.browser.host(){host.close_browser(1);}}s.closing=true;}
   Ok(s.anchors.iter().all(|a|a.closed.load(Ordering::Acquire)))
- })();match work{Ok(done)=>{if done{s.anchors.clear();}done},Err(_)=>{s.failed=true;let _=emit(serde_json::json!({"tip":"super-restart-refused","request":s.prepare.as_ref().unwrap().request,"reason":"cookie_custody_or_flush_failed"}));false}}
+ })();s.last_phase=failure_phase;s.last_ordinal=ordinal;match work{Ok(done)=>{if done{s.anchors.clear();}done},Err(_)=>{s.failed=true;eprintln!("NEXUSBRO_SUPER_RESTART phase=capture_refused engine={} stage={} context_ordinal={}",s.prepare.as_ref().unwrap().request.engine,failure_phase,ordinal);let _=emit(serde_json::json!({"tip":"super-restart-refused","request":s.prepare.as_ref().unwrap().request,"reason":"cookie_custody_or_flush_failed"}));false}}
 })
 }
 fn pump_until(
@@ -466,6 +500,10 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
                 Ok(context.is_some())
             })?;
             let a = anchor(k, item.scope.context_key, context.unwrap())?;
+            // NetworkHandler binds StoragePartition only after the actual
+            // carrier main-frame renderer/load exists. Browser-context-only
+            // ServiceWorker ACKs are not a renderer-readiness proof.
+            pump_until(deadline, || Ok(a.loaded.load(Ordering::Acquire)))?;
             wait(
                 Pending::restore(&a.browser, &cookies).map_err(anyhow::Error::msg)?,
                 deadline,
@@ -501,6 +539,15 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn carrier_network_readiness_requires_actual_owned_main_blank_load() {
+        assert!(carrier_ready(true, true, true, "about:blank"));
+        assert!(!carrier_ready(false, true, true, "about:blank"));
+        assert!(!carrier_ready(true, false, true, "about:blank"));
+        assert!(!carrier_ready(true, true, false, "about:blank"));
+        assert!(!carrier_ready(true, true, true, ""));
+        assert!(!carrier_ready(true, true, true, "https://example.test/"));
+    }
     #[test]
     fn service_worker_stop_requires_enabled_ack_then_exact_stop_ack() {
         let enable = 301;
