@@ -59,7 +59,11 @@ pub fn observe(browser:&Browser,timezone:&str,state:&TargetState,message:&[u8]){
  if method==Some("Target.attachedToTarget"){
   let owned=state.lock().map(|s|s.owns_parent(parent)).unwrap_or(false);if !owned{return;}
   let params=&value["params"];
-  if params["targetInfo"]["type"]!="iframe"{return;}
+  // Bounded metadata only: establish what CEF actually auto-attaches before
+  // deciding whether a non-iframe target needs a separate native contract.
+  let kind=match params["targetInfo"]["type"].as_str(){Some("iframe")=>"iframe",Some("worker")=>"worker",Some("shared_worker")=>"shared_worker",Some("service_worker")=>"service_worker",Some("page")=>"page",_=>"other"};
+  eprintln!("NEXUSBRO_TIMEZONE stage=target_seen browser={} kind={kind} waiting={}",browser.identifier(),params["waitingForDebugger"]==true);
+  if kind!="iframe"{return;}
   let Some(session)=params["sessionId"].as_str()else{fail_closed(browser,state,"missing_target_session");return;};
   let Some(base)=crate::cdp::reserve(3)else{fail_closed(browser,state,"target_message_capacity");return;};
   let action=state.lock().map_err(|_|"target_state_unavailable").and_then(|mut s|s.attached(parent,session,params["waitingForDebugger"]==true,base));

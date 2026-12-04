@@ -486,22 +486,27 @@ fn vstroit_vse_okna(
 
 /// Запустить движок для уже записанной вкладки.
 async fn zapustit_vnutri(app: &tauri::AppHandle, s: &State<'_, Sostoyanie>, id: &str) -> Otvet {
+    zapustit_s_aktivaciej(app,s,id,true).await
+}
+
+// Watchdog recovery must never overwrite the owner's current selection.
+async fn zapustit_s_aktivaciej(app: &tauri::AppHandle, s: &State<'_, Sostoyanie>, id: &str, aktivirovat: bool) -> Otvet {
     if browser_lock::locked_global() { return net("Браузер заблокирован. Введите мастер-пароль."); }
     let (nastrojki, zapusk_id) = {
         let mut v = s.vkladki.lock().unwrap();
         if app_shutdown_parent::is_draining(){return net("Браузер завершает работу");}
         let Some(vk) = v.get_mut(id) else { return net("такой супер-вкладки нет") };
-        if vk.hibernate.wake(vk.kanal.as_ref()) { drop(v); pereklyuchit_vnutri(app,s,id); return da(); }
+        if vk.hibernate.wake(vk.kanal.as_ref()) { drop(v); if aktivirovat {pereklyuchit_vnutri(app,s,id);} return da(); }
         if vk.zapusk_idet || vk.proc.is_some() {
             drop(v);
-            pereklyuchit_vnutri(app,s, id);
+            if aktivirovat {pereklyuchit_vnutri(app,s, id);}
             return da();
         }
         vk.zapusk_id=match vk.hibernate.begin_start(){Ok(generation)=>generation,Err(_)=>return net("Предыдущий движок ещё завершает работу")};
         vk.zapusk_idet = true;
         (vk.nastrojki.clone(), vk.zapusk_id)
     };
-    pereklyuchit_vnutri(app,s, id);
+    if aktivirovat {pereklyuchit_vnutri(app,s, id);}
     let otvet = podgotovit_dvizhok(app, s, id, nastrojki, zapusk_id).await;
     if !otvet.ok {
         let mut v = s.vkladki.lock().unwrap();
@@ -835,6 +840,14 @@ fn pereklyuchit_vnutri(app:&tauri::AppHandle,s: &State<Sostoyanie>, id: &str) {
     drop(_okna);
     if let Some(old)=previous.filter(|old|old!=id){let channel=s.vkladki.lock().unwrap().get(&old).and_then(|v|v.kanal.clone());if let Some(channel)=channel{let _=channel.try_send(sessiya::Komanda::YoutubeExitFullscreen);}}
     youtube_fullscreen_parent::reconcile(app);
+}
+
+// Recovery of a background Super must not show an unrelated global error.
+fn oshibka_vpn_super(app:&tauri::AppHandle,s:&Sostoyanie,id:&str,message:&str){
+    zapisat_v_zhurnal(format!("{id}: {message}"));
+    if s.aktivnaya.lock().unwrap().as_deref()==Some(id){let _=app.emit_to("main","oshibka-dvizhka",message);}
+    let labels=s.okna.0.lock().unwrap().iter().filter(|(_,w)|w.super_id==id&&!w.closing).map(|(label,_)|label.clone()).collect::<Vec<_>>();
+    for label in labels{let _=app.emit_to(&label,"oshibka-dvizhka",message);}
 }
 
 fn release_route_resources(app:&tauri::AppHandle,s: &Sostoyanie, id: &str, engine: u64) {
@@ -1592,7 +1605,9 @@ pub fn run() {
                             // A dead launcher permits crash cleanup, never lease release.
                             // The retained reaper still waits for the whole Job/group.
                             let umer = vk.proc.as_mut().is_some_and(|p|matches!(p.try_wait(),Ok(Some(_))));
-                            let vpn_umer = matches!(vk.tunnel.as_mut().map(|p| p.try_wait()), Some(Ok(Some(_))));
+                            let vpn_exit = vk.tunnel.as_mut().and_then(|p|p.try_wait().ok().flatten().map(|status|(p.id(),status.code())));
+                            let vpn_umer = vpn_exit.is_some();
+                            if let Some((pid,code))=vpn_exit {zapisat_v_zhurnal(format!("{id}: VPN exit pid={pid} code={code:?} generation={}",vk.zapusk_id));}
                             if !umer && !vpn_umer { return None }
                             let active = vk.obychnye.as_ref().map(|s| s.aktivnaya);
                             vk.hibernate.explicit_stop();
@@ -1616,17 +1631,17 @@ pub fn run() {
                             if mozhno {
                                 vosstanovleniya.insert(id.clone(), std::time::Instant::now());
                                 zapisat_v_zhurnal(format!("{id}: VPN завершился, восстанавливаю"));
-                                let result = tauri::async_runtime::block_on(zapustit_vnutri(&h, &s, &id));
+                                let result = tauri::async_runtime::block_on(zapustit_s_aktivaciej(&h, &s, &id, false));
                                 if result.ok {
                                     let restored = s.vkladki.lock().unwrap().get(&id).map(|v| (v.kanal.clone(), if v.nastrojki.pustaya { Some(1) } else { active }));
                                     if let Some((Some(k), active)) = restored {
                                         if let Some(id) = active { let _ = k.try_send(sessiya::Komanda::Vybrat { id }); }
                                     }
                                 } else {
-                                    let _ = h.emit("oshibka-dvizhka", "VPN завершился, восстановить подключение не удалось. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
+                                    oshibka_vpn_super(&h,&s,&id,"VPN завершился, восстановить подключение не удалось. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
                                 }
                             } else {
-                                let _ = h.emit("oshibka-dvizhka", "VPN повторно завершился. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
+                                oshibka_vpn_super(&h,&s,&id,"VPN повторно завершился. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
                             }
                         }
                         if !vpn_umer { zapisat_v_zhurnal(format!("{id}: движок умер, вкладка спит")); }

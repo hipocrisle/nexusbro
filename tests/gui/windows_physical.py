@@ -545,13 +545,13 @@ try:
     assert rect(container).left < r.left, 'Sidebar collapse did not reach native CEF'
     pixels('after-sidebar-collapse')
     # All close gestures reach the same CEF lifecycle, including the last tab.
-    def session():
+    def session(profile="proba"):
         # Windows может кратко блокировать файл во время записи CEF.
         # Повторяем только чтение снимка; ошибки проверок не скрываем.
         deadline = time.monotonic() + 2
         while True:
             try:
-                return json.loads((data/'profili/proba/obychnye.json').read_text(encoding='utf-8'))
+                return json.loads((data/'profili'/profile/'obychnye.json').read_text(encoding='utf-8'))
             except (PermissionError, FileNotFoundError, json.JSONDecodeError):
                 if time.monotonic() >= deadline:
                     raise
@@ -799,7 +799,8 @@ try:
     wait_tabs(4)
     results.append({'restart_zero_page_requests_until_click':True,'click_wakes_one_only':True,'plus_next_to_last_tab_physical_click':True})
     # Настоящий VLESS через sidecar приложения: без консоли, с защитой при смене узла.
-    xray=pathlib.Path(a.exe).resolve().parent/'binaries/xray.exe'
+    tunnel_basename='xray.exe' if a.baseline else 'nexusbro-tunnel.exe'
+    xray=pathlib.Path(a.exe).resolve().parent/'binaries'/tunnel_basename
     assert xray.exists(),xray
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));vless_port=sock.getsockname()[1]
@@ -933,11 +934,87 @@ try:
     assert json.loads((data/'vkladki.json').read_text(encoding='utf-8'))==old_records
     assert not consoles()-old_consoles
     ui('Отмена',['Button']).click_input();vpn_page('vpn-after-rejected-node')
-    # Убиваем только принадлежащий тестовому приложению Xray: watchdog обязан восстановить.
-    children=[c for c in psutil.Process(app.pid).children(recursive=True) if c.name().lower()=='xray.exe']
+    children=[c for c in psutil.Process(app.pid).children(recursive=True) if c.name().lower()==tunnel_basename]
     assert len(children)==1,children
+    if not a.baseline:
+        # Reproduce only the process-name collision mechanism, without installing
+        # or controlling another VPN application. Refuse an image-name kill unless
+        # EVERY matching process is our one disposable legacy-name fixture.
+        tunnel_identity=(children[0].pid,children[0].create_time())
+        import hashlib,shutil
+        assert os.environ.get('GITHUB_ACTIONS')=='true','Image-name isolation proof requires a disposable runner'
+        legacy_dir=run/'owned-legacy-name';legacy_dir.mkdir()
+        legacy_binary=legacy_dir/'xray.exe';shutil.copyfile(xray,legacy_binary)
+        assert hashlib.sha256(legacy_binary.read_bytes()).digest()==hashlib.sha256(xray.read_bytes()).digest()
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));legacy_port=sock.getsockname()[1]
+        legacy_config=legacy_dir/'fixture.json'
+        legacy_config.write_text(json.dumps({'inbounds':[{'listen':'127.0.0.1','port':legacy_port,'protocol':'socks','settings':{'auth':'noauth','udp':False}}],'outbounds':[{'protocol':'blackhole'}]}),encoding='utf-8')
+        assert not [p.pid for p in psutil.process_iter(['name']) if (p.info['name'] or '').lower()=='xray.exe'],'An unrelated legacy-name process exists; never image-kill it'
+        legacy=subprocess.Popen([str(legacy_binary),'run','-c',str(legacy_config)],env={**os.environ,'XRAY_LOCATION_ASSET':str(xray.parent)},creationflags=subprocess.CREATE_NO_WINDOW,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        legacy_birth=psutil.Process(legacy.pid).create_time()
+        try:
+            time.sleep(.4);assert legacy.poll() is None,'Owned legacy-name fixture exited before collision proof'
+            matching=[p for p in psutil.process_iter(['name','create_time']) if (p.info['name'] or '').lower()=='xray.exe']
+            assert len(matching)==1 and matching[0].pid==legacy.pid and matching[0].info['create_time']==legacy_birth,'Image-name kill scope is not exactly our disposable fixture'
+            taskkill=pathlib.Path(os.environ['SystemRoot'])/'System32/taskkill.exe'
+            killed=subprocess.run([str(taskkill),'/F','/IM','xray.exe'],capture_output=True,timeout=10)
+            assert killed.returncode==0,'Owned legacy-image kill failed'
+            legacy.wait(timeout=10)
+            assert children[0].is_running() and children[0].create_time()==tunnel_identity[1] and vpn_server.poll() is None,'A branded owned tunnel was affected by legacy image-name cleanup'
+            vpn_page('vpn-after-legacy-name-cleanup')
+            results.append({'owned_legacy_image_name_cleanup_does_not_kill_nexusbro_tunnel':True,'upstream_image_bytes_identical':True})
+        finally:
+            if legacy.poll() is None:
+                process=psutil.Process(legacy.pid)
+                if process.create_time()==legacy_birth:legacy.kill()
+            legacy.wait(timeout=10)
+        # Exercise the SAME watchdog once, while its VPN Super is in background.
+        # A second kill within 60 seconds would intentionally hit the retry limit.
+        ui('Новая супер-вкладка',['Button']).click_input()
+        ui('Название',['Edit']).click_input();gui.hotkey('ctrl','a');gui.write('VPNForegroundFixture',interval=.01)
+        foreground_url=base+'/storage?case=vpn-foreground-stable&set=foreground-marker'
+        fill_start_url(foreground_url);ui('Создать',['Button']).click_input()
+        deadline=time.monotonic()+20;foreground_record=None;foreground_hwnd=None
+        while time.monotonic()<deadline:
+            records=json.loads((data/'vkladki.json').read_text(encoding='utf-8'))
+            foreground_record=next((r for r in records if r['nazvanie']=='VPNForegroundFixture'),None)
+            text=journal.read_text(encoding='utf-8')
+            matches=re.findall(re.escape(foreground_record['id'])+r': запуск ок, окно (\d+)',text) if foreground_record else []
+            if matches and any(r.get('case')==['vpn-foreground-stable'] for r in storage_reports):foreground_hwnd=int(matches[-1]);break
+            time.sleep(.1)
+        assert foreground_record and foreground_hwnd,'Owned foreground Super did not actually load'
+        foreground_id=foreground_record['id'];foreground_session=data/'profili'/foreground_id/'obychnye.json'
+        foreground_tab=session(foreground_id)['aktivnaya']
+        fg_pid=wintypes.DWORD();u.GetWindowThreadProcessId(foreground_hwnd,ctypes.byref(fg_pid))
+        foreground_identity=(fg_pid.value,psutil.Process(fg_pid.value).create_time(),foreground_hwnd)
+        def foreground_stable():
+            assert u.IsWindowVisible(foreground_hwnd),'Background recovery hid the selected Super'
+            pid=wintypes.DWORD();u.GetWindowThreadProcessId(foreground_hwnd,ctypes.byref(pid))
+            assert pid.value==foreground_identity[0] and psutil.Process(pid.value).create_time()==foreground_identity[1],'Foreground native engine generation changed'
+            state=session(foreground_id)
+            assert state['aktivnaya']==foreground_tab,'Background recovery changed the foreground active tab'
+            assert ui('Адрес страницы',['Edit','ComboBox'],timeout=3).iface_value.CurrentValue==foreground_url,'Background recovery selected another Super in the UI'
+        foreground_stable()
+    previous=container
     children[0].terminate();children[0].wait(timeout=10)
-    previous=container;container=new_container(previous)
+    if a.baseline:
+        container=new_container(previous)
+    else:
+        deadline=time.monotonic()+45;new_background=None
+        while time.monotonic()<deadline:
+            foreground_stable()
+            matches=re.findall(r'proba: запуск ок, окно (\d+)',journal.read_text(encoding='utf-8'))
+            if matches and int(matches[-1])!=previous:
+                new_background=int(matches[-1]);break
+            time.sleep(.15)
+        assert new_background and not u.IsWindowVisible(new_background),'Background tunnel did not recover without selecting its Super'
+        for _ in range(5):foreground_stable();time.sleep(.15)
+        results.append({'inactive_vpn_super_recovers_without_stealing_selection':True,'active_super_id':foreground_id,'active_tab_id':foreground_tab,'foreground_native_generation_unchanged':True,'background_new_window_hidden':True,'active_super_source':'mapped_owned_CEF_window_and_visible_address'})
+        # Remove only this disposable foreground fixture through normal UI.
+        super_button('VPNForegroundFixture').click_input(button='right');ui('Закрыть…',['MenuItem','Button']).click_input()
+        ui('Не сохранять',['Button']).click_input()
+        super_button('Проба').click_input();container=new_background
     vpn_page('vpn-after-recovery')
     assert not consoles()-old_consoles
     results.append({'vless_actual_http_route':True,'no_xray_console':True,'failed_node_keeps_previous_connection':True,'dead_tunnel_auto_recovers':True})

@@ -423,6 +423,11 @@ def run(args):
         a, b, system = OWNERS
         # Include receipts emitted during application startup itself.
         initial_floor = 0
+        # Same binary and first-script contract, without custom CDP emulation:
+        # establish whether worker execution works before diagnosing overrides.
+        report['stage'] = 'system-control-before-overrides'
+        activate(system)
+        observation(system, 'initial', shell_zone, initial_floor)
         report['stage'] = 'initial-almaty'
         initial_browser = activate(a)
         initial = observation(a, 'initial', 'Asia/Almaty', initial_floor)

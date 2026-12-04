@@ -577,8 +577,10 @@ pub fn pribit_proshlyh_dvizhkov() {
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn pribit_proshlyh_dvizhkov() {}
 
-/// Где лежит xray. Как и движок: сначала свой, потом системный.
-pub fn najti_xray() -> Option<PathBuf> {    let imya = if cfg!(target_os = "windows") { "xray.exe" } else { "xray" };
+/// Windows sidecar uses our own process-image namespace. Generic xray.exe is
+/// intentionally never selected: unrelated VPN clients may manage that name.
+/// Linux retains its existing bundled/system lookup.
+pub fn najti_xray() -> Option<PathBuf> {    let imya = if cfg!(target_os = "windows") { "nexusbro-tunnel.exe" } else { "xray" };
     if let Some(res) = PAPKA_RESURSOV.get() {
         for p in ["", "binaries", "xray"] {
             let put = if p.is_empty() { res.join(imya) } else { res.join(p).join(imya) };
@@ -597,8 +599,13 @@ pub fn najti_xray() -> Option<PathBuf> {    let imya = if cfg!(target_os = "wind
             }
         }
     }
-    let sistemnyj = Path::new("/usr/bin/xray");
-    sistemnyj.exists().then(|| sistemnyj.to_path_buf())
+    #[cfg(target_os = "windows")]
+    { None }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let sistemnyj = Path::new("/usr/bin/xray");
+        sistemnyj.exists().then(|| sistemnyj.to_path_buf())
+    }
 }
 
 #[cfg(test)]
