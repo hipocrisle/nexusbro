@@ -21,14 +21,60 @@ wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>}impl LifeSpanHandler
 wrap_request_handler! {struct BlankOnly{}impl RequestHandler{fn on_before_browse(&self,_b:Option<&mut Browser>,_f:Option<&mut Frame>,r:Option<&mut Request>,_u:i32,_redirect:i32)->i32{if r.is_some_and(|r|CefString::from(&r.url()).to_string()=="about:blank"){0}else{1}}}}
 wrap_client! {struct Carrier{closed:Arc<AtomicBool>}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone()))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}}}
 wrap_completion_callback! {struct Flushed{done:Arc<AtomicBool>}impl CompletionCallback{fn on_complete(&self){self.done.store(true,Ordering::Release);}}}
-wrap_dev_tools_message_observer! {struct WorkerStopped{browser:i32,message:i32,done:Arc<std::sync::atomic::AtomicU8>}impl DevToolsMessageObserver{fn on_dev_tools_method_result(&self,b:Option<&mut Browser>,id:i32,success:i32,_r:Option<&[u8]>){if id==self.message{self.done.store(if success!=0&&b.is_some_and(|b|b.identifier()==self.browser){1}else{2},Ordering::Release);}}}}
+#[derive(Debug, PartialEq, Eq)]
+enum WorkerAck {
+    Ignore,
+    Fail,
+    SendStop,
+    Complete,
+}
+fn worker_ack(stage: u8, message: i32, enable: i32, success: bool, bound: bool) -> WorkerAck {
+    if message != enable && message != enable + 1 {
+        return WorkerAck::Ignore;
+    }
+    if !success || !bound {
+        return WorkerAck::Fail;
+    }
+    if message == enable {
+        return if stage == 0 {
+            WorkerAck::SendStop
+        } else {
+            WorkerAck::Ignore
+        };
+    }
+    if stage == 3 {
+        WorkerAck::Complete
+    } else {
+        WorkerAck::Fail
+    }
+}
+wrap_dev_tools_message_observer! {
+ struct WorkerStopped{browser:i32,enable:i32,done:Arc<std::sync::atomic::AtomicU8>}
+ impl DevToolsMessageObserver{
+  fn on_dev_tools_method_result(&self,b:Option<&mut Browser>,id:i32,success:i32,_r:Option<&[u8]>){
+   let bound=b.as_ref().is_some_and(|b|b.identifier()==self.browser&&b.is_valid()!=0);
+   let action=worker_ack(self.done.load(Ordering::Acquire),id,self.enable,success!=0,bound);
+   match action{
+    WorkerAck::Ignore=>{},
+    WorkerAck::Fail=>{self.done.store(2,Ordering::Release);eprintln!("NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine={} stage={} success=false",generation().unwrap_or(0),if id==self.enable{"enable"}else{"stop"});},
+    WorkerAck::SendStop=>{
+     if self.done.compare_exchange(0,3,Ordering::AcqRel,Ordering::Acquire).is_err(){return;}
+     eprintln!("NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine={} stage=enable success=true",generation().unwrap_or(0));
+     if !b.as_deref().is_some_and(|browser|crate::cdp::send(browser,self.enable+1,"ServiceWorker.stopAllWorkers",serde_json::json!({}))){self.done.store(2,Ordering::Release);}
+    },
+    WorkerAck::Complete=>{self.done.store(1,Ordering::Release);eprintln!("NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine={} stage=stop success=true",generation().unwrap_or(0));}
+   }
+  }
+  fn on_dev_tools_agent_detached(&self,b:Option<&mut Browser>){if b.is_some_and(|b|b.identifier()==self.browser){self.done.store(2,Ordering::Release);}}
+ }
+}
 struct StopWorkers {
     _registration: Registration,
     done: Arc<std::sync::atomic::AtomicU8>,
 }
 impl StopWorkers {
     fn start(browser: &Browser) -> anyhow::Result<Self> {
-        let message = crate::cdp::reserve(1).ok_or_else(|| anyhow::anyhow!("restart cdp ids"))?;
+        let message = crate::cdp::reserve(2).ok_or_else(|| anyhow::anyhow!("restart cdp ids"))?;
         let done = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let registration = browser
             .host()
@@ -44,10 +90,10 @@ impl StopWorkers {
             crate::cdp::send(
                 browser,
                 message,
-                "ServiceWorker.stopAllWorkers",
+                "ServiceWorker.enable",
                 serde_json::json!({})
             ),
-            "restart worker stop refused"
+            "restart worker enable refused"
         );
         Ok(Self {
             _registration: registration,
@@ -333,7 +379,7 @@ pub fn poll(pages_closed: bool) -> bool {
     // context service workers before the final jar read; no late writer is
     // allowed between custody capture and normal CefShutdown.
     if a.workers.is_none(){a.workers=Some(StopWorkers::start(&a.browser)?);}
-    match a.workers.as_ref().unwrap().done.load(Ordering::Acquire){0=>continue,1=>{},_=>anyhow::bail!("restart worker stop failed")}
+    match a.workers.as_ref().unwrap().done.load(Ordering::Acquire){0|3=>continue,1=>{},_=>anyhow::bail!("restart worker stop failed")}
     if a.pending.is_none(){a.pending=Some(Pending::get(&a.browser).map_err(anyhow::Error::msg)?);}
     if let Some(reply)=a.pending.as_mut().and_then(|p|p.poll()){
      let clear=reply.map_err(anyhow::Error::msg)?;let cookies=CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
@@ -455,6 +501,37 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_worker_stop_requires_enabled_ack_then_exact_stop_ack() {
+        let enable = 301;
+        assert_eq!(
+            worker_ack(0, enable, enable, true, true),
+            WorkerAck::SendStop
+        );
+        assert_eq!(
+            worker_ack(3, enable + 1, enable, true, true),
+            WorkerAck::Complete
+        );
+        assert_eq!(
+            worker_ack(0, enable + 1, enable, true, true),
+            WorkerAck::Fail
+        );
+        assert_eq!(worker_ack(0, enable, enable, false, true), WorkerAck::Fail);
+        assert_eq!(
+            worker_ack(3, enable + 1, enable, false, true),
+            WorkerAck::Fail
+        );
+        assert_eq!(worker_ack(0, enable, enable, true, false), WorkerAck::Fail);
+        assert_eq!(
+            worker_ack(3, enable + 1, enable, true, false),
+            WorkerAck::Fail
+        );
+        assert_eq!(worker_ack(3, enable, enable, true, true), WorkerAck::Ignore);
+        assert_eq!(
+            worker_ack(0, enable + 2, enable, true, true),
+            WorkerAck::Ignore
+        );
+    }
     #[test]
     fn shared_barrier_never_selects_dedicated_service_page_or_worklet_targets() {
         let bytes=br#"{"targetInfos":[{"targetId":"A1","type":"shared_worker","url":"not-retained"},{"targetId":"A2","type":"worker"},{"targetId":"A3","type":"service_worker"},{"targetId":"A4","type":"page"},{"targetId":"A5","type":"worklet"}]}"#;

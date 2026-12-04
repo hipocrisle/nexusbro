@@ -131,6 +131,10 @@ def restart_log_events(cef_text, parent_text, owner):
         if contexts:
             item['normal_contexts'] = int(contexts)
         cef.append(item)
+    for engine, stage, success in re.findall(
+            r'^NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine=(\d{1,20})(?!\d) stage=(enable|stop) success=(true|false)\s*$', cef_text, re.M):
+        if int(engine) < 2 ** 64:
+            cef.append({'phase': 'service_worker_ack', 'engine': int(engine), 'stage': stage, 'success': success == 'true'})
     parent = []
     for marker, name in (('сохранение входов перед изменением', 'cookie_custody_begin'),
                          ('входы сохранены, CEF завершён и дерево процессов освобождено', 'owned_exit_and_custody_confirmed')):
