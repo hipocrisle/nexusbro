@@ -4,9 +4,9 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "combined_timezone_workers_and_vpn_recovery_acceptance_in_progress",
-    "source": "84118e4188399f69d75a641289a625665ecdc76b",
-    "build_run": "47368971579"
+    "status": "final_sync_history_guard_build_and_native_acceptance_pending",
+    "source": "118516d71613e39be036cece87f701cb5eecf592",
+    "build_run": "47370687677"
   },
   "release_policy": {
     "mode": "functional",
@@ -18,8 +18,8 @@
       "authorized": true,
       "authorization_type": "owner_instruction",
       "version": "0.2.31",
-      "source": "84118e4188399f69d75a641289a625665ecdc76b",
-      "build_run": "47368971579",
+      "source": "118516d71613e39be036cece87f701cb5eecf592",
+      "build_run": "47370687677",
       "baseline_version": "0.2.29",
       "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
       "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
@@ -63,6 +63,11 @@
       "status": "native_build_and_timezone_acceptance_in_progress",
       "source": "26eddefb5c4080f5b19b1a8c0e071860b2b338e0",
       "build_run": "47361063586"
+    },
+    {
+      "status": "combined_timezone_workers_and_vpn_recovery_acceptance_in_progress",
+      "source": "84118e4188399f69d75a641289a625665ecdc76b",
+      "build_run": "47368971579"
     }
   ],
   "vpn_recovery_acceptance": {
