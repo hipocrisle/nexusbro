@@ -69,6 +69,36 @@ def check_snapshot(observation, zone, offsets):
             'First-script Date offsets differ from the selected Super')
 
 
+def matching_loaded_tab(session, *, address=None, private=None, tab_id=None,
+                        new_ids=None, absent_ids=(), route=None, route_generation=None,
+                        replaced_browser=None, browser_id=None):
+    """An IPC send ACK does not mean the requested tab is the current snapshot."""
+    tabs = session.get('vkladki', [])
+    if any(item.get('id') in absent_ids for item in tabs):
+        return None
+    item = next((tab for tab in tabs if tab.get('id') == session.get('aktivnaya')), None)
+    if not item or type(item.get('browser_id')) is not int or item['browser_id'] <= 0 \
+            or item.get('zagruzka') or item.get('otlozhena') or item.get('route_pending') or item.get('route_error'):
+        return None
+    if address is not None and item.get('adres') != address:
+        return None
+    if private is not None and bool(item.get('privatnaya')) != private:
+        return None
+    if tab_id is not None and item.get('id') != tab_id:
+        return None
+    if new_ids is not None and item.get('id') in new_ids:
+        return None
+    if route is not None and item.get('route') != route:
+        return None
+    if route_generation is not None and item.get('route_generation') != route_generation:
+        return None
+    if replaced_browser is not None and item['browser_id'] == replaced_browser:
+        return None
+    if browser_id is not None and item['browser_id'] != browser_id:
+        return None
+    return item
+
+
 def iframe_target_trace(text, browser_id):
     counts = dict.fromkeys(('timezone', 'autoattach', 'resume'), 0)
     for browser, command in re.findall(
@@ -93,7 +123,7 @@ def minimal_timezone_trace(data):
             text = stream.read().decode('utf-8', errors='replace')
         for stage, rest in re.findall(r'NEXUSBRO_TIMEZONE stage=([a-z_]+)([^\n]*)', text):
             item = {'stage': stage[:40]}
-            for key, pattern in (('browser', r'\bbrowser=(\d+)'), ('command', r'\bcommand=(timezone|autoattach|resume)\b'),
+            for key, pattern in (('browser', r'\bbrowser=(\d+)'), ('command', r'\bcommand=(timezone|autoattach|resume|worker_autoattach|worker_resume)\b'),
                                  ('kind', r'\bkind=(iframe|worker|shared_worker|service_worker|page|other)\b'),
                                  ('success', r'\bsuccess=(true|false)\b'), ('waiting', r'\bwaiting=(true|false)\b'),
                                  ('reason', r'\breason=([a-z_]+)\b')):
@@ -435,16 +465,25 @@ def run(args):
             return min(cap, 240 - (time.monotonic() - started))
         def command(owner, action, **data):
             return call(client, 'obychnaya_komanda', id=owner, komanda={'deystvie': action, **data}, timeout=remaining())
-        def loaded(owner):
+        def loaded(owner, *, evidence=None, **expected):
             def ready():
                 session = rows(client, owner, timeout=remaining())
-                item = next((t for t in session['vkladki'] if t['id'] == session['aktivnaya']), None)
-                return item if item and item.get('browser_id', 0) > 0 and not item.get('zagruzka') else None
+                item = matching_loaded_tab(session, **expected)
+                if item and evidence:
+                    since, phase, zone = evidence
+                    with fixture.lock:
+                        arrivals = [entry for entry in fixture.receipts[since:] if entry['owner'] == owner
+                                    and entry['phase'] == phase and entry['kind'] == 'window']
+                    if not arrivals:
+                        return None
+                    for arrival in arrivals:
+                        check_snapshot(arrival.get('snapshot'), zone, EXPECTED.get(zone, original_system['offsets']))
+                return item
             return wait_for(ready, 'Actual timezone CEF document did not load', remaining())
-        def activate(owner, tab_id=1):
+        def activate(owner, tab_id=1, *, evidence=None):
             switch_super(client, owner, timeout=remaining())
             command(owner, 'vybrat', id=tab_id)
-            return loaded(owner)
+            return loaded(owner, tab_id=tab_id, private=False, address=fixture.url(owner, 'initial'), evidence=evidence)
         def lifecycle():
             value = call(client, 'super_lifecycle_snapshot', timeout=remaining())
             require(value.get('schema') == 1, 'Native lifecycle witness unavailable')
@@ -509,30 +548,40 @@ def run(args):
         observation(system, 'initial', shell_zone, initial_floor)
         report['stage'] = 'new-ordinary'
         activate(a)
-        floor = fixture.count(); command(a, 'novaya', adres=fixture.url(a, 'new'))
-        ordinary = loaded(a)
+        before_ids = {item['id'] for item in rows(client, a)['vkladki']}
+        new_url = fixture.url(a, 'new')
+        floor = fixture.count(); command(a, 'novaya', adres=new_url)
+        ordinary = loaded(a, address=new_url, private=False, new_ids=before_ids)
         new = observation(a, 'new', 'Asia/Almaty', floor)
         require(cookie(new) == cookie(initial), 'Ordinary tab unexpectedly changed the inherited profile')
         report['stage'] = 'private'
-        floor = fixture.count(); command(a, 'novaya_privatnaya', adres=fixture.url(a, 'private'))
-        private = loaded(a)
+        before_ids = {item['id'] for item in rows(client, a)['vkladki']}
+        private_url = fixture.url(a, 'private')
+        floor = fixture.count(); command(a, 'novaya_privatnaya', adres=private_url)
+        private = loaded(a, address=private_url, private=True, new_ids=before_ids)
         require(private.get('privatnaya') is True, 'Native command did not create an actual private tab')
         private_receipt = observation(a, 'private', 'Asia/Almaty', floor)
         require(cookie(private_receipt) != cookie(initial), 'Private tab reused normal profile cookies')
         command(a, 'zakryt', id=private['id'])
-        command(a, 'vybrat', id=ordinary['id']); loaded(a)
+        command(a, 'vybrat', id=ordinary['id'])
+        ordinary = loaded(a, tab_id=ordinary['id'], address=new_url, private=False, absent_ids=(private['id'],))
         report['stage'] = 'route-context'
         call(client, 'tab_route_set', id=a, tabId=ordinary['id'], route={'kind': 'connection', 'id': 'timezone-socks'},
              expectedGeneration=ordinary.get('route_generation', 0), timeout=remaining())
-        routed = loaded(a)
+        routed = loaded(a, tab_id=ordinary['id'], address=new_url, private=False,
+                        route={'kind': 'connection', 'id': 'timezone-socks'},
+                        route_generation=ordinary.get('route_generation', 0) + 1,
+                        replaced_browser=ordinary['browser_id'])
         require(routed.get('browser_id') != ordinary['browser_id'] and routed.get('route') == {'kind': 'connection', 'id': 'timezone-socks'}
                 and not routed.get('route_pending') and not routed.get('route_error'), 'Real route context was not acknowledged')
-        floor = fixture.count(); command(a, 'pereyti', id=routed['id'], adres=fixture.url(a, 'route'))
-        loaded(a)
+        route_url = fixture.url(a, 'route')
+        floor = fixture.count(); command(a, 'pereyti', id=routed['id'], adres=route_url)
+        loaded(a, tab_id=routed['id'], address=route_url, private=False, browser_id=routed['browser_id'])
         route_receipt = observation(a, 'route', 'Asia/Almaty', floor, 'Socks')
         require(cookie(route_receipt) != cookie(initial), 'Separate route context reused inherited cookies')
         require(any(event.get('authenticated') for event in socks.events), 'Real SOCKS route was never used')
-        command(a, 'zakryt', id=routed['id']); command(a, 'vybrat', id=1); loaded(a)
+        command(a, 'zakryt', id=routed['id']); command(a, 'vybrat', id=1)
+        loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False, absent_ids=(routed['id'], private['id']))
         report['stage'] = 'selected-super-edit'
         parent_before = native_app_identity(device)
         before = lifecycle()
@@ -540,7 +589,9 @@ def run(args):
         floor = fixture.count()
         edited = dict(records[0], timezone='Asia/Tokyo')
         call(client, 'izmenit', nastrojki=edited, timeout=remaining())
-        command(a, 'vybrat', id=1); loaded(a)
+        command(a, 'vybrat', id=1)
+        loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False,
+               evidence=(floor, 'initial', 'Asia/Tokyo'))
         edited_receipt = observation(a, 'initial', 'Asia/Tokyo', floor)
         require(cookie(edited_receipt) == cookie(initial), 'Timezone edit replaced the normal cookie profile')
         after = lifecycle()
@@ -549,7 +600,8 @@ def run(args):
         parent_after = native_app_identity(device)
         require((parent_after['pid'], parent_after['birth']) == (parent_before['pid'], parent_before['birth']),
                 'Timezone edit restarted the whole application')
-        floor = fixture.count(); activate(b); command(b, 'obnovit', id=1); loaded(b)
+        floor = fixture.count(); activate(b); command(b, 'obnovit', id=1)
+        loaded(b, tab_id=1, address=fixture.url(b, 'initial'), private=False, evidence=(floor, 'initial', 'UTC'))
         unchanged = observation(b, 'initial', 'UTC', floor)
         require(cookie(unchanged) == cookie(neighbor), 'Timezone edit disturbed another Super profile')
         for filename in ('vkladki.json', 'sohranennye.json'):
@@ -562,10 +614,10 @@ def run(args):
         shutdown = {}; close_for_privacy(client, device, shutdown); shutdowns.append(shutdown)
         device.stop_app()
         restart_floor = fixture.count(); client = device.start()
-        activate(a)
+        activate(a, evidence=(restart_floor, 'initial', 'Asia/Tokyo'))
         restored = observation(a, 'initial', 'Asia/Tokyo', restart_floor)
         require(cookie(restored) == cookie(initial), 'Normal restart lost the selected profile cookies')
-        activate(b)
+        activate(b, evidence=(restart_floor, 'initial', 'UTC'))
         restored_b = observation(b, 'initial', 'UTC', restart_floor)
         require(cookie(restored_b) == cookie(neighbor), 'Normal restart lost the independent neighbor profile')
         report['checks'].append({'normal_restart_restores_timezone_and_same_cookie_profiles': True})
@@ -637,10 +689,29 @@ def self_test():
             and 'navigator.serviceWorker.register(' in fixture.document(OWNERS[0], 'initial', extended=True)
             and 'new SharedWorker(' not in fixture.document(OWNERS[0], 'new'),
             'Extended workers escaped the bounded initial-only fixture')
+    old = {'id': 2, 'browser_id': 2, 'adres': 'http://fixture.test/new', 'privatnaya': False,
+           'route': {'kind': 'inherit'}, 'route_generation': 0, 'zagruzka': False}
+    private = dict(old, id=3, browser_id=3, adres='http://fixture.test/private', privatnaya=True)
+    wanted_private = {'address': private['adres'], 'private': True, 'new_ids': {1, 2}}
+    require(matching_loaded_tab({'aktivnaya': 2, 'vkladki': [old]}, **wanted_private) is None,
+            'Old active snapshot passed a pending private-tab command')
+    require(matching_loaded_tab({'aktivnaya': 3, 'vkladki': [old, private]}, **wanted_private) == private,
+            'Exact newly created private tab was not accepted')
+    require(matching_loaded_tab({'aktivnaya': 2, 'vkladki': [old, private]}, tab_id=2, absent_ids=(3,)) is None,
+            'Close acknowledgement accepted a still-present private tab')
+    routed = dict(old, browser_id=4, route={'kind': 'connection', 'id': 'fixture'}, route_generation=1)
+    wanted_route = {'tab_id': 2, 'route': routed['route'], 'route_generation': 1, 'replaced_browser': 2}
+    require(matching_loaded_tab({'aktivnaya': 2, 'vkladki': [old]}, **wanted_route) is None,
+            'Old route/browser snapshot passed a pending route command')
+    require(matching_loaded_tab({'aktivnaya': 2, 'vkladki': [dict(routed, route_pending=True)]}, **wanted_route) is None,
+            'Unacknowledged route snapshot was accepted')
+    require(matching_loaded_tab({'aktivnaya': 2, 'vkladki': [routed]}, **wanted_route) == routed,
+            'Acknowledged replacement route/browser was not accepted')
     return {'self_test': True, 'native_execution': False, 'catalog_version': catalog['version'],
             'checks': ['fixture_zones_in_catalog', 'wrong_zone_offsets_and_boolean_rejected',
                        'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction',
-                       'all_worker_kinds_own_first_snapshot_fetch_and_initial_only_extension']}
+                       'all_worker_kinds_own_first_snapshot_fetch_and_initial_only_extension',
+                       'old_active_private_close_and_route_snapshots_rejected_until_exact_ack']}
 
 
 if __name__ == '__main__':
