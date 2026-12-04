@@ -32,6 +32,7 @@ const journal={vklyuchena:true,zarezano:17,udaleny_elementy:3,propushcheno:101,p
 function Host(){
  const [value,setValue]=useState({...poUmolchaniyu});
  const [open,setOpen]=useState(true);
+ window.__externalSettings=patch=>setValue(previous=>({...previous,...patch}));window.__externalState=value;
  const mode=new URLSearchParams(location.search).get('mode')||'settings';
  const save=async(n)=>{window.__saveCalls.push(structuredClone(n));window.__inFlight++;window.__maxInFlight=Math.max(window.__maxInFlight,window.__inFlight);
   await new Promise(resolve=>setTimeout(resolve,window.__saveDelay||30));
@@ -153,6 +154,43 @@ def run():
                 page.wait_for_function('__closed===1')
                 assert page.evaluate('__saved.novaya_stranica')=='https://page.example.test/start'
                 results.append('settings-failure-stays-open/retry/incomplete-url-not-persisted/close-flush-url')
+                page.goto(url)
+                page.evaluate("__externalSettings({novaya_stranica:'https://external.example.test/from-sync'})")
+                page.wait_for_function("__externalState.novaya_stranica==='https://external.example.test/from-sync'")
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Вкладки и поиск',exact=True).click()
+                expect(page.get_by_role('textbox',name='Страница новой вкладки')).to_have_value('https://external.example.test/from-sync')
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                page.wait_for_function('__closed===1')
+                assert page.evaluate('__saveCalls.length')==0, 'Untouched URL overwrote an external setting'
+                assert page.evaluate('__externalState.novaya_stranica')=='https://external.example.test/from-sync'
+                page.goto(url)
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Вкладки и поиск',exact=True).click()
+                page.get_by_role('textbox',name='Страница новой вкладки').fill('https://')
+                page.evaluate("__externalSettings({novaya_stranica:'https://external.example.test/newer'})")
+                page.wait_for_function("__externalState.novaya_stranica==='https://external.example.test/newer'")
+                expect(page.get_by_role('textbox',name='Страница новой вкладки')).to_have_value('https://')
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
+                assert page.evaluate('__saveCalls.length')==0, 'Invalid URL draft was persisted'
+                page.get_by_role('textbox',name='Страница новой вкладки').fill('https://local.example.test/completed')
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                page.wait_for_function('__closed===1')
+                assert page.evaluate('__saved.novaya_stranica')=='https://local.example.test/completed'
+                page.goto(url)
+                page.evaluate('window.__rejectSaves=true')
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Вкладки и поиск',exact=True).click()
+                page.get_by_role('textbox',name='Страница новой вкладки').fill('https://local.example.test/retry')
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Внешний вид',exact=True).click()
+                expect(page.get_by_role('alert')).to_contain_text('Проверочный отказ записи')
+                page.evaluate("__externalSettings({novaya_stranica:'https://external.example.test/rollback'})")
+                page.wait_for_function("__externalState.novaya_stranica==='https://external.example.test/rollback'")
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Вкладки и поиск',exact=True).click()
+                expect(page.get_by_role('textbox',name='Страница новой вкладки')).to_have_value('https://local.example.test/retry')
+                page.evaluate('window.__rejectSaves=false')
+                page.get_by_role('button',name='Повторить',exact=True).click()
+                page.wait_for_function("__saved&&__saved.novaya_stranica==='https://local.example.test/retry'")
+                expect(page.get_by_role('alert')).to_have_count(0)
+                results.append('settings-external-url-synchronized/no-stale-write/invalid-draft-preserved/failed-pending-retained')
                 page.goto(url+'?mode=protection')
                 expect(page.get_by_text('Защита и блокировки',exact=True)).to_be_visible()
                 for count in ('17','3','101'):

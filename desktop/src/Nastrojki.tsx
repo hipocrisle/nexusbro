@@ -28,11 +28,14 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
   const [pageError, setPageError] = useState("");
   const closing = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
+  const newPageDirty = useRef(false);
   const newPageRef = useRef(newPage);
   newPageRef.current = newPage;
   const [name, setName] = useState(""); const [address, setAddress] = useState(""); const [test, setTest] = useState(""); const [testing, setTesting] = useState(false);
   useEffect(() => { void getVersion().then(setVersion).catch(() => {}); }, []);
   function commitNewPage(reportError = false): boolean {
+    // Untouched text must never overwrite a setting received from another window/sync.
+    if (!newPageDirty.current) return true;
     const text = newPageRef.current.trim();
     let valid = text === "about:blank";
     try { const url = new URL(text); valid ||= ["http:", "https:"].includes(url.protocol) && !!url.hostname; } catch { /* An incomplete address remains a local draft. */ }
@@ -42,8 +45,16 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
     }
     setPageError("");
     field("novaya_stranica", text);
+    newPageDirty.current = false;
     return true;
   }
+  useEffect(() => {
+    // Read the autosave draft, not raw props: it retains a failed pending write.
+    if (!newPageDirty.current) {
+      newPageRef.current = n.novaya_stranica;
+      setNewPage(n.novaya_stranica);
+    }
+  }, [n.novaya_stranica]);
   useEffect(() => {
     const timer = window.setTimeout(() => { commitNewPage(); }, 600);
     return () => window.clearTimeout(timer);
@@ -107,7 +118,7 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
           <p className="settings-tip">Ширину левой панели меняйте перетаскиванием её границы.</p>
         </>}
         {section === "vkladki" && <><h3>Открывайте привычным способом</h3><label>Поисковая система<Vybor aria-label="Поисковая система" value={n.poisk} onChange={(e) => field("poisk", e.target.value)}><option value="duckduckgo">DuckDuckGo</option><option value="google">Google</option><option value="yandex">Яндекс</option></Vybor></label>
-          <label>Страница новой вкладки<input aria-label="Страница новой вкладки" value={newPage} aria-invalid={!!pageError} aria-describedby={pageError ? "new-page-error" : undefined} onChange={(e) => { setNewPage(e.target.value); setPageError(""); }} onBlur={() => { commitNewPage(true); }} placeholder="about:blank" />{pageError && <small id="new-page-error" role="alert" className="settings-field-error">{pageError}</small>}</label>
+          <label>Страница новой вкладки<input aria-label="Страница новой вкладки" value={newPage} aria-invalid={!!pageError} aria-describedby={pageError ? "new-page-error" : undefined} onChange={(e) => { newPageDirty.current = true; setNewPage(e.target.value); setPageError(""); }} onBlur={() => { commitNewPage(true); }} placeholder="about:blank" />{pageError && <small id="new-page-error" role="alert" className="settings-field-error">{pageError}</small>}</label>
           <label>Масштаб страниц<Vybor aria-label="Масштаб страниц" value={n.masshtab_stranic} onChange={(e) => field("masshtab_stranic", Number(e.target.value))}>{[50,67,75,80,90,100,110,125,150,175,200].map((v) => <option key={v} value={v}>{v}%</option>)}</Vybor></label>
           <label className="galka"><input type="checkbox" checked={!!n.panel_zakladok} onChange={e=>field("panel_zakladok",e.target.checked)}/><span>Показывать панель закладок<small>Также переключается через Ctrl+Shift+B.</small></span></label>
           <label className="galka"><input type="checkbox" aria-label="Экономить память неактивных вкладок" checked={n.memory_saver} onChange={e=>field("memory_saver",e.target.checked)}/><span>Экономить память неактивных вкладок<small>Не выгружать вкладки с медиа, звонками, вводом и загрузками. Страница восстановится при открытии.</small></span></label>
