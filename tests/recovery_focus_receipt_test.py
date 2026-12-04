@@ -3,8 +3,8 @@
 
 Extracts the pure recovery_focus_role via ast (the module itself runs argparse
 at import and is Windows-only), verifies classification and privacy, and
-source-checks the wiring: single Ctrl+Shift+L, original error preserved,
-sanitized receipt fields only.
+checks native readiness prerequisites and AST wiring: one chord outside loops,
+mandatory real lock UI, scoped read-only L observer, and sanitized receipts.
 """
 import ast
 import json
@@ -43,15 +43,35 @@ def main():
                                    [(0, '', []), (10, 'nexusbro.exe', []), (11, 'msedgewebview2.exe', []),
                                     (12, 'nexusbro.exe', ['--type=gpu']), (99, 'x.exe', [])])
 
-    # Обвязка в исходнике
-    lock_block = SRC[SRC.index('def recovery_lock'):]
-    lock_block = lock_block[:lock_block.index('def recovery_choose_original')]
-    checks['single_shortcut'] = lock_block.count("gui.hotkey('ctrl','shift','l')") == 1
-    checks['no_shortcut_retry'] = 'for ' not in lock_block.replace('for x in uia_descendants', '') and 'while ' not in lock_block
-    checks['no_js_lock'] = 'invoke(' not in lock_block and 'lock_browser' not in lock_block
-    checks['original_error_reraised'] = 'raise  # первоначальная ошибка сохраняется' in lock_block
-    checks['receipt_before_and_after'] = "'before':before" in lock_block and "'after':recovery_focus_receipt()" in lock_block
-    checks['receipt_on_failure_path'] = lock_block.index('except Exception:') < lock_block.index("'after':recovery_focus_receipt()")
+    # Bounded readiness sampling may loop; the actual chord must never do so.
+    tree=ast.parse(SRC)
+    lock_fn=next(node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef) and node.name=='recovery_lock')
+    is_chord=lambda node: isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name) and node.func.value.id=='gui' and node.func.attr=='hotkey' and [arg.value if isinstance(arg,ast.Constant) else None for arg in node.args]==['ctrl','shift','l']
+    chords=[node for node in ast.walk(lock_fn) if is_chord(node)]
+    loops=[node for node in ast.walk(lock_fn) if isinstance(node,(ast.For,ast.While,ast.AsyncFor))]
+    checks['single_shortcut']=len(chords)==1
+    checks['no_shortcut_retry']=all(not any(is_chord(node) for node in ast.walk(loop)) for loop in loops)
+    checks['required_native_lock_ui']=any(isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='recovery_control' and node.args and isinstance(node.args[0],ast.Constant) and node.args[0].value=='Мастер-пароль для разблокировки браузера' for node in ast.walk(lock_fn))
+    checks['no_js_lock']=not any(isinstance(node,ast.Call) and ((isinstance(node.func,ast.Name) and node.func.id in ('invoke','lock_browser')) or (isinstance(node.func,ast.Attribute) and node.func.attr in ('evaluate','execute_script'))) for node in ast.walk(lock_fn))
+    checks['original_error_propagates']=not any(isinstance(node,ast.ExceptHandler) for node in ast.walk(lock_fn))
+    lock_block=ast.get_source_segment(SRC,lock_fn)
+    checks['receipt_before_and_after']="'before':before" in lock_block and "'after':recovery_focus_receipt()" in lock_block
+    checks['receipt_on_failure_path']=any(isinstance(node,ast.Try) and node.finalbody and "'chord_receipt':observed" in ''.join(ast.get_source_segment(SRC,part) for part in node.finalbody) for node in ast.walk(lock_fn))
+    checks['one_physical_address_click']=sum(isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name) and node.func.value.id=='gui' and node.func.attr=='click' for node in ast.walk(lock_fn))==1
+    checks['scoped_l_observer']=any(isinstance(node,ast.With) and any(isinstance(item.context_expr,ast.Call) and isinstance(item.context_expr.func,ast.Name) and item.context_expr.func.id=='recovery_l_chord_receipt' for item in node.items) and any(is_chord(child) for child in ast.walk(node)) for node in ast.walk(lock_fn))
+    ready_fn=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='recovery_shortcut_ready')
+    namespace={};exec(compile(ast.Module(body=[ready_fn],type_ignores=[]),'<ready>','exec'),namespace)
+    ready=namespace['recovery_shortcut_ready']
+    prerequisites=('foreground_is_main','active_is_main','focus_root_is_main','focus_is_child_of_main','ctrl_released','shift_released','alt_released','win_released')
+    good=dict.fromkeys(prerequisites,True)
+    checks['readiness_all_prerequisites']=ready(good)
+    checks['readiness_rejects_each_false_or_missing']=all(not ready({**good,key:False}) and not ready({k:v for k,v in good.items() if k!=key}) for key in prerequisites)
+    checks['readiness_requires_bool']=not ready({**good,'foreground_is_main':1})
+    hook_fn=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='recovery_l_chord_receipt')
+    hook_source=ast.get_source_segment(SRC,hook_fn)
+    checks['observer_only_records_l']="key.vkCode==0x4c or key.scanCode==0x26" in hook_source
+    checks['observer_removed_in_finally']=any(isinstance(node,ast.Try) and node.finalbody and 'UnhookWindowsHookEx' in ''.join(ast.get_source_segment(SRC,part) for part in node.finalbody) for node in ast.walk(hook_fn))
+    checks['observer_never_replaces_input']='CallNextHookEx' in hook_source and all(value not in hook_source for value in ('SendInput','keybd_event','PostMessageW','set_value'))
 
     # Санитизация квитанции: только фиксированные поля, без PID/заголовков/путей
     receipt_fn = SRC[SRC.index('def recovery_focus_receipt'):SRC.index('def recovery_lock')]

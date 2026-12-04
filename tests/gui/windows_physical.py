@@ -18,6 +18,7 @@ import urllib.parse
 import pyautogui as gui
 import http.server
 import threading
+from contextlib import contextmanager
 import socket
 import psutil
 from PIL import ImageGrab
@@ -120,6 +121,80 @@ def recovery_focus_role(focus_pid, app_pid, family_pids, process_name, cmdline):
     if any(str(arg).startswith('--type=') or arg == '--nb-dvizhok' for arg in (cmdline or [])):
         return 'cef'
     return 'shell'
+
+
+def recovery_shortcut_ready(facts):
+    """All native prerequisites must agree; ownership alone is insufficient."""
+    return all(facts.get(key) is True for key in (
+        'foreground_is_main', 'active_is_main', 'focus_root_is_main',
+        'focus_is_child_of_main', 'ctrl_released', 'shift_released',
+        'alt_released', 'win_released'))
+
+
+@contextmanager
+def recovery_l_chord_receipt(snapshot):
+    """Observe only L key-down during one chord; never collect typed text.
+
+    This hook never handles/replaces input. A dedicated message pump makes the
+    hook effective while pyautogui is sending the ordinary physical OS chord.
+    Removal completes BEFORE the caller can type a master password.
+    """
+    receipt={'hook_ready':False,'hook_removed':False,'l_down':[]}
+    state={'hook':None,'thread':0};ready=threading.Event()
+    hook_type=ctypes.WINFUNCTYPE(ctypes.c_ssize_t,ctypes.c_int,wintypes.WPARAM,wintypes.LPARAM)
+    u.SetWindowsHookExW.argtypes=[ctypes.c_int,hook_type,wintypes.HINSTANCE,wintypes.DWORD]
+    u.SetWindowsHookExW.restype=wintypes.HANDLE
+    u.CallNextHookEx.argtypes=[wintypes.HANDLE,ctypes.c_int,wintypes.WPARAM,wintypes.LPARAM]
+    u.CallNextHookEx.restype=ctypes.c_ssize_t
+    u.UnhookWindowsHookEx.argtypes=[wintypes.HANDLE];u.UnhookWindowsHookEx.restype=wintypes.BOOL
+    u.PostThreadMessageW.argtypes=[wintypes.DWORD,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+    kernel=ctypes.windll.kernel32
+    kernel.GetModuleHandleW.argtypes=[wintypes.LPCWSTR];kernel.GetModuleHandleW.restype=wintypes.HMODULE
+    kernel.GetCurrentThreadId.restype=wintypes.DWORD
+    class Key(ctypes.Structure):
+        _fields_=[('vkCode',wintypes.DWORD),('scanCode',wintypes.DWORD),('flags',wintypes.DWORD),('time',wintypes.DWORD),('extra',ctypes.c_size_t)]
+    def pump():
+        state['thread']=kernel.GetCurrentThreadId()
+        message=wintypes.MSG()
+        u.PeekMessageW(ctypes.byref(message),None,0,0,0)  # Create the worker message queue before publishing ready.
+        @hook_type
+        def observe(code,message,payload):
+            try:
+                if code>=0 and message in (0x100,0x104):
+                    key=ctypes.cast(payload,ctypes.POINTER(Key)).contents
+                    if (key.vkCode==0x4c or key.scanCode==0x26) and len(receipt['l_down'])<4:
+                        facts=snapshot()
+                        receipt['l_down'].append({**facts,'vk_l':key.vkCode==0x4c,
+                            'scan_l':key.scanCode==0x26,'injected':bool(key.flags&0x10),
+                            'ctrl_down':not facts['ctrl_released'],
+                            'shift_down':not facts['shift_released']})
+            except Exception:
+                receipt['observer_error']=True
+            return u.CallNextHookEx(state['hook'],code,message,payload)
+        try:
+            state['hook']=u.SetWindowsHookExW(13,observe,kernel.GetModuleHandleW(None),0)
+            receipt['hook_ready']=bool(state['hook']);ready.set()
+            if not state['hook']:return
+            message=wintypes.MSG()
+            while u.GetMessageW(ctypes.byref(message),None,0,0)>0:
+                u.TranslateMessage(ctypes.byref(message));u.DispatchMessageW(ctypes.byref(message))
+        except Exception:
+            receipt['observer_error']=True;ready.set()
+        finally:
+            if state['hook'] and not receipt['hook_removed']:
+                receipt['hook_removed']=bool(u.UnhookWindowsHookEx(state['hook']))
+    worker=threading.Thread(target=pump,daemon=True);worker.start()
+    try:
+        assert ready.wait(2) and receipt['hook_ready'],'Scoped L observer did not initialize'
+        yield receipt
+    finally:
+        # Unhook from the caller too: no later credential input can be observed
+        # even if the worker has not consumed its WM_QUIT yet.
+        if state['hook'] and not receipt['hook_removed']:
+            receipt['hook_removed']=bool(u.UnhookWindowsHookEx(state['hook']))
+        if state['thread']:u.PostThreadMessageW(state['thread'],0x12,0,0)
+        worker.join(timeout=2)
+        assert receipt['hook_removed'] and not worker.is_alive(),'Scoped L observer did not shut down'
 
 
 def rect(h):
@@ -1424,32 +1499,45 @@ try:
                 receipt['receipt']='unavailable'
             return receipt
         def recovery_lock():
-            address=focus_ui('Адрес страницы',['Edit','ComboBox'])
-            # UIA HasKeyboardFocus describes its node, not the native input
-            # window. The earlier shell shortcut test already checks this root;
-            # retain the same OS prerequisite across the recovery restart too.
-            info=GuiThreadInfo();info.cbSize=ctypes.sizeof(info)
-            assert u.GetGUIThreadInfo(0,ctypes.byref(info))
-            root_before=focus_root_facts(info)
-            if not root_before['focus_root_is_main']:
-                box=address.rectangle()
-                gui.click((box.left+box.right)//2,(box.top+box.bottom)//2)
-                time.sleep(.15)
+            # Exactly one real click. UIA SetFocus alone is not proof that the
+            # native foreground/input queue is ready after restart/modal close.
+            address=ui('Адрес страницы',['Edit','ComboBox'])
+            box=address.rectangle();gui.click((box.left+box.right)//2,(box.top+box.bottom)//2)
+            def native_facts():
+                info=GuiThreadInfo();info.cbSize=ctypes.sizeof(info)
                 assert u.GetGUIThreadInfo(0,ctypes.byref(info))
-            root_ready=focus_root_facts(info)
-            results.append({'recovery_native_focus_root':{'stage':recovery_stage,
-                'before':root_before,'ready':root_ready}})
-            assert root_ready['focus_root_is_main'],'Recovery shortcut keyboard focus root is not the main window'
-            before=receipt=recovery_focus_receipt()
-            gui.hotkey('ctrl','shift','l',interval=.05)
+                facts=focus_root_facts(info)
+                return {'foreground_is_main':int(u.GetForegroundWindow() or 0)==int(main_hwnd),
+                    'active_is_main':int(info.hwndActive or 0)==int(main_hwnd),
+                    'focus_root_is_main':facts['focus_root_is_main'],
+                    'focus_is_child_of_main':facts['focus_is_child_of_main'],
+                    'ctrl_released':(u.GetAsyncKeyState(0x11)&0x8000)==0,
+                    'shift_released':(u.GetAsyncKeyState(0x10)&0x8000)==0,
+                    'alt_released':(u.GetAsyncKeyState(0x12)&0x8000)==0,
+                    'win_released':all((u.GetAsyncKeyState(key)&0x8000)==0 for key in (0x5b,0x5c))}
+            samples=[];stable=0;deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                facts=native_facts();samples.append(facts)
+                stable=stable+1 if recovery_shortcut_ready(facts) else 0
+                if stable>=2:break
+                time.sleep(.1)
+            results.append({'recovery_native_input_gate':{'stage':recovery_stage,
+                'physical_clicks':1,'stable_samples':stable,'samples':samples[-10:]}})
+            assert stable>=2,'Recovery shortcut native foreground/input queue did not become ready'
+            before=recovery_focus_receipt()
+            observed=None
             try:
+                with recovery_l_chord_receipt(native_facts) as observed:
+                    gui.hotkey('ctrl','shift','l',interval=.05)  # ONE chord, never retried.
+                events=observed['l_down']
+                assert len(events)==1 and not observed.get('observer_error'),'The single physical L key-down was not observed exactly once'
+                event=events[0]
+                assert all(event[key] for key in ('foreground_is_main','active_is_main','focus_root_is_main','focus_is_child_of_main','ctrl_down','shift_down','alt_released','win_released')),'Physical L was delivered outside the verified main-window chord'
+                # This remains the authoritative product acceptance condition.
                 recovery_control('Мастер-пароль для разблокировки браузера',['Edit'])
-            except Exception:
+            finally:
                 results.append({'recovery_lock_focus':{'stage':recovery_stage,
-                    'before':before,'after':recovery_focus_receipt()}})
-                raise  # первоначальная ошибка сохраняется без изменений
-            results.append({'recovery_lock_focus':{'stage':recovery_stage,
-                'before':before,'after':recovery_focus_receipt()}})
+                    'before':before,'after':recovery_focus_receipt(),'chord_receipt':observed}})
         def recovery_choose_original():
             # IDs encode creation nanos; the core returns this exact newest-first
             # order. Match ciphertext bytes, never guess from duplicate dates.
