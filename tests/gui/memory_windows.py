@@ -438,7 +438,11 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
         checkbox = wait(lambda: find("Экономить память неактивных вкладок", ["CheckBox"]), "No actual automatic memory setting")
         if checkbox.iface_toggle.CurrentToggleState != 1:
             raise AssertionError("Automatic memory saving is not enabled by default")
-        click("Отмена", ["Button"])
+        # Inspect without changing any setting. The workspace now applies edits
+        # immediately and closes through its explicitly labelled close control.
+        click("Закрыть настройки", ["Button"])
+        wait(lambda: find("Закрыть настройки", ["Button"]) is None,
+             "Automatic policy settings did not actually close")
         if (data / "nastrojki.json").read_bytes() != initial_policy_bytes:
             raise AssertionError("Read-only automatic policy inspection modified settings")
         report["checks"].append({"default_automatic_on_normal_30_minutes_without_settings_mutation": True})
@@ -778,7 +782,9 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
             server.server_close()
         report["total_seconds"] = time.monotonic() - started
         checkpoint()
-        print(json.dumps({k: report.get(k) for k in ["completed", "checks", "error"]}, ensure_ascii=False))
+        # Windows consoles can use a non-UTF-8 code page; do not mask the real
+        # native failure with a secondary UnicodeEncodeError in diagnostics.
+        print(json.dumps({k: report.get(k) for k in ["completed", "checks", "error"]}, ensure_ascii=True))
 
 
 def main():
