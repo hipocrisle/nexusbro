@@ -4,31 +4,31 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "awaiting_final_windows_acceptance_and_publication_approval",
-    "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
-    "build_run": "47338973338"
+    "status": "native_build_and_timezone_acceptance_in_progress",
+    "source": "26eddefb5c4080f5b19b1a8c0e071860b2b338e0",
+    "build_run": "47361063586"
   },
   "release_policy": {
     "mode": "functional",
     "performance_claim": false,
     "memory_process_changed": false,
     "playback_path": "default_compatible_same_height",
-    "reason": "Approved Soft UI integration; existing media implementation and memory lifecycle policy unchanged. No performance claim.",
+    "reason": "Combined Soft UI and explicit per-Super timezone. Existing media implementation and memory lifecycle policy unchanged; custom timezone bootstrap requires new native acceptance. No performance claim.",
     "public_playback_deferral": {
-      "authorized": false,
+      "authorized": true,
       "authorization_type": "owner_instruction",
       "version": "0.2.31",
-      "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
-      "build_run": "47338973338",
+      "source": "26eddefb5c4080f5b19b1a8c0e071860b2b338e0",
+      "build_run": "47361063586",
       "baseline_version": "0.2.29",
       "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
-      "reason": "Prepared candidate-bound UI-only release policy. Publication remains on hold; historical playback is not current-binary playback."
+      "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
     }
   },
   "public_youtube": {
     "playback_accepted": false,
     "prior_diagnostics_do_not_accept_candidate": true,
-    "status": "not_repeated_for_unchanged_media_ui_candidate"
+    "status": "not_repeated_for_unchanged_media_functional_candidate"
   },
   "blockers": [
     "New timezone source/build and native Windows/Linux acceptance required; old 50e6171 is superseded."

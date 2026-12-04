@@ -59,6 +59,7 @@ PRODUCER_JOB_NAMES = {
 # listed; a missing, skipped or failed mandatory step rejects the evidence.
 PRODUCER_REQUIRED = {
     'windows': (
+        'Native first-script timezone isolation before long GUI acceptance',
         'Собрать',
         'Verify real backup crypto and rollback filesystem',
         'Verify every packaged YouTube helper and notice before execution',
@@ -81,6 +82,7 @@ PRODUCER_REQUIRED = {
         'Проверить содержимое установщика Windows',
     ),
     'linux': (
+        'Native first-script timezone isolation before long GUI acceptance',
         'Собрать',
         'Verify real backup crypto and rollback filesystem',
         'Verify every packaged YouTube helper and notice before execution',

@@ -98,8 +98,8 @@ def validate_paired_report(value, source, build):
 
 
 NATIVE_REQUIRED={
- 'runtime':('Native browser essentials of the same Windows installer','Native Windows prepare-update drains engines before runtime','Extract installer and check actual Windows screen','Native Windows media playback lock and normal exit','Native Windows saved-download open and folder actions','Native Windows page save and offline MHTML reopen','Native Windows per-tab routes and trusted HTTPS'),
- 'Native Linux from existing matching binary':('Verify native media and normal owned exit with typed diagnostics','Verify ordinary download status and saved-file actions','Verify native page save and offline MHTML reopen','Actual whole-Super sleep, guarded media, isolated profiles and wake (Linux reuse)','Native per-tab routes, isolated profiles and trusted HTTPS','Native encrypted vault, UI lock and two-device sync','Native browser essentials from exact existing binary','Native recovery sync and backup from exact existing binary'),
+ 'runtime':('Native Windows first-script timezone gate before long runtime acceptance','Native browser essentials of the same Windows installer','Native Windows prepare-update drains engines before runtime','Extract installer and check actual Windows screen','Native Windows media playback lock and normal exit','Native Windows saved-download open and folder actions','Native Windows page save and offline MHTML reopen','Native Windows per-tab routes and trusted HTTPS'),
+ 'Native Linux from existing matching binary':('Native Linux first-script timezone gate before long runtime acceptance','Verify native media and normal owned exit with typed diagnostics','Verify ordinary download status and saved-file actions','Verify native page save and offline MHTML reopen','Actual whole-Super sleep, guarded media, isolated profiles and wake (Linux reuse)','Native per-tab routes, isolated profiles and trusted HTTPS','Native encrypted vault, UI lock and two-device sync','Native browser essentials from exact existing binary','Native recovery sync and backup from exact existing binary'),
 }
 def validate_native_jobs(jobs, allow_producer=False):
     """Reuse jobs keep the historical name+step contract. Verified producer
@@ -198,7 +198,7 @@ def validate_public_playback_deferral(state,version,source,build,changed,baselin
     """
     candidates={
         ('0.2.30','2c0dc1bef7e7d1971892d34f1271d75f1b7e8159','47131291280'),
-        ('0.2.31','50e6171c630ce27407dfc33d00f38a4f43f6c6f2','47338973338'),
+        ('0.2.31','26eddefb5c4080f5b19b1a8c0e071860b2b338e0','47361063586'),
     }
     assert (version,source,str(build)) in candidates,'Playback deferral candidate mismatch'
     assert release_gates(state)==('functional',False,False),'Playback deferral cannot waive performance or memory changes'
