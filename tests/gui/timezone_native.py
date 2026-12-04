@@ -88,6 +88,7 @@ def minimal_timezone_trace(data):
         for stage, rest in re.findall(r'NEXUSBRO_TIMEZONE stage=([a-z_]+)([^\n]*)', text):
             item = {'stage': stage[:40]}
             for key, pattern in (('browser', r'\bbrowser=(\d+)'), ('command', r'\bcommand=(timezone|autoattach|resume)\b'),
+                                 ('kind', r'\bkind=(iframe|worker|shared_worker|service_worker|page|other)\b'),
                                  ('success', r'\bsuccess=(true|false)\b'), ('waiting', r'\bwaiting=(true|false)\b'),
                                  ('reason', r'\breason=([a-z_]+)\b')):
                 match = re.search(pattern, rest)
@@ -167,7 +168,13 @@ class Fixture:
                     return
                 if endpoint.path == '/worker.js':
                     # Snapshot is the first executed statement in this worker.
-                    code = 'const first=' + SNAPSHOT + ';postMessage(first);close();'
+                    # The worker itself owns the HTTP proof; the parent message
+                    # handler is diagnostic only and never fabricates a receipt.
+                    code = ('const first=' + SNAPSHOT + ';const q=new URLSearchParams(self.location.search);'
+                            'const body={nonce:q.get("nonce"),owner:q.get("owner"),phase:q.get("phase"),family:q.get("family"),'
+                            'kind:"worker",source:"worker_fetch",snapshot:first};'
+                            'fetch("/receipt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})'
+                            '.then(response=>{postMessage({reported:response.ok});close()},()=>{postMessage({reported:false});close()});')
                     self.send(code.encode(), 'text/javascript; charset=utf-8')
                     with fixture.lock:
                         fixture.worker_requests['served_200'] += 1
@@ -221,6 +228,8 @@ class Fixture:
                         return
                     if item.get('kind') not in KINDS:
                         raise ValueError()
+                    if item['kind'] == 'worker' and item.get('source') != 'worker_fetch':
+                        raise ValueError()
                     with fixture.lock:
                         item['lane'] = fixture.peers.get(self.client_address[1], 'Direct')
                         item['origin_host'] = urllib.parse.urlsplit('http://' + self.headers.get('Host', '')).hostname
@@ -261,8 +270,8 @@ class Fixture:
                      'const known=["SecurityError","TypeError","ReferenceError","SyntaxError","Error"];const name=known.includes(e?.name)?e.name:"Other";'
                      'let script="unknown";try{if(new URL(e?.filename||"",location.href).pathname==="/worker.js")script="worker"}catch{}'
                      'return {name,category,script,line:Number.isInteger(e?.lineno)?e.lineno:0,column:Number.isInteger(e?.colno)?e.colno:0}};'
-                     'let worker;try{worker=new Worker(' + json.dumps(worker) + ');'
-                     'worker.onmessage=e=>{workerEvent("message");report("worker",e.data)};'
+                     'let worker;try{worker=new Worker(' + json.dumps(worker) + '+"&family="+encodeURIComponent(family));'
+                     'worker.onmessage=()=>workerEvent("message");'
                      'worker.onerror=e=>workerEvent("load_or_script_error",workerError(e));'
                      'worker.onmessageerror=()=>workerEvent("message_error");workerEvent("constructed");'
                      '}catch(e){workerEvent("constructor_error",workerError(e))}')
@@ -293,6 +302,7 @@ class Fixture:
             zone, offsets = snapshot.get('zone'), snapshot.get('offsets')
             result.append({'owner': item['owner'], 'phase': item['phase'], 'kind': item['kind'],
                            'family': family, 'lane': item['lane'], 'origin_host': item['origin_host'],
+                           'source': 'worker_fetch' if item.get('source') == 'worker_fetch' else 'document_fetch',
                            'zone': zone[:128] if isinstance(zone, str) else None,
                            'offsets': offsets if isinstance(offsets, list) and len(offsets) == 2
                            and all(type(value) is int and -1440 <= value <= 1440 for value in offsets) else None})
@@ -307,6 +317,8 @@ class Fixture:
             # leak, even if the earlier document's worker never finished.
             for item in observed:
                 check_snapshot(item.get('snapshot'), zone, offsets)
+                if item['kind'] == 'worker':
+                    require(item.get('source') == 'worker_fetch', 'Worker first-script proof did not come from its own fetch')
                 expected_host = 'localhost' if item['kind'] == 'cross_iframe_1' else '127.0.0.1'
                 require(item['origin_host'] == expected_host, 'Iframe chain did not use the required distinct loopback origins')
                 if lane:
