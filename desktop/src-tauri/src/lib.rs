@@ -25,6 +25,8 @@ mod shell_focus_handoff;
 #[cfg(target_os="linux")]
 mod cef_native_focus;
 mod app_shutdown_protocol;
+mod super_restart_protocol;
+mod super_restart_parent;
 mod cef_app_shutdown;
 mod app_shutdown_parent;
 mod window_recovery;
@@ -613,11 +615,13 @@ async fn podgotovit_dvizhok(
         if !v.hibernate.lease_acquired(zapusk_id){nash.ostanovit();if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}return net("Запуск отменён");}
         match v.hibernate.restore_wire(){Ok(wire)=>wire,Err(_)=>{nash.ostanovit();if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}return net("Не удалось подготовить сохранённый вход");}}
     };
+    let restart_restore=match super_restart_parent::restore_wire(id,zapusk_id){Ok(wire)=>wire,Err(_)=>{drop(lease);nash.ostanovit();if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}return net("Не удалось подготовить сохранённые входы. Прежние данные сохранены для повторного запуска.");}};
+    if restore.is_some()&&restart_restore.is_some(){drop(lease);nash.ostanovit();if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}return net("Конфликт восстановления профиля");}
     if app_shutdown_parent::is_draining(){
         drop(lease);nash.ostanovit();if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}
         return net("Браузер завершает работу");
     }
-    let mut ditya = match cef_dvizhok::zapustit_cep(id, &cherez, adres, nashe, nastrojki.rezat_reklamu, m, &route_bootstrap, zapusk_id, lease, restore.is_some(), &nastrojki.timezone) {
+    let mut ditya = match cef_dvizhok::zapustit_cep(id, &cherez, adres, nashe, nastrojki.rezat_reklamu, m, &route_bootstrap, zapusk_id, lease, restore.is_some(), restart_restore.is_some(), &nastrojki.timezone) {
         Ok(d) => d,
         Err(e) => {
             nash.ostanovit();
@@ -630,7 +634,7 @@ async fn podgotovit_dvizhok(
     };
 
     let stdout = ditya.take_stdout().unwrap();
-    let kanal = cef_dvizhok::kanal_komand_bootstrap(ditya.take_stdin().unwrap(),restore);
+    let kanal = cef_dvizhok::kanal_komand_bootstrap(ditya.take_stdin().unwrap(),restart_restore.or(restore));
     {
         let mut v = s.vkladki.lock().unwrap();
         match v.get_mut(id).filter(|vk| vk.zapusk_id == zapusk_id && vk.zapusk_idet) {
@@ -686,6 +690,7 @@ async fn podgotovit_dvizhok(
                 return;
             }
             if data["tip"]=="browser-lock"{browser_lock::request_lock(h_ui.clone());return;}
+            if super_restart_parent::receive(&h_ui,&id_ui,zapusk_id,&data){return;}
             if app_shutdown_parent::receive(&h_ui,&id_ui,zapusk_id,&data){return;}
             if tab_route_parent::receive(&h_ui,&id_ui,zapusk_id,&data){return;}
             if passwords::receive(&h_ui,&id_ui,&data){return;}
@@ -722,9 +727,9 @@ async fn podgotovit_dvizhok(
         let Some(vk) = v.get_mut(&id_fon)
             .filter(|vk| vk.zapusk_id == zapusk_id && vk.zapusk_idet && vk.proc.is_some())
         else { return };
-        vk.zapusk_idet = false;
         if app_shutdown_parent::is_draining(){return;}
         if let Some(okno) = okno {
+            vk.zapusk_idet = false;
             vk.okno = Some(okno);
             vk.hibernate.ready(zapusk_id);
             drop(v);
@@ -735,11 +740,15 @@ async fn podgotovit_dvizhok(
             okna_app::vosstanovit(&h,&s,&id_fon,zapusk_id);
             zapisat_v_zhurnal(format!("{id_fon}: запуск ок, окно {okno}"));
         } else {
+            // Keep the startup busy gate through the ACTUAL owned tree reap.
+            // A missing map owner alone must never admit a rollback/replacement.
+            let mut ownership=DeletionGuard::new();
             let resursy = (vk.proc.take(), vk.nash_proxy.take(), vk.tunnel.take());
             drop(v);
             ostanovit_resursy(resursy.0, resursy.1, resursy.2);
             release_route_resources(&h,&s, &id_fon, zapusk_id);
-            if let Some(v)=s.vkladki.lock().unwrap().get_mut(&id_fon).filter(|v|v.zapusk_id==zapusk_id&&v.proc.is_none()){v.hibernate.no_child_start_failed(zapusk_id);}
+            if let Some(v)=s.vkladki.lock().unwrap().get_mut(&id_fon).filter(|v|v.zapusk_id==zapusk_id&&v.proc.is_none()){v.hibernate.no_child_start_failed(zapusk_id);v.zapusk_idet=false;}
+            ownership.stopped=true;
             zapisat_v_zhurnal(format!("{id_fon}: движок не ответил за 25 с (см. cef.log)"));
             oshibka_dvizhka_super(&h,&s,&id_fon,"Движок не ответил за 25 секунд. Откройте эту супервкладку повторно; подробности — в диагностике.");
         }
@@ -872,7 +881,78 @@ fn ostanovit_resursy(
     }
 }
 
+fn super_edit_busy()->&'static std::sync::Mutex<std::collections::HashSet<String>>{static BUSY:std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>>=std::sync::OnceLock::new();BUSY.get_or_init(Default::default)}
+struct SuperEditGuard(String);
+impl SuperEditGuard{fn acquire(id:&str)->Option<Self>{if super_edit_busy().lock().ok()?.insert(id.to_owned()){Some(Self(id.to_owned()))}else{None}}}
+impl Drop for SuperEditGuard{fn drop(&mut self){if let Ok(mut busy)=super_edit_busy().lock(){busy.remove(&self.0);}}}
+
+/// A configuration edit is not an application quit. Keep this Super's native
+/// owner, proxy and profile lease until cookie custody + CEF shutdown + exact
+/// contained tree exit all agree. Never force a clean restart on timeout.
+async fn ostanovit_dlya_izmeneniya(app:&tauri::AppHandle,s:&State<'_,Sostoyanie>,id:&str)->Result<u64,String>{
+    let (engine,channel)={let mut map=s.vkladki.lock().unwrap();
+        if app_shutdown_parent::is_draining(){return Err("Браузер завершает работу".into());}
+        let v=map.get_mut(id).ok_or("Супервкладка не найдена")?;
+        if v.proc.is_none()||(v.zapusk_idet&&super_restart_parent::request(id,v.zapusk_id).is_none()){return Err("Дождитесь завершения запуска супервкладки".into());}
+        let c=v.kanal.clone().ok_or("Нет канала сохранения профиля")?;
+        // The per-Super starting gate suppresses watchdog/auto-hibernation.
+        // Do NOT put the hibernation machine into Stopping: its independent
+        // reaper must not steal ownership from this cookie transaction.
+        v.zapusk_idet=true;(v.zapusk_id,c)
+    };
+    zapisat_v_zhurnal(format!("{id}: сохранение входов перед изменением, поколение {engine}"));
+    let was_pending=super_restart_parent::request(id,engine).is_some();
+    let prepare=match super_restart_parent::begin(id,engine){Ok(p)=>p,Err(_)=>{if !was_pending{if let Some(v)=s.vkladki.lock().unwrap().get_mut(id).filter(|v|v.zapusk_id==engine){v.zapusk_idet=false;}}return Err("Не удалось начать сохранение входов. Повторите изменение.".into());}};
+    if channel.try_send(sessiya::Komanda::SuperRestartPrepare{prepare}).is_err(){
+        if !was_pending{let _=super_restart_parent::cancel_unsent(id,engine);if let Some(v)=s.vkladki.lock().unwrap().get_mut(id).filter(|v|v.zapusk_id==engine){v.zapusk_idet=false;}}
+        return Err("Не удалось отправить сохранение входов. Повторите изменение.".into());
+    }
+    let started=std::time::Instant::now();
+    loop{
+        if app_shutdown_parent::is_draining(){return Err("Браузер завершает работу; изменение отменено".into());}
+        match super_restart_parent::status(id,engine){
+            Err(_)=>return Err("Не удалось подтвердить сохранение входов. Прежние настройки и профиль удерживаются; повторите изменение.".into()),
+            Ok(false)=>{},
+            Ok(true)=>{
+                let a=app.clone();let owner_id=id.to_owned();
+                let released=tauri::async_runtime::spawn_blocking(move||{
+                    let state:State<Sostoyanie>=a.state();let mut map=state.vkladki.lock().unwrap();
+                    if app_shutdown_parent::is_draining(){return None;}
+                    let v=map.get_mut(&owner_id).filter(|v|v.zapusk_id==engine)?;
+                    let p=v.proc.as_mut()?;
+                    if p.probe()!=super_process_owner::ExitProbe::Exited{return None;}
+                    let owner=v.proc.take()?;
+                    match owner.complete(){Ok(())=>{let ownership=DeletionGuard::new();v.kanal=None;v.okno=None;v.zapas_pid=None;v.zapusk_idet=false;v.hibernate=Default::default();Some((v.nash_proxy.take(),v.tunnel.take(),ownership))},Err(owner)=>{v.proc=Some(owner);None}}
+                }).await.map_err(|_|"Не удалось проверить завершение движка".to_string())?;
+                if let Some((proxy,tunnel,mut ownership))=released{
+                    tauri::async_runtime::spawn_blocking(move||ostanovit_resursy(None,proxy,tunnel)).await.map_err(|_|"Завершение сетевых ресурсов не подтверждено".to_string())?;
+                    release_route_resources(app,s,id,engine);ownership.stopped=true;
+                    zapisat_v_zhurnal(format!("{id}: входы сохранены, CEF завершён и дерево процессов освобождено, поколение {engine}"));return Ok(engine);
+                }
+            }
+        }
+        if started.elapsed()>std::time::Duration::from_secs(45){return Err("Сохранение профиля не подтверждено. Прежние настройки сохранены, принудительное завершение не выполнялось. Повторите изменение.".into());}
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+async fn dozhdatsya_restart_vhoda(s:&State<'_,Sostoyanie>,id:&str)->bool{
+    let started=std::time::Instant::now();
+    loop{
+        if app_shutdown_parent::is_draining(){return false;}
+        let observed={let map=s.vkladki.lock().unwrap();map.get(id).map(|v|(v.zapusk_id,v.zapusk_idet,v.proc.is_some(),v.okno.is_some()))};
+        match observed{
+            Some((generation,false,true,true)) if super_restart_parent::is_restored(id,generation)=>return true,
+            Some((_,false,false,_))|None=>return false,
+            _=>{}
+        }
+        if started.elapsed()>std::time::Duration::from_secs(30){return false;}
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 async fn ostanovit_vnutri(app:&tauri::AppHandle,s: &State<'_, Sostoyanie>, id: &str) {
+    if s.vkladki.lock().unwrap().get(id).is_some_and(|v|super_restart_parent::request(id,v.zapusk_id).is_some()){return;}
     perevod::otmenit_super(id);
     let resursy = {
         let mut v = s.vkladki.lock().unwrap();
@@ -901,10 +981,10 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nas
     if !supervkladki::ikona_dopustima(&nastrojki.ikona){return Ok(net("Неизвестный значок супер-вкладки"));}
     if !supervkladki::cvet_dopustim(&nastrojki.cvet){return Ok(net("Неизвестный цвет супер-вкладки"));}
     v_zhurnal_granica("izmenit", &nastrojki.id, "вход");
-    let (staraya, aktivnaya_stranica) = {
+    let Some(_edit_guard)=SuperEditGuard::acquire(&nastrojki.id)else{return Ok(net("Изменение этой супервкладки уже выполняется. Дождитесь результата."));};
+    let staraya = {
         let v = s.vkladki.lock().unwrap();
-        let vk = v.get(&nastrojki.id).ok_or("такой супер-вкладки нет")?;
-        (vk.nastrojki.clone(), vk.obychnye.as_ref().map(|s| s.aktivnaya))
+        v.get(&nastrojki.id).ok_or("такой супер-вкладки нет")?.nastrojki.clone()
     };
     if staraya.privatnaya!=nastrojki.privatnaya{return Ok(net("Приватный режим задаётся при создании супер-вкладки"));}
     let nuzhen_restart=staraya.timezone!=nastrojki.timezone||staraya.proxy!=nastrojki.proxy||staraya.proxy_uzel!=nastrojki.proxy_uzel||staraya.adres!=nastrojki.adres||staraya.rezat_reklamu!=nastrojki.rezat_reklamu||staraya.pustaya!=nastrojki.pustaya;
@@ -916,12 +996,15 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nas
             return Ok(net("Выбранный узел не прошёл проверку HTTP(S). Прежние настройки и подключение сохранены. Выберите другой узел или повторите проверку."));
         }
     }
+    let was_running=s.vkladki.lock().unwrap().get(&nastrojki.id).is_some_and(|v|v.proc.is_some()||v.zapusk_idet);
+    let stopped_engine=if was_running&&nuzhen_restart{match ostanovit_dlya_izmeneniya(&app,&s,&nastrojki.id).await{Ok(engine)=>Some(engine),Err(error)=>return Ok(net(error))}}else{None};
+    if app_shutdown_parent::is_draining(){return Ok(net("Браузер завершает работу; настройки не изменены."));}
     let rabotaet = {
         let mut v = s.vkladki.lock().unwrap();
         match v.get_mut(&nastrojki.id) {
             Some(vk) => {
                 vk.nastrojki = nastrojki.clone();
-                vk.proc.is_some() || vk.zapusk_idet
+                was_running
             }
             None => return Ok(net("такой супер-вкладки нет")),
         }
@@ -936,17 +1019,18 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nas
         if let Some(n) = list.iter_mut().find(|n| n.id == archive.id) { *n = archive; }
     })).await.map_err(|e| e.to_string())??;
     if rabotaet && nuzhen_restart {
-        ostanovit_vnutri(&app,&s, &nastrojki.id).await;
-        let result = zapustit_vnutri(&app, &s, &nastrojki.id).await;
-        if result.ok {
-            let id = if nastrojki.pustaya { Some(1) } else { aktivnaya_stranica };
-            if let Some(id) = id {
-                if let Some(k) = s.vkladki.lock().unwrap().get(&nastrojki.id).and_then(|v| v.kanal.clone()) {
-                    let _ = k.try_send(sessiya::Komanda::Vybrat { id });
-                }
-            }
-        }
+        // Preserve the owner's CURRENT selection throughout the awaited edit.
+        // primenit_vidimost reads it again when the new native window is ready.
+        let mut result = zapustit_s_aktivaciej(&app, &s, &nastrojki.id,false).await;
+        if result.ok&&stopped_engine.is_some()&&!dozhdatsya_restart_vhoda(&s,&nastrojki.id).await{result=net("Новый движок не подтвердил восстановление входов");}
+        if result.ok{if let Some(engine)=stopped_engine{let generation=s.vkladki.lock().unwrap().get(&nastrojki.id).map(|v|v.zapusk_id).unwrap_or(0);if super_restart_parent::is_restored(&nastrojki.id,generation){let _=super_restart_parent::finish(&nastrojki.id,engine);}else{return Ok(net("Восстановление входов ещё не подтверждено; данные удерживаются для повторного запуска."));}}}
         if !result.ok && (smena_seti || staraya.timezone != nastrojki.timezone) {
+            // Never install OLD metadata over a still-live NEW-timezone
+            // process: zapustit would merely return an existing-owner success.
+            // Its existing 25s startup failure path must first reap that NEW
+            // instance; the old sealed cookie custody remains available.
+            if app_shutdown_parent::is_draining(){return Ok(net("Браузер завершает работу; новое изменение не подтверждено."));}
+            if s.vkladki.lock().unwrap().get(&nastrojki.id).is_some_and(|v|v.proc.is_some()||v.zapusk_idet){return Ok(net("Новый движок не подтвердил восстановление. Его настройки пока сохранены, входы удерживаются для повторного запуска после завершения движка."));}
             // Между проверкой и запуском сеть может измениться: возвращаем прежний выход.
             {
                 let mut v = s.vkladki.lock().unwrap();
@@ -957,12 +1041,12 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nas
             let _ = tauri::async_runtime::spawn_blocking(move || supervkladki::obnovit_sohranennye(|list| {
                 if let Some(n) = list.iter_mut().find(|n| n.id == archive.id) { *n = archive; }
             })).await;
-            let old = zapustit_vnutri(&app, &s, &nastrojki.id).await;
+            // The async startup watchdog releases a failed child's exact
+            // owner before rollback is allowed to acquire the old profile.
+            let mut old = zapustit_s_aktivaciej(&app, &s, &nastrojki.id,false).await;
+            if old.ok&&stopped_engine.is_some()&&!dozhdatsya_restart_vhoda(&s,&nastrojki.id).await{old=net("Прежний движок не подтвердил восстановление входов");}
             if old.ok {
-                let id = if staraya.pustaya { Some(1) } else { aktivnaya_stranica };
-                if let Some(k) = s.vkladki.lock().unwrap().get(&nastrojki.id).and_then(|v| v.kanal.clone()) {
-                    if let Some(id) = id { let _ = k.try_send(sessiya::Komanda::Vybrat { id }); }
-                }
+                if let Some(engine)=stopped_engine{let generation=s.vkladki.lock().unwrap().get(&nastrojki.id).map(|v|v.zapusk_id).unwrap_or(0);if super_restart_parent::is_restored(&nastrojki.id,generation){let _=super_restart_parent::finish(&nastrojki.id,engine);}else{return Ok(net("Прежние настройки сохранены; восстановление входов не подтверждено."));}}
                 return Ok(net("Новый выход не запустился. Прежние настройки и подключение восстановлены."));
             }
             return Ok(net("Новый выход не запустился. Прежние настройки сохранены, но восстановить подключение не удалось. Повторите подключение супер-вкладки."));

@@ -260,6 +260,7 @@ pub fn zapustit_cep(
     generation:u64,
     lease:crate::super_process_owner::ProfileLease,
     restoring:bool,
+    restart_restoring:bool,
     timezone:&str,
 ) -> anyhow::Result<crate::super_process_owner::ProcessOwner> {
     anyhow::ensure!(crate::timezone_protocol::valid_id(timezone),"Неизвестный часовой пояс");
@@ -295,6 +296,7 @@ pub fn zapustit_cep(
     cmd.arg(format!("--nb-engine-generation={generation}"));
     if !timezone.is_empty(){cmd.arg(format!("--nb-timezone={timezone}"));}
     if restoring {cmd.arg("--nb-restore-escrow");}
+    if restart_restoring {cmd.arg("--nb-restore-super-restart");}
     if crate::privatnost::eto_id(id){cmd.arg("--nb-private-profile");}
     if crate::passwords::enabled(){cmd.arg("--nb-passwords");}
     let (browser_locked,lock_generation)=crate::browser_lock::engine_state();

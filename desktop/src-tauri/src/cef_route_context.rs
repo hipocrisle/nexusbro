@@ -298,6 +298,25 @@ impl Registry {
             _ => Ok(None),
         }
     }
+    /// Restart escrow covers every already-open NORMAL jar, including routes
+    /// without a current tab. In-memory/private contexts are never exported.
+    pub fn restart_contexts(&self)->anyhow::Result<Vec<(String,RequestContext)>>{
+        if self.private{return Ok(Vec::new());}
+        let mut result=Vec::new();
+        for ((key,private),entry) in &self.entries{
+            if *private{continue;}
+            anyhow::ensure!(matches!(entry.state.load(Ordering::Acquire),1|3),"Профиль ещё не готов к сохранению входов");
+            result.push((key.clone(),entry.context.clone()));
+        }
+        result.sort_by(|a,b|a.0.cmp(&b.0));Ok(result)
+    }
+    /// Open an OWNED disk jar with its existing path and network admission denied.
+    /// Later route preparation supplies the new process-local proxy before use.
+    pub fn restart_open(&mut self,key:&str)->anyhow::Result<Option<RequestContext>>{
+        anyhow::ensure!(!self.private,"Приватный профиль нельзя импортировать");
+        if self.all_owned()?.is_none(){return Ok(None);}
+        self.entries.get(&(key.to_owned(),false)).map(|e|Some(e.context.clone())).ok_or_else(||anyhow::anyhow!("Профиль маршрута не принадлежит этой супервкладке"))
+    }
     /// Opens only owned disk profiles without admitting network or starting VPN.
     /// The hard limit bounds malformed/foreign directories; errors never report a partial clear.
     pub fn all_owned(&mut self) -> anyhow::Result<Option<Vec<RequestContext>>> {

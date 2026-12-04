@@ -18,6 +18,7 @@ use std::{
 use tauri::{Emitter, Manager};
 
 const GRACE: Duration = Duration::from_secs(10);
+const RESTART_GRACE: Duration = Duration::from_secs(45);
 const RETRY: Duration = Duration::from_millis(150);
 const POLL: Duration = Duration::from_millis(50);
 const MAX_SENDS: u8 = 3;
@@ -31,6 +32,7 @@ static RETAINED: Mutex<Vec<ProcessOwner>> = Mutex::new(Vec::new());
 type Key = (String, u64);
 #[derive(Clone)]
 struct Entry {
+    grace: Duration,
     request: Option<Request>,
     acked: bool,
     timely_ack: bool,
@@ -43,6 +45,7 @@ struct Entry {
 impl Entry {
     fn new(engine: u64) -> Self {
         Self {
+            grace: GRACE,
             request: Request::fresh(engine).ok(),
             acked: false,
             timely_ack: false,
@@ -52,6 +55,29 @@ impl Entry {
             done: false,
             clean: false,
         }
+    }
+    fn for_owner(id: &str, engine: u64) -> Self {
+        if let Some(request) = crate::super_restart_parent::request(id, engine) {
+            let acked = crate::super_restart_parent::acknowledged(id, engine);
+            Self {
+                grace: RESTART_GRACE,
+                request: Some(request),
+                acked,
+                timely_ack: acked,
+                sends: 0,
+                last_send: None,
+                forced: false,
+                done: false,
+                clean: false,
+            }
+        } else {
+            Self::new(engine)
+        }
+    }
+    fn expired(&self, now: Instant, started: Option<Instant>, fallback: bool) -> bool {
+        started
+            .map(|start| now.saturating_duration_since(start) >= self.grace)
+            .unwrap_or(fallback)
     }
     fn send_due(&self, now: Instant, expired: bool) -> bool {
         !expired
@@ -255,7 +281,7 @@ fn schedule_exit(app: &tauri::AppHandle) {
     }
 }
 
-fn parse_ack(data: &serde_json::Value) -> Option<Ack> {
+pub(crate) fn parse_ack(data: &serde_json::Value) -> Option<Ack> {
     // Bound shape BEFORE cloning/deserializing. Unknown fields never enter UI.
     let outer = data.as_object()?;
     if outer.len() != 2 || outer.get("tip")?.as_str()? != ACK_TIP {
@@ -319,11 +345,11 @@ pub(crate) fn receive(
     let Ok(mut state) = coordinator().lock() else {
         return true;
     };
-    let timely = state.started.is_some_and(|start| start.elapsed() <= GRACE);
+    let started = state.started;
     if let Some(entry) = state.entries.get_mut(&(super_id.into(), engine)) {
         if !entry.done && entry.request.as_ref().is_some_and(|req| ack.matches(req)) {
             entry.acked = true;
-            entry.timely_ack |= timely;
+            entry.timely_ack |= started.is_some_and(|start| start.elapsed() <= entry.grace);
         }
     }
     true
@@ -461,7 +487,8 @@ fn discover(app: &tauri::AppHandle) -> usize {
                     pending += 1;
                     continue;
                 }
-                state.entries.insert((id, engine), Entry::new(engine));
+                let entry = Entry::for_owner(&id, engine);
+                state.entries.insert((id, engine), entry);
             }
         } else if starting || !sleeping || residual_network {
             if !state.entries.contains_key(&(id.clone(), engine))
@@ -483,11 +510,12 @@ fn send_all(app: &tauri::AppHandle, now: Instant, expired: bool) {
         let Ok(mut state) = coordinator().lock() else {
             return;
         };
+        let started = state.started;
         state
             .entries
             .iter_mut()
             .filter_map(|(key, entry)| {
-                if !entry.send_due(now, expired) {
+                if !entry.send_due(now, entry.expired(now, started, expired)) {
                     return None;
                 }
                 entry.sends += 1;
@@ -587,11 +615,17 @@ fn poll_owners(app: &tauri::AppHandle, expired: bool) {
             .entries
             .iter()
             .filter(|(_, e)| !e.done)
-            .map(|(key, e)| (key.clone(), e.clone()))
+            .map(|(key, e)| {
+                (
+                    key.clone(),
+                    e.clone(),
+                    e.expired(Instant::now(), state.started, expired),
+                )
+            })
             .collect::<Vec<_>>()
     };
     let s = app.state::<crate::Sostoyanie>();
-    for (key, entry) in entries {
+    for (key, entry, expired) in entries {
         // Linux probe can reap an exited leader and release its numeric PID
         // reservation. Keep that reservation until ACK admission (or explicit
         // deadline fallback), instead of needlessly probing ahead of the ACK.
@@ -706,7 +740,10 @@ fn drain(app: tauri::AppHandle) {
             schedule_exit(&app);
             return;
         }
-        if expired && !warned {
+        let forced = coordinator()
+            .lock()
+            .is_ok_and(|state| state.entries.values().any(|entry| entry.forced));
+        if expired && !warned && forced {
             warned = true;
             if let Some(value) = receipt(pending, false) {
                 output.write(&value);
@@ -815,6 +852,17 @@ mod tests {
         late.acked = true;
         late.completed();
         assert!(!late.clean);
+    }
+    #[test]
+    fn adopted_restart_has_its_own_grace_without_extending_ordinary_shutdown() {
+        let start = Instant::now();
+        let ordinary = Entry::new(9);
+        let mut targeted = ordinary.clone();
+        targeted.grace = RESTART_GRACE;
+        assert!(ordinary.expired(start + Duration::from_secs(11), Some(start), false));
+        assert!(!targeted.expired(start + Duration::from_secs(11), Some(start), true));
+        assert!(targeted.expired(start + RESTART_GRACE, Some(start), false));
+        assert_eq!(targeted.request, ordinary.request);
     }
     #[test]
     fn retries_are_bounded_and_deadline_stops_sending() {

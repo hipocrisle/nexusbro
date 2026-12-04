@@ -34,6 +34,8 @@ from youtube_player_native import OwnedWindowManager, close_for_privacy, native_
 
 DATES = ('2026-01-01T12:00:00Z', '2026-12-01T12:00:00Z')
 OWNERS = ('timezone-almaty', 'timezone-utc', 'timezone-system')
+PRIVATE_OWNER = 'pvt-timezone-private'
+FIXTURE_OWNERS = (*OWNERS, PRIVATE_OWNER)
 EXPECTED = {'Asia/Almaty': [-300, -300], 'UTC': [0, 0], 'Asia/Tokyo': [-540, -540]}
 SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offsets:'
             + json.dumps(DATES) + '.map(date=>new Date(date).getTimezoneOffset())})')
@@ -81,6 +83,14 @@ def cookie_markers(family):
 def cookie_continuity(before, after):
     old, new = cookie_markers(before), cookie_markers(after)
     return {'persistent': old[0] == new[0], 'session': old[1] == new[1]}
+
+
+def private_cookie_policy(before, after, normal_families):
+    old, new = cookie_markers(before), cookie_markers(after)
+    normal = [cookie_markers(family) for family in normal_families]
+    return {'persistent_reset': old[0] != new[0], 'session_reset': old[1] != new[1],
+            'normal_cookie_copy_absent': all(values[index] != family[index]
+                                           for values in (old, new) for family in normal for index in (0, 1))}
 
 
 def matching_loaded_tab(session, *, address=None, private=None, tab_id=None,
@@ -215,7 +225,7 @@ class Fixture:
                 query = urllib.parse.parse_qs(endpoint.query)
                 owner = query.get('owner', [''])[0]
                 phase = query.get('phase', [''])[0]
-                if owner not in OWNERS or query.get('nonce') != [fixture.nonce] or len(phase) > 40:
+                if owner not in FIXTURE_OWNERS or query.get('nonce') != [fixture.nonce] or len(phase) > 40:
                     if worker:
                         with fixture.lock:
                             worker['rejected_404'] += 1
@@ -265,7 +275,7 @@ class Fixture:
                         raise ValueError()
                     item = json.loads(self.rfile.read(size))
                     if not isinstance(item, dict) or item.get('nonce') != fixture.nonce \
-                            or item.get('owner') not in OWNERS \
+                            or item.get('owner') not in FIXTURE_OWNERS \
                             or not isinstance(item.get('family'), str) or not 1 <= len(item['family']) <= 80 \
                             or not isinstance(item.get('phase'), str) or len(item['phase']) > 40:
                         raise ValueError()
@@ -448,6 +458,7 @@ def run(args):
               'coverage': {'window_first_inline': 'not_executed', 'iframe_first_inline': 'not_executed',
                            'cross_origin_iframe_level_1': 'not_executed', 'cross_origin_iframe_level_2': 'not_executed',
                            'owned_oopif_guard_sequences': 'not_executed',
+                           'private_super_timezone_edit': 'not_executed',
                            'dedicated_worker_first_script': 'not_executed', 'shared_worker': 'not_executed',
                            'service_worker': 'not_executed', 'physical_picker': 'separate_frontend_criterion'}}
     fixture = device = socks = wm = None
@@ -674,6 +685,50 @@ def run(args):
         report['checks'].append({'selected_super_restart_only': True, 'application_identity_preserved': True,
                                  'normal_cookie_profile_preserved': True, 'session_cookie_preserved_on_super_restart': True,
                                  'neighbor_generation_cookie_unchanged': True})
+        report['stage'] = 'private-super-create'
+        private_baseline = lifecycle()
+        normal_generations = {owner: identity(private_baseline[owner]) for owner in (a, b)}
+        private_definition = dict(super_record(PRIVATE_OWNER, 'Timezone private Super',
+                                              fixture.url(PRIVATE_OWNER, 'private-super'), private=True),
+                                  timezone='Asia/Almaty')
+        floor = fixture.count()
+        call(client, 'otkryt', nastrojki=private_definition, timeout=remaining())
+        switch_super(client, PRIVATE_OWNER, timeout=remaining())
+        command(PRIVATE_OWNER, 'vybrat', id=1)
+        loaded(PRIVATE_OWNER, tab_id=1, address=private_definition['adres'], private=True,
+               evidence=(floor, 'private-super', 'Asia/Almaty'))
+        private_initial = observation(PRIVATE_OWNER, 'private-super', 'Asia/Almaty', floor)
+        private_engine = identity(lifecycle()[PRIVATE_OWNER])
+        require(all(cookie_markers(private_initial)[index] != cookie_markers(normal)[index]
+                    for normal in (initial, neighbor) for index in (0, 1)),
+                'Private Super creation copied normal-profile cookies')
+        report['stage'] = 'private-super-timezone-edit'
+        floor = fixture.count()
+        call(client, 'izmenit', nastrojki=dict(private_definition, timezone='Asia/Tokyo'), timeout=remaining())
+        command(PRIVATE_OWNER, 'vybrat', id=1)
+        loaded(PRIVATE_OWNER, tab_id=1, address=private_definition['adres'], private=True,
+               evidence=(floor, 'private-super', 'Asia/Tokyo'))
+        private_edited = observation(PRIVATE_OWNER, 'private-super', 'Asia/Tokyo', floor)
+        report['private_super_cookie_policy'] = private_cookie_policy(private_initial, private_edited, (initial, neighbor))
+        require(all(report['private_super_cookie_policy'].values()),
+                'Private Super timezone restart retained private cookies or imported normal cookies')
+        private_after = lifecycle()
+        require(identity(private_after[PRIVATE_OWNER])[1] != private_engine[1]
+                and all(identity(private_after[owner]) == generation for owner, generation in normal_generations.items()),
+                'Private Super timezone edit restarted a normal Super or failed to restart itself')
+        call(client, 'zakryt', id=PRIVATE_OWNER, sohranit=False, timeout=remaining())
+        wait_for(lambda: not any(item['id'] == PRIVATE_OWNER for item in call(client, 'spisok', timeout=remaining())),
+                 'Private Super did not actually close', remaining())
+        closed_private = lifecycle()
+        require(PRIVATE_OWNER not in closed_private
+                and all(identity(closed_private[owner]) == generation for owner, generation in normal_generations.items()),
+                'Private Super close affected normal engine generations')
+        activate(a)
+        report['coverage']['private_super_timezone_edit'] = 'passed'
+        report['checks'].append({'private_super_almaty_to_tokyo_first_scripts': True,
+                                 'private_super_session_and_persistent_cookies_reset': True,
+                                 'private_super_never_imports_normal_cookies': True,
+                                 'private_super_edit_preserves_normal_engine_generations': True})
         report['stage'] = 'normal-restart'
         shutdown = {}; close_for_privacy(client, device, shutdown); shutdowns.append(shutdown)
         device.stop_app()
@@ -786,12 +841,23 @@ def self_test():
     require('window_session_cookie' in fixture.document(OWNERS[0], 'pure')
             and all('window_session_cookie' not in fixture.worker_document(kind) and SESSION_COOKIE not in fixture.worker_document(kind)
                     for kind in ('worker', *EXTENDED_KINDS)), 'Session-cookie fixture data escaped the document-only proof')
+    private_before = {'window': {'cookie': 'c' * 32, 'window_session_cookie': 'd' * 32}}
+    private_after = {'window': {'cookie': 'e' * 32, 'window_session_cookie': 'f' * 32}}
+    require(all(private_cookie_policy(private_before, private_after, (marker_family,)).values()),
+            'Fresh isolated private cookie markers were not recognized')
+    require(not all(private_cookie_policy(private_before, private_before, (marker_family,)).values()),
+            'Retaining private cookies across restart was accepted')
+    require(not private_cookie_policy(private_before, marker_family, (marker_family,))['normal_cookie_copy_absent'],
+            'Copying normal cookies into a private Super was accepted')
+    require(PRIVATE_OWNER.startswith('pvt-') and PRIVATE_OWNER in FIXTURE_OWNERS and PRIVATE_OWNER not in OWNERS,
+            'Private Super fixture identity was mixed into the normal owner loops')
     return {'self_test': True, 'native_execution': False, 'catalog_version': catalog['version'],
             'checks': ['fixture_zones_in_catalog', 'wrong_zone_offsets_and_boolean_rejected',
                        'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction',
                        'all_worker_kinds_own_first_snapshot_fetch_and_initial_only_extension',
                        'old_active_private_close_and_route_snapshots_rejected_until_exact_ack',
-                       'persistent_and_session_cookie_replacements_or_missing_witness_rejected']}
+                       'persistent_and_session_cookie_replacements_or_missing_witness_rejected',
+                       'private_super_cookie_retention_and_normal_cookie_import_rejected']}
 
 
 if __name__ == '__main__':

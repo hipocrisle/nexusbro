@@ -8,6 +8,8 @@ pub mod app_shutdown_protocol;
 pub mod super_cookie_escrow;
 #[path = "../../../desktop/src-tauri/src/super_hibernation_protocol.rs"]
 pub mod super_hibernation_protocol;
+#[path = "../../../desktop/src-tauri/src/super_restart_protocol.rs"]
+pub mod super_restart_protocol;
 #[path = "../../../desktop/src-tauri/src/tab_routes.rs"]
 pub mod tab_routes;
 #[path = "../../../desktop/src-tauri/src/sessiya.rs"]

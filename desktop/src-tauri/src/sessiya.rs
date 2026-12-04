@@ -60,6 +60,8 @@ pub struct Sessiya {
 pub enum Komanda {
     SiteInfo { id:u64, request:String, expected_browser:i32, expected_url:String, expected_route_generation:u64 },
     AppShutdown { request:crate::app_shutdown_protocol::Request },
+    SuperRestartPrepare {prepare:crate::super_restart_protocol::Prepare},
+    SuperRestartAck {request:crate::app_shutdown_protocol::Request},
     OknoNovoe { label:String, parent:u64, x:i32, y:i32, w:u32, h:u32, privatnaya:bool, #[serde(default)] sessiya:Option<Sessiya> },
     OknoKomanda { label:String, komanda:Box<Komanda> },
     OknoZakryt { label:String },

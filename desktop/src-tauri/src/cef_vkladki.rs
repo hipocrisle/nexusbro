@@ -1,3 +1,5 @@
+#[path = "cef_super_restart.rs"]
+mod cef_super_restart;
 #[path = "cef_super_hibernation.rs"]
 mod cef_super_hibernation;
 pub fn take_hibernate_shutdown_token()->Option<crate::super_hibernation_protocol::Token>{cef_super_hibernation::take_shutdown()}
@@ -549,6 +551,7 @@ pub fn rabotat(
     let (tx, rx) = channel();
     #[cfg(target_os = "windows")]
     let (rx, event_relay) = crate::cef_events::relay(&tx, rx, Sobytie::Komanda(Komanda::ObnovitInterfeys), request_wake)?;
+    if std::env::args().any(|a|a=="--nb-restore-super-restart"){cef_super_restart::restore_startup(&k)?;}
     let restored_scroll=if std::env::args().any(|a|a=="--nb-restore-escrow"){
         cef_super_hibernation::restore_startup(&k,&mut s,&tx,&rx)?
     }else{HashMap::new()};
@@ -852,6 +855,7 @@ impl Rabota {
         for event in events {
             if self.hibernate.app_shutdown_event(&event,&self.k){continue;}
             match event {
+            Sobytie::Komanda(Komanda::SuperRestartAck{request})=>cef_super_restart::ack(&request),
             Sobytie::YoutubeReady(ready)=>{crate::youtube_light_jobs::finish(ready.browser,ready.operation);}
             Sobytie::YoutubeResumeFixtureReady(ready)=>crate::cef_youtube_resume_fixture::discard(ready),
             Sobytie::YoutubeFocus{..}=>crate::cef_youtube_focus::finish(),
@@ -886,7 +890,8 @@ impl Rabota {
         crate::cef_page_save::poll(&self.brauzery,&self.tx);
         let closed=self.app_shutdown_closed();
         if self.label.is_empty(){
-            crate::cef_app_shutdown::poll_drained(closed&&!crate::youtube_light_jobs::any_active()&&!(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active())&&!crate::cef_youtube_resume_fixture::any_pending());
+            let cookie_drained=cef_super_restart::poll(closed);
+            crate::cef_app_shutdown::poll_drained(cookie_drained&&closed&&!crate::youtube_light_jobs::any_active()&&!(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active())&&!crate::cef_youtube_resume_fixture::any_pending());
         }
         Ok(())
     }
@@ -1046,6 +1051,14 @@ impl Rabota {
         crate::cef_youtube_download::poll(&self.brauzery,&self.tx);
         crate::cef_page_save::poll(&self.brauzery,&self.tx);
         let incoming=self.rx.try_iter().take(128).collect::<Vec<_>>();
+        for event in &incoming{match event{
+            Sobytie::Komanda(Komanda::SuperRestartPrepare{prepare}) if self.label.is_empty()=>{
+                if cef_super_restart::active(){let _=cef_super_restart::begin(&self.k,prepare);}
+                else if !self.hibernate.active()&&!self.closing&&cef_super_restart::begin(&self.k,prepare)&&crate::cef_app_shutdown::begin(&prepare.request){self.hibernate.app_shutdown_begin();self.app_shutdown_close();}
+            },
+            Sobytie::Komanda(Komanda::SuperRestartAck{request}) if self.label.is_empty()=>cef_super_restart::ack(request),
+            _=>{}
+        }}
         for event in &incoming {if let Sobytie::Komanda(Komanda::AppShutdown{request})=event {
             if self.label.is_empty()&&crate::cef_app_shutdown::begin(request){
                 // An irreversible hibernation already owns browser closure.
@@ -1195,6 +1208,7 @@ impl Rabota {
                 // Admitted shutdowns use the dedicated drain above. Invalid or
                 // secondary-window requests never become ordinary UI actions.
                 Sobytie::Komanda(Komanda::AppShutdown{..})=>{continue;}
+                Sobytie::Komanda(Komanda::SuperRestartPrepare{..}|Komanda::SuperRestartAck{..})=>{continue;}
                 Sobytie::Komanda(Komanda::YoutubeFixture{id})=>{
                     let result=brauzery.get(&id).ok_or("Вкладка недоступна").and_then(|browser|{
                         if std::env::var("NEXUSBRO_TEST_YOUTUBE_FEATURES").as_deref()==Ok("1"){
