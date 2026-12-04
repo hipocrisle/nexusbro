@@ -37,6 +37,7 @@ SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offsets:'
             + json.dumps(DATES) + '.map(date=>new Date(date).getTimezoneOffset())})')
 COOKIE = 'nb_timezone_fixture'
 KINDS = ('window', 'iframe', 'cross_iframe_1', 'cross_iframe_2', 'worker')
+WORKER_EVENTS = ('constructed', 'message', 'constructor_error', 'load_or_script_error', 'message_error')
 
 
 def system_policy():
@@ -74,6 +75,29 @@ def iframe_target_trace(text, browser_id):
             'two_iframe_sequences_observed': all(value >= 2 for value in counts.values())}
 
 
+def minimal_timezone_trace(data):
+    result = {}
+    for owner in OWNERS:
+        path = data / 'profili' / owner / 'cef.log'
+        if not path.is_file():
+            continue
+        events = []
+        with path.open('rb') as stream:
+            stream.seek(max(0, path.stat().st_size - 512 * 1024))
+            text = stream.read().decode('utf-8', errors='replace')
+        for stage, rest in re.findall(r'NEXUSBRO_TIMEZONE stage=([a-z_]+)([^\n]*)', text):
+            item = {'stage': stage[:40]}
+            for key, pattern in (('browser', r'\bbrowser=(\d+)'), ('command', r'\bcommand=(timezone|autoattach|resume)\b'),
+                                 ('success', r'\bsuccess=(true|false)\b'), ('waiting', r'\bwaiting=(true|false)\b'),
+                                 ('reason', r'\breason=([a-z_]+)\b')):
+                match = re.search(pattern, rest)
+                if match:
+                    item[key] = int(match[1]) if key == 'browser' else match[1]
+            events.append(item)
+        result[owner] = events[-48:]
+    return result
+
+
 class Fixture:
     def __init__(self):
         self.lock = threading.RLock()
@@ -81,6 +105,8 @@ class Fixture:
         self.peers = {}
         self.receipts = []
         self.invalid_receipts = 0
+        self.worker_requests = {'get': 0, 'served_200': 0, 'rejected_400': 0, 'rejected_404': 0}
+        self.worker_events = []
         self.nonce = secrets.token_hex(20)
         fixture = self
 
@@ -117,7 +143,14 @@ class Fixture:
 
             def do_GET(self):
                 endpoint = urllib.parse.urlsplit(self.path)
+                worker = endpoint.path == '/worker.js'
+                if worker:
+                    with fixture.lock:
+                        fixture.worker_requests['get'] += 1
                 if self.own_target() is None:
+                    if worker:
+                        with fixture.lock:
+                            fixture.worker_requests['rejected_400'] += 1
                     self.send_error(400)
                     return
                 if endpoint.path == '/favicon.ico':
@@ -127,12 +160,17 @@ class Fixture:
                 owner = query.get('owner', [''])[0]
                 phase = query.get('phase', [''])[0]
                 if owner not in OWNERS or query.get('nonce') != [fixture.nonce] or len(phase) > 40:
+                    if worker:
+                        with fixture.lock:
+                            fixture.worker_requests['rejected_404'] += 1
                     self.send_error(404)
                     return
                 if endpoint.path == '/worker.js':
                     # Snapshot is the first executed statement in this worker.
                     code = 'const first=' + SNAPSHOT + ';postMessage(first);close();'
                     self.send(code.encode(), 'text/javascript; charset=utf-8')
+                    with fixture.lock:
+                        fixture.worker_requests['served_200'] += 1
                     return
                 if endpoint.path != '/page':
                     self.send_error(404)
@@ -152,7 +190,8 @@ class Fixture:
                 self.send(body.encode(), cookie=None if token else cookie)
 
             def do_POST(self):
-                if self.own_target() != '/receipt' or urllib.parse.urlsplit(self.path).query:
+                target = self.own_target()
+                if target not in ('/receipt', '/worker-event') or urllib.parse.urlsplit(self.path).query:
                     self.send_error(404)
                     return
                 try:
@@ -161,9 +200,26 @@ class Fixture:
                         raise ValueError()
                     item = json.loads(self.rfile.read(size))
                     if not isinstance(item, dict) or item.get('nonce') != fixture.nonce \
-                            or item.get('owner') not in OWNERS or item.get('kind') not in KINDS \
+                            or item.get('owner') not in OWNERS \
                             or not isinstance(item.get('family'), str) or not 1 <= len(item['family']) <= 80 \
                             or not isinstance(item.get('phase'), str) or len(item['phase']) > 40:
+                        raise ValueError()
+                    if target == '/worker-event':
+                        if item.get('event') not in WORKER_EVENTS:
+                            raise ValueError()
+                        info = item.get('info', {})
+                        info = info if isinstance(info, dict) else {}
+                        safe = {key: value for key, value in info.items() if key in ('name', 'category', 'script')
+                                and value in ('SecurityError', 'TypeError', 'ReferenceError', 'SyntaxError', 'Error', 'Other',
+                                              'security_or_origin', 'network_or_load', 'syntax', 'reference', 'type', 'other', 'worker', 'unknown')}
+                        safe.update({key: value for key, value in info.items() if key in ('line', 'column')
+                                     and type(value) is int and 0 <= value <= 100000})
+                        with fixture.lock:
+                            fixture.worker_events.append({'owner': item['owner'], 'phase': item['phase'],
+                                                          'event': item['event'], 'info': safe})
+                        self.send(b'{}', 'application/json')
+                        return
+                    if item.get('kind') not in KINDS:
                         raise ValueError()
                     with fixture.lock:
                         item['lane'] = fixture.peers.get(self.client_address[1], 'Direct')
@@ -198,8 +254,18 @@ class Fixture:
         children = []
         if not frame:
             worker = self.base + '/worker.js?' + urllib.parse.urlencode({'owner': owner, 'phase': phase, 'nonce': self.nonce})
-            code += ('const worker=new Worker(' + json.dumps(worker) + ');worker.onmessage=e=>report("worker",e.data);'
-                     )
+            code += ('const workerEvent=(event,info={})=>fetch("/worker-event",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...common,family,event,info})});'
+                     'const workerError=e=>{const message=String(e?.message||"");let category=/security|origin|access/i.test(message)?"security_or_origin":'
+                     '/load|network|fetch/i.test(message)?"network_or_load":/SyntaxError|Unexpected/i.test(message)?"syntax":'
+                     '/ReferenceError|not defined/i.test(message)?"reference":/TypeError|not a function/i.test(message)?"type":"other";'
+                     'const known=["SecurityError","TypeError","ReferenceError","SyntaxError","Error"];const name=known.includes(e?.name)?e.name:"Other";'
+                     'let script="unknown";try{if(new URL(e?.filename||"",location.href).pathname==="/worker.js")script="worker"}catch{}'
+                     'return {name,category,script,line:Number.isInteger(e?.lineno)?e.lineno:0,column:Number.isInteger(e?.colno)?e.colno:0}};'
+                     'let worker;try{worker=new Worker(' + json.dumps(worker) + ');'
+                     'worker.onmessage=e=>{workerEvent("message");report("worker",e.data)};'
+                     'worker.onerror=e=>workerEvent("load_or_script_error",workerError(e));'
+                     'worker.onmessageerror=()=>workerEvent("message_error");workerEvent("constructed");'
+                     '}catch(e){workerEvent("constructor_error",workerError(e))}')
             children = [self.url(owner, phase, frame='same'), self.url(owner, phase, host='localhost', frame='cross1')]
         elif frame == 'cross1':
             # 127.0.0.1 -> localhost -> 127.0.0.1: both child edges cross origin.
@@ -335,6 +401,7 @@ def run(args):
         def cookie(family):
             return family['window']['cookie']
         def observation(owner, phase, zone, since, lane=None):
+            report['last_known_probe'] = {'owner': owner, 'phase': phase, 'zone': zone}
             family = fixture.witness(owner, phase, zone, EXPECTED.get(zone, original_system['offsets']), since,
                                      lane=lane, timeout=remaining(30))
             report['checks'].append({'owner': owner, 'phase': phase, 'zone': zone,
@@ -450,6 +517,11 @@ def run(args):
             report['receipt_count'] = fixture.count()
             report['invalid_receipt_count'] = fixture.invalid_receipts
             report['observations'] = fixture.observations()
+            with fixture.lock:
+                report['worker_http'] = dict(fixture.worker_requests)
+                report['worker_events'] = list(fixture.worker_events[-48:])
+        if device:
+            report['cef_timezone_trace'] = minimal_timezone_trace(device.data)
         for obj in (device, wm, socks, fixture):
             if obj:
                 try:
