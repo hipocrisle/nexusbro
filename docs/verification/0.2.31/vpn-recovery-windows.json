@@ -1,0 +1,28 @@
+{
+  "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
+  "run": "47399832830",
+  "job": "145278422529",
+  "artifact": "windows-render-verification/results.json",
+  "artifact_report_sha256": "55a1e6e111c2dbd64d86dbea8760930ea75fbfa69687556837ab21efedc48ea0",
+  "checks": [
+    {
+      "owned_legacy_image_name_cleanup_does_not_kill_nexusbro_tunnel": true,
+      "upstream_image_bytes_identical": true
+    },
+    {
+      "inactive_vpn_super_recovers_without_stealing_selection": true,
+      "active_super_id": "svmx9cs292",
+      "active_tab_id": 1,
+      "foreground_native_generation_unchanged": true,
+      "background_new_window_hidden": true,
+      "active_super_source": "mapped_owned_CEF_window_and_visible_address"
+    },
+    {
+      "vless_actual_http_route": true,
+      "no_xray_console": true,
+      "failed_node_keeps_previous_connection": true,
+      "dead_tunnel_auto_recovers": true
+    }
+  ],
+  "external_happ_root_cause_proven": false
+}

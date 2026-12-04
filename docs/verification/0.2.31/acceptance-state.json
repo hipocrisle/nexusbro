@@ -2,9 +2,9 @@
   "schema": 1,
   "version": "0.2.31",
   "published": false,
-  "machine_acceptance_complete": false,
+  "machine_acceptance_complete": true,
   "candidate": {
-    "status": "both_native_timezone_cookie_gates_passed_full_platform_acceptance_pending",
+    "status": "accepted_for_publication",
     "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
     "build_run": "47399832830"
   },
@@ -30,9 +30,7 @@
     "prior_diagnostics_do_not_accept_candidate": true,
     "status": "not_repeated_for_unchanged_media_functional_candidate"
   },
-  "blockers": [
-    "Full Linux and Windows native job completion pending. Public updater must remain unchanged until both succeed."
-  ],
+  "blockers": [],
   "superseded_candidate": {
     "status": "awaiting_final_windows_acceptance_and_publication_approval",
     "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
@@ -114,7 +112,10 @@
     }
   ],
   "vpn_recovery_acceptance": {
-    "complete": false,
-    "scope": "Branded Windows tunnel process + real inactive VLESS tunnel recovery preserves active Super/tab/native window"
+    "complete": true,
+    "scope": "Branded Windows tunnel process + real inactive VLESS tunnel recovery preserves active Super/tab/native window",
+    "run": "47399832830",
+    "job": "145278422529",
+    "proof": "vpn-recovery-windows.json"
   }
 }

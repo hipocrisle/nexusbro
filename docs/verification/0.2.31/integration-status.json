@@ -3,10 +3,10 @@
   "app_source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
   "producer_run": "47399832830",
   "linux_runtime_run": "47399832830",
-  "linux_runtime_conclusion": "pending",
+  "linux_runtime_conclusion": "success",
   "windows_runtime_run": "47399832830",
-  "windows_runtime_conclusion": "pending",
-  "machine_acceptance_complete": false,
+  "windows_runtime_conclusion": "success",
+  "machine_acceptance_complete": true,
   "ui_and_security_data": "Real product components and CEF IPC; mock fixtures are confined to tests.",
   "timezone_scope": "Actual first scripts in windows, two nested cross-origin frame levels, dedicated/shared/service workers; independent Super contexts; ordinary and private tabs and private Super; cookie-safe selected restart.",
   "cookie_scope": "Both persistent and session cookies in two separate normal route profiles; private Super resets and never imports normal cookies; actual normal shutdown and native tree exit.",
@@ -15,5 +15,8 @@
     "No phishing reputation provider connected",
     "No new-binary public YouTube playback accepted",
     "No performance or resource reduction claim"
-  ]
+  ],
+  "linux_job_id": "145278422671",
+  "windows_job_id": "145278422529",
+  "producer_conclusion": "success"
 }
