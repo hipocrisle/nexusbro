@@ -31,7 +31,21 @@
     "status": "not_repeated_for_unchanged_media_ui_candidate"
   },
   "blockers": [
-    "Windows runtime job 47347335972 is not yet complete",
-    "Publication was deferred by owner; do not activate updater before approval."
-  ]
+    "New timezone source/build and native Windows/Linux acceptance required; old 50e6171 is superseded."
+  ],
+  "superseded_candidate": {
+    "status": "awaiting_final_windows_acceptance_and_publication_approval",
+    "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
+    "build_run": "47338973338"
+  },
+  "timezone_acceptance": {
+    "complete": false,
+    "scope": "Per-Super IANA timezone; before first script, cross-origin frames, workers, restart and independent contexts",
+    "old_binary_evidence_transferable": false
+  },
+  "owner_publication_authorization": {
+    "authorized": true,
+    "condition": "Publish only combined Soft interface + complete per-Super timezone after machine acceptance",
+    "date": "2026-12-04"
+  }
 }

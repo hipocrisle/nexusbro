@@ -21,9 +21,17 @@ pub struct Bootstrap {
     target: Mutex<String>,
     name: String,
     nonce: String,
+    timezone: String,
+    timezone_approved: AtomicBool,
+    timezone_targets: crate::cef_timezone::TargetState,
 }
 impl Bootstrap {
     pub fn new(target: &str) -> anyhow::Result<Arc<Self>> {
+        let timezone=crate::cef_timezone::desired().map_err(|reason|anyhow::anyhow!("Не удалось применить часовой пояс супервкладки: {reason}"))?;
+        Self::with_timezone(target,timezone)
+    }
+    fn with_timezone(target:&str,timezone:&str)->anyhow::Result<Arc<Self>>{
+        if !crate::timezone_protocol::valid_id(timezone){anyhow::bail!("Недопустимый часовой пояс супервкладки");}
         let mut bytes = [0u8; 32];
         OsRng
             .try_fill_bytes(&mut bytes)
@@ -39,6 +47,9 @@ impl Bootstrap {
             target: Mutex::new(target.into()),
             name: format!("__nb_memory_{}", hex(&bytes[..16])),
             nonce: hex(&bytes[16..]),
+            timezone: timezone.into(),
+            timezone_approved: AtomicBool::new(timezone.is_empty()),
+            timezone_targets:Arc::new(Mutex::new(crate::timezone_targets::Targets::default())),
         }))
     }
     pub fn extra(&self) -> anyhow::Result<DictionaryValue> {
@@ -54,8 +65,12 @@ impl Bootstrap {
         );
         Ok(value)
     }
+    fn timezone_ready(&self)->bool{
+        crate::timezone_protocol::navigation_allowed(&self.timezone,self.timezone_approved.load(Ordering::Acquire))
+            &&self.timezone_targets.lock().map(|s|!s.failed()).unwrap_or(false)
+    }
     pub fn approved(&self) -> bool {
-        self.approved.load(Ordering::Acquire) && !self.closed.load(Ordering::Acquire)
+        self.approved.load(Ordering::Acquire) && !self.closed.load(Ordering::Acquire) && self.timezone_ready()
     }
     /// User navigation before setup supersedes the initial saved URL. No page
     /// can run before its script-on-new-document has been registered.
@@ -76,7 +91,7 @@ impl Bootstrap {
         url == "about:blank" && self.initial_blank_pending.swap(false, Ordering::AcqRel)
     }
     pub fn defer(&self, url: &str) -> bool {
-        if self.pending.load(Ordering::Acquire) && !url.is_empty() {
+        if (self.pending.load(Ordering::Acquire)||!self.timezone_ready()) && !url.is_empty() {
             *self.target.lock().unwrap() = url.into();
             true
         } else {
@@ -106,6 +121,7 @@ impl Bootstrap {
     }
     pub fn close(&self, identity: i32) {
         self.closed.store(true, Ordering::Release);
+        if let Ok(mut targets)=self.timezone_targets.lock(){targets.clear();}
         self.pending.store(false, Ordering::Release);
         self.approved.store(false, Ordering::Release);
         REGISTRATIONS.with(|r| {
@@ -115,6 +131,23 @@ impl Bootstrap {
 }
 fn finish(browser: &Browser, setup: &Bootstrap, approved: bool) {
     if setup.closed.load(Ordering::Acquire) || !setup.pending.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    // Existing memory-only failure may keep pages live. A requested timezone
+    // is different: never expose the real page with the host's fallback zone.
+    if !setup.timezone_ready(){
+        setup.approved.store(false,Ordering::Release);
+        eprintln!("NEXUSBRO_TIMEZONE stage=blocked browser={} reason=ack_missing_or_failed",browser.identifier());
+        // Static application error on our initial blank only. No real URL,
+        // page code, Date shim or untrusted timezone value is evaluated.
+        if browser.is_valid()!=0&&!setup.seen_real.load(Ordering::Acquire){
+            if let Some(frame)=browser.main_frame().filter(|f|f.is_main()!=0){
+                let current=CefString::from(&frame.url()).to_string();
+                if current.is_empty()||current=="about:blank"{
+                    frame.execute_java_script(Some(&CefString::from("document.documentElement.style.cssText='background:#18191b;color:#e5e5e7;font:14px/1.6 system-ui;padding:32px';(document.body||document.documentElement.appendChild(document.createElement('body'))).textContent='Не удалось применить часовой пояс. Страница не открыта.';")),None,0);
+                }
+            }
+        }
         return;
     }
     setup.approved.store(approved, Ordering::Release);
@@ -171,15 +204,38 @@ fn registration_params(setup:&Bootstrap)->serde_json::Value{
     })
 }
 wrap_dev_tools_message_observer! {
-    struct BootstrapObserver{setup:Arc<Bootstrap>,message:i32,enable:i32}
+    struct BootstrapObserver{setup:Arc<Bootstrap>,message:i32,enable:i32,timezone:i32,attach:i32}
     impl DevToolsMessageObserver{
+        fn on_dev_tools_message(&self,browser:Option<&mut Browser>,message:Option<&[u8]>)->i32{
+            if self.timezone!=0{if let(Some(browser),Some(message))=(browser,message){crate::cef_timezone::observe(browser,&self.setup.timezone,&self.setup.timezone_targets,message);}}
+            0 // Never consume another native observer's CDP message.
+        }
         fn on_dev_tools_method_result(&self,browser:Option<&mut Browser>,message_id:i32,success:i32,result:Option<&[u8]>){
-            if message_id!=self.message && message_id!=self.enable{return;}
+            if message_id!=self.message && message_id!=self.enable && (self.timezone==0||message_id!=self.timezone)&&(self.attach==0||message_id!=self.attach){return;}
             let Some(browser)=browser else{return;};
             if !self.setup.pending.load(Ordering::Acquire){return;}
             if message_id==self.enable{
                 eprintln!("NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser={} success={}",browser.identifier(),success!=0);
                 if success==0{finish(browser,&self.setup,false);return;}
+                if self.timezone!=0{
+                    eprintln!("NEXUSBRO_TIMEZONE stage=autoattach browser={}",browser.identifier());
+                    if !crate::cdp::send(browser,self.attach,"Target.setAutoAttach",crate::cef_timezone::auto_attach_params()){finish(browser,&self.setup,false);}
+                }else{
+                    let params=registration_params(&self.setup);
+                    if !crate::cdp::send(browser,self.message,"Page.addScriptToEvaluateOnNewDocument",params){finish(browser,&self.setup,false);}
+                }
+                return;
+            }
+            if self.attach!=0&&message_id==self.attach{
+                eprintln!("NEXUSBRO_TIMEZONE stage=autoattach_ack browser={} success={}",browser.identifier(),success!=0);
+                if success==0{finish(browser,&self.setup,false);return;}
+                if !crate::cdp::send(browser,self.timezone,"Emulation.setTimezoneOverride",serde_json::json!({"timezoneId":self.setup.timezone})){finish(browser,&self.setup,false);}
+                return;
+            }
+            if self.timezone!=0&&message_id==self.timezone{
+                eprintln!("NEXUSBRO_TIMEZONE stage=ack browser={} success={}",browser.identifier(),success!=0);
+                if success==0{finish(browser,&self.setup,false);return;}
+                self.setup.timezone_approved.store(true,Ordering::Release);
                 let params=registration_params(&self.setup);
                 if !crate::cdp::send(browser,self.message,"Page.addScriptToEvaluateOnNewDocument",params){finish(browser,&self.setup,false);}
                 return;
@@ -195,11 +251,14 @@ wrap_task! {
     impl Task{fn execute(&self){if self.setup.pending.load(Ordering::Acquire){eprintln!("NEXUSBRO_MEMORY_BOOTSTRAP stage=deadline browser={}",self.browser.identifier());}finish(&self.browser,&self.setup,false);}}
 }
 pub fn start(browser: &Browser, setup: Arc<Bootstrap>) {
-    let Some(enable) = crate::cdp::reserve(2) else {
+    let timezone_required=!setup.timezone.is_empty();
+    let Some(enable) = crate::cdp::reserve(if timezone_required{4}else{2}) else {
         finish(browser, &setup, false);
         return;
     };
-    let message = enable + 1;
+    let attach=if timezone_required{enable+1}else{0};
+    let timezone=if timezone_required{enable+2}else{0};
+    let message = enable + if timezone_required{3}else{1};
     let Some(host) = browser.host() else {
         eprintln!(
             "NEXUSBRO_MEMORY_BOOTSTRAP stage=host_missing browser={}",
@@ -209,7 +268,7 @@ pub fn start(browser: &Browser, setup: Arc<Bootstrap>) {
         return;
     };
     let Some(registration) = host.add_dev_tools_message_observer(Some(
-        &mut BootstrapObserver::new(setup.clone(), message, enable),
+        &mut BootstrapObserver::new(setup.clone(), message, enable, timezone, attach),
     )) else {
         finish(browser, &setup, false);
         return;
@@ -248,21 +307,21 @@ mod owned_blank_tests {
     use super::*;
     #[test]
     fn only_approved_initial_owned_blank_can_use_empty_native_metadata(){
-        let owned=Bootstrap::new("about:blank").unwrap();
+        let owned=Bootstrap::with_timezone("about:blank","").unwrap();
         assert!(!owned.owned_blank_navigation(""));
         owned.approved.store(true,Ordering::Release);
         assert!(owned.owned_blank_navigation(""));assert!(owned.owned_blank_navigation("about:blank"));
         assert!(!owned.owned_blank_navigation("https://site.test/"));
         owned.skip_address("https://site.test/");assert!(!owned.owned_blank_navigation("about:blank"));
-        let web=Bootstrap::new("https://site.test/").unwrap();web.approved.store(true,Ordering::Release);
+        let web=Bootstrap::with_timezone("https://site.test/","").unwrap();web.approved.store(true,Ordering::Release);
         assert!(!web.owned_blank_navigation(""));assert!(!web.owned_blank_navigation("about:blank"));assert!(web.rejects_initial_document("about:blank"));
-        let closed=Bootstrap::new("about:blank").unwrap();closed.approved.store(true,Ordering::Release);closed.closed.store(true,Ordering::Release);
+        let closed=Bootstrap::with_timezone("about:blank","").unwrap();closed.approved.store(true,Ordering::Release);closed.closed.store(true,Ordering::Release);
         assert!(!closed.owned_blank_navigation("about:blank"));
     }
     #[test]
     fn registration_never_captures_the_old_initial_document(){
         for target in ["about:blank","https://site.test/","about:blank#fragment",""]{
-            let setup=Bootstrap::new(target).unwrap();
+            let setup=Bootstrap::with_timezone(target,"").unwrap();
             let params=registration_params(&setup);
             assert_eq!(params["runImmediately"],false);
             let source=params["source"].as_str().unwrap();
@@ -273,7 +332,7 @@ mod owned_blank_tests {
     #[test]
     fn terminal_error_releases_loading_wait_without_arming_initial_blank(){
         let browser=908;let target="https://logical.test/";let failed="https://redirected.test/";
-        let setup=Bootstrap::new(target).unwrap();
+        let setup=Bootstrap::with_timezone(target,"").unwrap();
         crate::memory_guard::navigation_to(browser,true,failed);
         assert!(crate::memory_guard::native_load_error(browser,failed));
         let epoch=crate::memory_guard::native_error_epoch(browser,failed).unwrap();
@@ -297,7 +356,7 @@ mod owned_blank_tests {
 
     #[test]
     fn unknown_safety_can_stop_loading_without_granting_document_approval(){
-        let browser=909;let url="https://failed.test/";let setup=Bootstrap::new(url).unwrap();
+        let browser=909;let url="https://failed.test/";let setup=Bootstrap::with_timezone(url,"").unwrap();
         crate::memory_guard::navigation_to(browser,true,url);assert!(crate::memory_guard::native_load_error(browser,url));
         let epoch=crate::memory_guard::native_error_epoch(browser,url).unwrap();
         setup.pending.store(false,Ordering::Release); // finish(approved=false), safety remains unknown
@@ -306,6 +365,26 @@ mod owned_blank_tests {
         assert!(!setup.approved());assert!(crate::memory_guard::reason(browser).is_some());
         assert!(setup.rejects_initial_document("about:blank"));assert!(setup.skip_address("about:blank"));
         crate::memory_guard::closed(browser);
+    }
+
+    #[test]
+    fn timezone_failure_keeps_all_later_real_navigation_deferred(){
+        let setup=Bootstrap::with_timezone("https://site.test/","Asia/Almaty").unwrap();
+        assert!(!setup.timezone_ready());assert!(!setup.approved());
+        assert!(setup.allow_initial_blank("about:blank"));
+        assert!(!setup.allow_initial_blank("about:blank"));
+        assert!(setup.defer("https://site.test/"));
+        setup.pending.store(false,Ordering::Release); // failed ACK or deadline
+        assert!(setup.defer("https://other.test/"));assert!(!setup.approved());
+        setup.timezone_approved.store(true,Ordering::Release);
+        assert!(setup.timezone_ready());assert!(!setup.defer("https://site.test/"));
+    }
+    #[test]
+    fn default_system_does_not_wait_for_a_timezone_command(){
+        let setup=Bootstrap::with_timezone("https://site.test/","").unwrap();
+        assert!(setup.timezone_ready());
+        setup.pending.store(false,Ordering::Release);
+        assert!(!setup.defer("https://site.test/"));
     }
 
 }

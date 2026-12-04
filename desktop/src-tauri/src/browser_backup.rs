@@ -112,6 +112,8 @@ struct Super {
     color: String,
     #[serde(default)]
     icon: String,
+    #[serde(default)]
+    timezone: String,
     start: String,
     block_ads: bool,
     empty: bool,
@@ -490,6 +492,7 @@ fn config(
                 name: n.nazvanie,
                 color: n.cvet,
                 icon: n.ikona,
+                timezone: n.timezone,
                 start: url(&n.adres, true)?,
                 block_ads: n.rezat_reklamu,
                 empty: n.pustaya,
@@ -584,6 +587,7 @@ fn validate_config(c: &Config) -> Result<()> {
             || s.name.chars().count() > 80
             || !crate::supervkladki::cvet_dopustim(&s.color)
             || !crate::supervkladki::ikona_dopustima(&s.icon)
+            || !crate::timezone_protocol::valid_id(&s.timezone)
             || url(&s.start, true)? != s.start
         {
             return Err(error());
@@ -957,6 +961,7 @@ fn run(
                 nazvanie: s.name,
                 cvet: s.color,
                 ikona: s.icon,
+                timezone: s.timezone,
                 poryadok: s.order,
                 proxy,
                 proxy_uzel: node,
@@ -1085,7 +1090,7 @@ mod tests {
             adres: "socks5://secret-user:secret-pass@host.test:1080".into(),
             proxy_uzel: String::new(),
         });
-        let normal:crate::Nastrojki=serde_json::from_value(json!({"id":"ordinary","nazvanie":"Ordinary","ikona":"briefcase","proxy":"socks5://proxy-user:proxy-password@host.test:1080","adres":"https://user:password@site.test/path?auth=secret#fragment"})).unwrap();
+        let normal:crate::Nastrojki=serde_json::from_value(json!({"id":"ordinary","nazvanie":"Ordinary","ikona":"briefcase","timezone":"Asia/Almaty","proxy":"socks5://proxy-user:proxy-password@host.test:1080","adres":"https://user:password@site.test/path?auth=secret#fragment"})).unwrap();
         let private:crate::Nastrojki=serde_json::from_value(json!({"id":"pvt-hidden","nazvanie":"Private secret name","privatnaya":true,"adres":"https://private.test/"})).unwrap();
         let mut files = BTreeMap::new();
         files.insert(
@@ -1098,6 +1103,7 @@ mod tests {
         );
         files.insert("zakladki.json".into(), Some(b"[]".to_vec()));
         let exported = serde_json::to_string(&config(&files, &BTreeMap::new()).unwrap()).unwrap();
+        assert!(exported.contains("Asia/Almaty"));
         for forbidden in [
             "secret-user",
             "secret-pass",

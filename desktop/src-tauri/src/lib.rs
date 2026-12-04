@@ -7,6 +7,9 @@
 #[cfg(target_os = "windows")]
 mod cef_events;
 mod popup_menu;
+mod timezone_protocol;
+mod cef_timezone;
+mod timezone_targets;
 #[cfg(target_os = "linux")]
 mod gtk_tooltip_input;
 mod browser_lock;
@@ -139,6 +142,8 @@ pub struct Nastrojki {
     /// Empty selects the first three letters; otherwise a built-in icon name.
     #[serde(default)]
     pub ikona: String,
+    #[serde(default)]
+    pub timezone: String,
     #[serde(default)]
     pub poryadok: i64,
     /// Пусто = прямое соединение. Иначе вид `socks5://127.0.0.1:1080`.
@@ -423,6 +428,7 @@ async fn otkryt(
     s: State<'_, Sostoyanie>,
     mut nastrojki: Nastrojki,
 ) -> Result<Otvet, String> {
+    if !timezone_protocol::valid_id(&nastrojki.timezone){return Ok(net("Неизвестный часовой пояс"));}
     if !supervkladki::ikona_dopustima(&nastrojki.ikona){return Ok(net("Неизвестный значок супер-вкладки"));}
     if !supervkladki::cvet_dopustim(&nastrojki.cvet){return Ok(net("Неизвестный цвет супер-вкладки"));}
     nastrojki.privatnaya|=privatnost::eto_id(&nastrojki.id);
@@ -606,7 +612,7 @@ async fn podgotovit_dvizhok(
         drop(lease);nash.ostanovit();if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}
         return net("Браузер завершает работу");
     }
-    let mut ditya = match cef_dvizhok::zapustit_cep(id, &cherez, adres, nashe, nastrojki.rezat_reklamu, m, &route_bootstrap, zapusk_id, lease, restore.is_some()) {
+    let mut ditya = match cef_dvizhok::zapustit_cep(id, &cherez, adres, nashe, nastrojki.rezat_reklamu, m, &route_bootstrap, zapusk_id, lease, restore.is_some(), &nastrojki.timezone) {
         Ok(d) => d,
         Err(e) => {
             nash.ostanovit();
@@ -878,6 +884,7 @@ async fn ostanovit_vnutri(app:&tauri::AppHandle,s: &State<'_, Sostoyanie>, id: &
 /// остановленную просто перезаписываем.
 #[tauri::command]
 async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nastrojki) -> Result<Otvet, String> {
+    if !timezone_protocol::valid_id(&nastrojki.timezone){return Ok(net("Неизвестный часовой пояс"));}
     if !supervkladki::ikona_dopustima(&nastrojki.ikona){return Ok(net("Неизвестный значок супер-вкладки"));}
     if !supervkladki::cvet_dopustim(&nastrojki.cvet){return Ok(net("Неизвестный цвет супер-вкладки"));}
     v_zhurnal_granica("izmenit", &nastrojki.id, "вход");
@@ -887,7 +894,7 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nas
         (vk.nastrojki.clone(), vk.obychnye.as_ref().map(|s| s.aktivnaya))
     };
     if staraya.privatnaya!=nastrojki.privatnaya{return Ok(net("Приватный режим задаётся при создании супер-вкладки"));}
-    let nuzhen_restart=staraya.proxy!=nastrojki.proxy||staraya.proxy_uzel!=nastrojki.proxy_uzel||staraya.adres!=nastrojki.adres||staraya.rezat_reklamu!=nastrojki.rezat_reklamu||staraya.pustaya!=nastrojki.pustaya;
+    let nuzhen_restart=staraya.timezone!=nastrojki.timezone||staraya.proxy!=nastrojki.proxy||staraya.proxy_uzel!=nastrojki.proxy_uzel||staraya.adres!=nastrojki.adres||staraya.rezat_reklamu!=nastrojki.rezat_reklamu||staraya.pustaya!=nastrojki.pustaya;
     let smena_seti = staraya.proxy != nastrojki.proxy || staraya.proxy_uzel != nastrojki.proxy_uzel;
     if smena_seti && s.vkladki.lock().unwrap().get(&nastrojki.id).is_some_and(|v|v.proc.is_none()&&v.hibernate.snapshot.is_some()){return Ok(net("Сначала откройте эту супервкладку, затем смените её путь."));}
     if smena_seti && vpn::eto_podpiska(&nastrojki.proxy) {
@@ -926,7 +933,7 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nas
                 }
             }
         }
-        if !result.ok && smena_seti {
+        if !result.ok && (smena_seti || staraya.timezone != nastrojki.timezone) {
             // Между проверкой и запуском сеть может измениться: возвращаем прежний выход.
             {
                 let mut v = s.vkladki.lock().unwrap();
@@ -1512,7 +1519,7 @@ pub fn run() {
                     let s: tauri::State<Sostoyanie> = h.state();
                     let n = Nastrojki {
                         id: "proba".into(),
-                        nazvanie: "Проба".into(), cvet:String::new(), ikona:String::new(), poryadok: 0,
+                        nazvanie: "Проба".into(), cvet:String::new(), ikona:String::new(), timezone:String::new(), poryadok: 0,
                         proxy: String::new(),
                         proxy_uzel: String::new(),
                         adres: "about:blank".into(),
@@ -1531,7 +1538,7 @@ pub fn run() {
                         shag("создаю вторую…");
                         let n2 = Nastrojki {
                             id: "proba2".into(),
-                            nazvanie: "Проба2".into(), cvet:String::new(), ikona:String::new(), poryadok: 1,
+                            nazvanie: "Проба2".into(), cvet:String::new(), ikona:String::new(), timezone:String::new(), poryadok: 1,
                             proxy: String::new(),
                             proxy_uzel: String::new(),
                             adres: "about:blank".into(),

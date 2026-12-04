@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""CI-only native per-Super timezone acceptance on an owned HTTP origin.
+
+The first inline script in each real document reports Intl/Date observations to
+our server. Same-origin and two nested cross-origin iframes plus a dedicated
+worker independently sample their own first script. Shell inspector access drives real IPC and reads native state;
+it never evaluates timezone getters in CEF, replaces IPC, changes OS timezone,
+or installs a JS timezone shim. Picker styling/physical selection is a separate
+frontend criterion. Shared/service workers are deliberately not claimed here.
+"""
+import argparse
+import datetime
+import hashlib
+import http.cookies
+import http.server
+import json
+import os
+import pathlib
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+from security_native import Device, call, js_wait, require, settings, super_record, wait_for
+from tab_routes import WindowsDevice, rows, switch_super
+from route_socks_fixture import SocksFixture
+from youtube_player_native import OwnedWindowManager, close_for_privacy, native_app_identity
+
+DATES = ('2026-01-01T12:00:00Z', '2026-12-01T12:00:00Z')
+OWNERS = ('timezone-almaty', 'timezone-utc', 'timezone-system')
+EXPECTED = {'Asia/Almaty': [-300, -300], 'UTC': [0, 0], 'Asia/Tokyo': [-540, -540]}
+SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offsets:'
+            + json.dumps(DATES) + '.map(date=>new Date(date).getTimezoneOffset())})')
+COOKIE = 'nb_timezone_fixture'
+KINDS = ('window', 'iframe', 'cross_iframe_1', 'cross_iframe_2', 'worker')
+
+
+def system_policy():
+    dates = [datetime.datetime.fromisoformat(value.replace('Z', '+00:00')) for value in DATES]
+    # Read the actual OS policy as well: Python's timezone globals alone may be
+    # cached and would miss a machine-wide change made by another process.
+    if sys.platform == 'win32':
+        current = subprocess.run(['tzutil', '/g'], capture_output=True, text=True, timeout=5)
+        require(current.returncode == 0 and bool(current.stdout.strip()), 'Actual Windows timezone policy unavailable')
+        policy = current.stdout.strip()
+    else:
+        policy = hashlib.sha256(pathlib.Path('/etc/localtime').read_bytes()).hexdigest()
+    return {'os_policy': policy, 'tz_environment': os.environ.get('TZ'), 'tzname': list(time.tzname),
+            'offsets': [-int(value.astimezone().utcoffset().total_seconds() // 60) for value in dates]}
+
+
+def check_snapshot(observation, zone, offsets):
+    require(isinstance(observation, dict) and observation.get('zone') == zone,
+            'First-script Intl timezone differs from the selected Super')
+    values = observation.get('offsets')
+    require(isinstance(values, list) and len(values) == 2
+            and all(type(value) is int for value in values) and values == offsets,
+            'First-script Date offsets differ from the selected Super')
+
+
+def iframe_target_trace(text, browser_id):
+    counts = dict.fromkeys(('timezone', 'autoattach', 'resume'), 0)
+    for browser, command in re.findall(
+            r'^NEXUSBRO_TIMEZONE stage=target_command browser=(\d+) command=(timezone|autoattach|resume)\s*$', text, re.M):
+        if int(browser) == browser_id:
+            counts[command] += 1
+    return {'source': 'owned_super_cef_stderr', 'commands': counts,
+            'blocked': bool(re.search(r'^NEXUSBRO_TIMEZONE stage=target_blocked browser='
+                                      + str(browser_id) + r'\b', text, re.M)),
+            'two_iframe_sequences_observed': all(value >= 2 for value in counts.values())}
+
+
+class Fixture:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.tokens = {}
+        self.peers = {}
+        self.receipts = []
+        self.invalid_receipts = 0
+        self.nonce = secrets.token_hex(20)
+        fixture = self
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+            block_on_close = False
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def send(self, body, content_type='text/html; charset=utf-8', cookie=None):
+                self.send_response(200)
+                self.send_header('Content-Type', content_type)
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Connection', 'close')
+                if cookie:
+                    self.send_header('Set-Cookie', COOKIE + '=' + cookie + '; Path=/; Max-Age=86400; SameSite=Lax')
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def do_GET(self):
+                endpoint = urllib.parse.urlsplit(self.path)
+                if endpoint.path == '/favicon.ico':
+                    self.send(b'', 'image/x-icon')
+                    return
+                query = urllib.parse.parse_qs(endpoint.query)
+                owner = query.get('owner', [''])[0]
+                phase = query.get('phase', [''])[0]
+                if owner not in OWNERS or query.get('nonce') != [fixture.nonce] or len(phase) > 40:
+                    self.send_error(404)
+                    return
+                if endpoint.path == '/worker.js':
+                    # Snapshot is the first executed statement in this worker.
+                    code = 'const first=' + SNAPSHOT + ';postMessage(first);close();'
+                    self.send(code.encode(), 'text/javascript; charset=utf-8')
+                    return
+                if endpoint.path != '/page':
+                    self.send_error(404)
+                    return
+                cookies = http.cookies.SimpleCookie()
+                try:
+                    cookies.load(self.headers.get('Cookie', ''))
+                except http.cookies.CookieError:
+                    pass
+                token = cookies.get(COOKIE)
+                cookie = token.value if token else secrets.token_hex(16)
+                frame = query.get('frame', [''])[0]
+                if frame not in ('', 'same', 'cross1', 'cross2'):
+                    self.send_error(404)
+                    return
+                body = fixture.document(owner, phase, frame, query.get('family', [''])[0])
+                self.send(body.encode(), cookie=None if token else cookie)
+
+            def do_POST(self):
+                if self.path != '/receipt':
+                    self.send_error(404)
+                    return
+                try:
+                    size = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < size <= 4096:
+                        raise ValueError()
+                    item = json.loads(self.rfile.read(size))
+                    if not isinstance(item, dict) or item.get('nonce') != fixture.nonce \
+                            or item.get('owner') not in OWNERS or item.get('kind') not in KINDS \
+                            or not isinstance(item.get('family'), str) or not 1 <= len(item['family']) <= 80 \
+                            or not isinstance(item.get('phase'), str) or len(item['phase']) > 40:
+                        raise ValueError()
+                    with fixture.lock:
+                        item['lane'] = fixture.peers.get(self.client_address[1], 'Direct')
+                        item['origin_host'] = urllib.parse.urlsplit('http://' + self.headers.get('Host', '')).hostname
+                        fixture.receipts.append(item)
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    with fixture.lock:
+                        fixture.invalid_receipts += 1
+                    self.send_error(400)
+                    return
+                self.send(b'{}', 'application/json')
+
+        self.server = Server(('127.0.0.1', 0), Handler)
+        self.ports = [self.server.server_port]
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
+        self.thread = threading.Thread(target=lambda: self.server.serve_forever(poll_interval=.1), daemon=True)
+        self.thread.start()
+
+    def url(self, owner, phase, *, host='127.0.0.1', **extra):
+        require(host in ('127.0.0.1', 'localhost'), 'Fixture origin must remain loopback')
+        return self.base.replace('127.0.0.1', host, 1) + '/page?' + urllib.parse.urlencode({'owner': owner, 'phase': phase, 'nonce': self.nonce, **extra})
+
+    def document(self, owner, phase, frame='', parent=''):
+        kind = {'same': 'iframe', 'cross1': 'cross_iframe_1', 'cross2': 'cross_iframe_2'}.get(frame, 'window')
+        params = json.dumps({'nonce': self.nonce, 'owner': owner, 'phase': phase}, separators=(',', ':'))
+        code = ('const first=' + SNAPSHOT + ';const load=crypto.randomUUID();const family='
+                + (json.dumps(parent) if frame else 'load') + ';const common=' + params + ';'
+                'const cookie=document.cookie.split("; ").find(x=>x.startsWith(' + json.dumps(COOKIE + '=') + '))?.split("=")[1]||"";'
+                'const report=(kind,snapshot)=>fetch("/receipt",{method:"POST",headers:{"Content-Type":"application/json"},'
+                'body:JSON.stringify({...common,kind,family,snapshot,cookie})});'
+                'report(' + json.dumps(kind) + ',first);')
+        children = []
+        if not frame:
+            worker = self.base + '/worker.js?' + urllib.parse.urlencode({'owner': owner, 'phase': phase, 'nonce': self.nonce})
+            code += ('const worker=new Worker(' + json.dumps(worker) + ');worker.onmessage=e=>report("worker",e.data);'
+                     )
+            children = [self.url(owner, phase, frame='same'), self.url(owner, phase, host='localhost', frame='cross1')]
+        elif frame == 'cross1':
+            # 127.0.0.1 -> localhost -> 127.0.0.1: both child edges cross origin.
+            children = [self.url(owner, phase, frame='cross2')]
+        if children:
+            code += ('document.addEventListener("DOMContentLoaded",()=>{' + json.dumps(children)
+                     + '.forEach(url=>{const f=document.createElement("iframe");'
+                     'f.src=url+"&family="+encodeURIComponent(family);document.body.append(f)})});')
+        return '<!doctype html><script>' + code + '</script><title>TimezoneFixture</title><body>Owned timezone fixture</body>'
+
+    def count(self):
+        with self.lock:
+            return len(self.receipts)
+
+    def observations(self):
+        """Keep actual timezone facts, never fixture cookies, nonce or URLs."""
+        with self.lock:
+            items = [dict(item) for item in self.receipts[-96:]]
+        families = {}
+        result = []
+        for item in items:
+            family = families.setdefault(item['family'], len(families) + 1)
+            snapshot = item.get('snapshot')
+            snapshot = snapshot if isinstance(snapshot, dict) else {}
+            zone, offsets = snapshot.get('zone'), snapshot.get('offsets')
+            result.append({'owner': item['owner'], 'phase': item['phase'], 'kind': item['kind'],
+                           'family': family, 'lane': item['lane'], 'origin_host': item['origin_host'],
+                           'zone': zone[:128] if isinstance(zone, str) else None,
+                           'offsets': offsets if isinstance(offsets, list) and len(offsets) == 2
+                           and all(type(value) is int and -1440 <= value <= 1440 for value in offsets) else None})
+        return result
+
+    def witness(self, owner, phase, zone, offsets, since, lane=None, timeout=30):
+        def ready():
+            with self.lock:
+                observed = [dict(item) for item in self.receipts[since:]
+                            if item.get('owner') == owner and item.get('phase') == phase]
+            # A later healthy navigation must not hide an earlier first-script
+            # leak, even if the earlier document's worker never finished.
+            for item in observed:
+                check_snapshot(item.get('snapshot'), zone, offsets)
+                expected_host = 'localhost' if item['kind'] == 'cross_iframe_1' else '127.0.0.1'
+                require(item['origin_host'] == expected_host, 'Iframe chain did not use the required distinct loopback origins')
+                if lane:
+                    require(item['lane'] == lane, 'Timezone fixture did not traverse the selected real route')
+            for main in observed:
+                if main['kind'] != 'window':
+                    continue
+                family = {item['kind']: item for item in observed if item['family'] == main['family']}
+                if all(kind in family for kind in KINDS):
+                    return family
+            return None
+        family = wait_for(ready, 'Real first-script window/nested-cross-origin-iframe/dedicated-worker receipts incomplete', timeout)
+        for kind, item in family.items():
+            check_snapshot(item.get('snapshot'), zone, offsets)
+            if lane:
+                require(item['lane'] == lane, 'Timezone fixture did not traverse the selected real route')
+        require(isinstance(family['window'].get('cookie'), str) and len(family['window']['cookie']) == 32,
+                'Fixture cookie witness missing')
+        return family
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+
+
+def run(args):
+    require(os.environ.get('GITHUB_ACTIONS') == 'true', 'Timezone native acceptance requires a disposable CI runner')
+    out = pathlib.Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    exe, cef = pathlib.Path(args.exe).resolve(), pathlib.Path(args.cef).resolve()
+    require(exe.is_file() and cef.is_dir(), 'Supply actual built app and CEF resources')
+    report = {'schema': 1, 'completed': False, 'platform': sys.platform, 'stage': 'setup', 'checks': [],
+              'application_sha256': hashlib.sha256(exe.read_bytes()).hexdigest(),
+              'coverage': {'window_first_inline': 'not_executed', 'iframe_first_inline': 'not_executed',
+                           'cross_origin_iframe_level_1': 'not_executed', 'cross_origin_iframe_level_2': 'not_executed',
+                           'owned_oopif_guard_sequences': 'not_executed',
+                           'dedicated_worker_first_script': 'not_executed', 'shared_worker': 'not_executed',
+                           'service_worker': 'not_executed', 'physical_picker': 'separate_frontend_criterion'}}
+    fixture = device = socks = wm = None
+    started = time.monotonic()
+    original_system = system_policy()
+    shutdowns = []
+    try:
+        fixture = Fixture()
+        socks = SocksFixture(fixture)
+        device = WindowsDevice(out / 'device', exe, cef) if sys.platform == 'win32' else Device('timezone', out / 'device', exe, cef)
+        config = settings('temnaya', 'timezone-unused')
+        config.update(memory_saver=False, vyhody=[{'id': 'timezone-socks', 'nazvanie': 'Owned timezone SOCKS', 'adres': socks.url, 'proxy_uzel': ''}])
+        records = [dict(super_record(owner, owner, fixture.url(owner, 'initial')), timezone=zone, poryadok=index)
+                   for index, (owner, zone) in enumerate(zip(OWNERS, ('Asia/Almaty', 'UTC', '')))]
+        def write(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value), encoding='utf-8')
+        write(device.data / 'nastrojki.json', config)
+        write(device.data / 'vkladki.json', records)
+        write(device.data / 'sohranennye.json', records)
+        for record in records:
+            write(device.data / 'profili' / record['id'] / 'obychnye.json',
+                  {'vkladki': [{'id': 1, 'adres': record['adres'], 'zagolovok': 'TimezoneFixture', 'route': {'kind': 'inherit'},
+                               'zakreplena': False, 'otlozhena': True, 'privatnaya': False}],
+                   'aktivnaya': 1, 'sleduyushchaya': 2, 'zakrytye': []})
+        client = device.start()
+        if sys.platform.startswith('linux'):
+            wm = OwnedWindowManager(device, out / 'owned-wm')
+            device.player_wm = wm
+        shell_zone = client.js('Intl.DateTimeFormat().resolvedOptions().timeZone')
+        require(isinstance(shell_zone, str) and shell_zone, 'System timezone baseline unavailable')
+        def remaining(cap=40):
+            require(time.monotonic() - started < 240, 'Timezone native acceptance deadline exceeded')
+            return min(cap, 240 - (time.monotonic() - started))
+        def command(owner, action, **data):
+            return call(client, 'obychnaya_komanda', id=owner, komanda={'deystvie': action, **data}, timeout=remaining())
+        def loaded(owner):
+            def ready():
+                session = rows(client, owner, timeout=remaining())
+                item = next((t for t in session['vkladki'] if t['id'] == session['aktivnaya']), None)
+                return item if item and item.get('browser_id', 0) > 0 and not item.get('zagruzka') else None
+            return wait_for(ready, 'Actual timezone CEF document did not load', remaining())
+        def activate(owner, tab_id=1):
+            switch_super(client, owner, timeout=remaining())
+            command(owner, 'vybrat', id=tab_id)
+            return loaded(owner)
+        def lifecycle():
+            value = call(client, 'super_lifecycle_snapshot', timeout=remaining())
+            require(value.get('schema') == 1, 'Native lifecycle witness unavailable')
+            return {item['id']: item for item in value['engines']}
+        def identity(item):
+            require(item.get('phase') == 'Running' and type(item.get('pid')) is int and item['pid'] > 0,
+                    'Expected Super engine is not concurrently running')
+            return item['pid'], item['generation']
+        def cookie(family):
+            return family['window']['cookie']
+        def observation(owner, phase, zone, since, lane=None):
+            family = fixture.witness(owner, phase, zone, EXPECTED.get(zone, original_system['offsets']), since,
+                                     lane=lane, timeout=remaining(30))
+            report['checks'].append({'owner': owner, 'phase': phase, 'zone': zone,
+                                     'first_script_kinds': list(KINDS), 'offsets_verified': True,
+                                     'route': lane or 'inherited'})
+            return family
+        a, b, system = OWNERS
+        # Include receipts emitted during application startup itself.
+        initial_floor = 0
+        report['stage'] = 'initial-almaty'
+        initial_browser = activate(a)
+        initial = observation(a, 'initial', 'Asia/Almaty', initial_floor)
+        # Cross-origin HTML alone may stay in one renderer. Require the actual
+        # recursive iframe guard to execute in this owned initial Browser.
+        # Its state machine sends each step once per attached iframe session;
+        # timezone and recursive-autoattach ACKs precede each resume command.
+        def guarded_iframes():
+            path = device.data / 'profili' / a / 'cef.log'
+            text = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+            trace = iframe_target_trace(text, initial_browser['browser_id'])
+            report['oopif_trace'] = trace
+            require(not trace['blocked'], 'Owned recursive iframe timezone guard failed closed')
+            return trace if trace['two_iframe_sequences_observed'] else None
+        wait_for(guarded_iframes, 'Two actual owned iframe timezone/autoattach/resume sequences not proven', remaining(5))
+        report['coverage']['owned_oopif_guard_sequences'] = 'passed'
+        report['stage'] = 'concurrent-utc'
+        activate(b)
+        neighbor = observation(b, 'initial', 'UTC', initial_floor)
+        require(cookie(initial) != cookie(neighbor), 'Different Supers unexpectedly shared fixture cookies')
+        concurrent = lifecycle()
+        before_a, before_b = identity(concurrent[a]), identity(concurrent[b])
+        require(before_a[0] != before_b[0], 'Different Supers did not run independent processes concurrently')
+        report['checks'].append({'two_super_processes_concurrent_different_timezones': True})
+        report['stage'] = 'default-system'
+        activate(system)
+        observation(system, 'initial', shell_zone, initial_floor)
+        report['stage'] = 'new-ordinary'
+        activate(a)
+        floor = fixture.count(); command(a, 'novaya', adres=fixture.url(a, 'new'))
+        ordinary = loaded(a)
+        new = observation(a, 'new', 'Asia/Almaty', floor)
+        require(cookie(new) == cookie(initial), 'Ordinary tab unexpectedly changed the inherited profile')
+        report['stage'] = 'private'
+        floor = fixture.count(); command(a, 'novaya_privatnaya', adres=fixture.url(a, 'private'))
+        private = loaded(a)
+        require(private.get('privatnaya') is True, 'Native command did not create an actual private tab')
+        private_receipt = observation(a, 'private', 'Asia/Almaty', floor)
+        require(cookie(private_receipt) != cookie(initial), 'Private tab reused normal profile cookies')
+        command(a, 'zakryt', id=private['id'])
+        command(a, 'vybrat', id=ordinary['id']); loaded(a)
+        report['stage'] = 'route-context'
+        call(client, 'tab_route_set', id=a, tabId=ordinary['id'], route={'kind': 'connection', 'id': 'timezone-socks'},
+             expectedGeneration=ordinary.get('route_generation', 0), timeout=remaining())
+        routed = loaded(a)
+        require(routed.get('browser_id') != ordinary['browser_id'] and routed.get('route') == {'kind': 'connection', 'id': 'timezone-socks'}
+                and not routed.get('route_pending') and not routed.get('route_error'), 'Real route context was not acknowledged')
+        floor = fixture.count(); command(a, 'pereyti', id=routed['id'], adres=fixture.url(a, 'route'))
+        loaded(a)
+        route_receipt = observation(a, 'route', 'Asia/Almaty', floor, 'Socks')
+        require(cookie(route_receipt) != cookie(initial), 'Separate route context reused inherited cookies')
+        require(any(event.get('authenticated') for event in socks.events), 'Real SOCKS route was never used')
+        command(a, 'zakryt', id=routed['id']); command(a, 'vybrat', id=1); loaded(a)
+        report['stage'] = 'selected-super-edit'
+        parent_before = native_app_identity(device)
+        before = lifecycle()
+        before_a, before_b = identity(before[a]), identity(before[b])
+        floor = fixture.count()
+        edited = dict(records[0], timezone='Asia/Tokyo')
+        call(client, 'izmenit', nastrojki=edited, timeout=remaining())
+        command(a, 'vybrat', id=1); loaded(a)
+        edited_receipt = observation(a, 'initial', 'Asia/Tokyo', floor)
+        require(cookie(edited_receipt) == cookie(initial), 'Timezone edit replaced the normal cookie profile')
+        after = lifecycle()
+        require(identity(after[a])[1] != before_a[1] and identity(after[b]) == before_b,
+                'Timezone edit did not restart only the selected Super')
+        parent_after = native_app_identity(device)
+        require((parent_after['pid'], parent_after['birth']) == (parent_before['pid'], parent_before['birth']),
+                'Timezone edit restarted the whole application')
+        floor = fixture.count(); activate(b); command(b, 'obnovit', id=1); loaded(b)
+        unchanged = observation(b, 'initial', 'UTC', floor)
+        require(cookie(unchanged) == cookie(neighbor), 'Timezone edit disturbed another Super profile')
+        for filename in ('vkladki.json', 'sohranennye.json'):
+            saved = {item['id']: item for item in json.loads((device.data / filename).read_text(encoding='utf-8'))}
+            require(saved[a].get('timezone') == 'Asia/Tokyo' and saved[b].get('timezone') == 'UTC'
+                    and saved[system].get('timezone', '') == '', 'Per-Super timezone did not persist independently')
+        report['checks'].append({'selected_super_restart_only': True, 'application_identity_preserved': True,
+                                 'normal_cookie_profile_preserved': True, 'neighbor_generation_cookie_unchanged': True})
+        report['stage'] = 'normal-restart'
+        shutdown = {}; close_for_privacy(client, device, shutdown); shutdowns.append(shutdown)
+        device.stop_app()
+        restart_floor = fixture.count(); client = device.start()
+        activate(a)
+        restored = observation(a, 'initial', 'Asia/Tokyo', restart_floor)
+        require(cookie(restored) == cookie(initial), 'Normal restart lost the selected profile cookies')
+        activate(b)
+        restored_b = observation(b, 'initial', 'UTC', restart_floor)
+        require(cookie(restored_b) == cookie(neighbor), 'Normal restart lost the independent neighbor profile')
+        report['checks'].append({'normal_restart_restores_timezone_and_same_cookie_profiles': True})
+        report['coverage'].update(window_first_inline='passed', iframe_first_inline='passed',
+                                  cross_origin_iframe_level_1='passed', cross_origin_iframe_level_2='passed',
+                                  dedicated_worker_first_script='passed')
+        require(fixture.invalid_receipts == 0, 'Invalid fixture receipt observed')
+        require(system_policy() == original_system, 'Native test changed the operating system timezone')
+        shutdown = {}; close_for_privacy(client, device, shutdown); shutdowns.append(shutdown)
+        report['completed'] = True; report['stage'] = 'complete'
+    except Exception as error:
+        report['failure_type'] = type(error).__name__
+        report['error'] = str(error)[:350]
+    finally:
+        report['normal_shutdowns'] = [item.get('owned_exit', {}) for item in shutdowns]
+        report['os_timezone_unchanged'] = system_policy() == original_system
+        if fixture:
+            report['receipt_count'] = fixture.count()
+            report['invalid_receipt_count'] = fixture.invalid_receipts
+            report['observations'] = fixture.observations()
+        for obj in (device, wm, socks, fixture):
+            if obj:
+                try:
+                    obj.close()
+                except Exception:
+                    report['completed'] = False; report['cleanup_failed'] = True
+        report['wall_seconds'] = round(time.monotonic() - started, 3)
+        (out / 'result.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return 0 if report['completed'] else 1
+
+
+def self_test():
+    catalog = json.loads((pathlib.Path(__file__).resolve().parents[2] / 'desktop/src/timezoneIds.json').read_text())
+    require(all(zone in catalog['ids'] for zone in EXPECTED), 'Required native fixture zones are absent from the shared catalog')
+    for zone, offsets in EXPECTED.items():
+        check_snapshot({'zone': zone, 'offsets': offsets}, zone, offsets)
+    rejected = 0
+    for observation in ({'zone': 'UTC', 'offsets': [0, 0]}, {'zone': 'Asia/Almaty', 'offsets': [0, 0]},
+                        {'zone': 'Asia/Almaty', 'offsets': [-300, False]}):
+        try:
+            check_snapshot(observation, 'Asia/Almaty', [-300, -300])
+        except AssertionError:
+            rejected += 1
+    require(rejected == 3, 'Timezone witness accepted a wrong zone or offset')
+    trace = '\n'.join('NEXUSBRO_TIMEZONE stage=target_command browser=7 command=' + step
+                      for _ in range(2) for step in ('timezone', 'autoattach', 'resume'))
+    require(iframe_target_trace(trace, 7)['two_iframe_sequences_observed'], 'Two target sequences were not recognized')
+    require(not iframe_target_trace(trace, 8)['two_iframe_sequences_observed'], 'Foreign browser target events were accepted')
+    require(iframe_target_trace(trace + '\nNEXUSBRO_TIMEZONE stage=target_blocked browser=7 reason=fixture', 7)['blocked'],
+            'Fail-closed target event was ignored')
+    fixture = Fixture.__new__(Fixture)
+    fixture.base, fixture.nonce = 'http://127.0.0.1:12345', 'pure-fixture'
+    for frame in ('', 'same', 'cross1', 'cross2'):
+        body = fixture.document(OWNERS[0], 'pure', frame, 'family')
+        require(body.startswith('<!doctype html><script>const first=' + SNAPSHOT + ';'), 'Timezone sample is not the first inline statement')
+    require('localhost:12345/page?' in fixture.document(OWNERS[0], 'pure'), 'First cross-origin iframe missing')
+    require('frame=cross2' in fixture.document(OWNERS[0], 'pure', 'cross1', 'family'), 'Second nested cross-origin iframe missing')
+    return {'self_test': True, 'native_execution': False, 'catalog_version': catalog['version'],
+            'checks': ['fixture_zones_in_catalog', 'wrong_zone_offsets_and_boolean_rejected',
+                       'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction']}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--exe'); parser.add_argument('--cef'); parser.add_argument('--out')
+    parser.add_argument('--self-test', action='store_true')
+    options = parser.parse_args()
+    if options.self_test:
+        print(json.dumps(self_test())); raise SystemExit(0)
+    if not all((options.exe, options.cef, options.out)):
+        parser.error('Required: --exe --cef --out')
+    raise SystemExit(run(options))

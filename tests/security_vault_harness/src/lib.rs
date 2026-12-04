@@ -14,3 +14,9 @@ mod sync_receipts;
 
 #[path = "../../../desktop/src-tauri/src/site_info_protocol.rs"]
 mod site_info_protocol;
+
+#[path = "../../../desktop/src-tauri/src/timezone_protocol.rs"]
+mod timezone_protocol;
+
+#[path = "../../../desktop/src-tauri/src/timezone_targets.rs"]
+mod timezone_targets;

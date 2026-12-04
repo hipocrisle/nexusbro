@@ -128,7 +128,7 @@ fn id(kind: &str, key: &str) -> String {
     format!("nexusbro.v1/{kind}/{key}")
 }
 fn portable_super(n: &crate::Nastrojki) -> Value {
-    json!({"id":n.id,"nazvanie":n.nazvanie,"cvet":n.cvet,"ikona":n.ikona,"adres":n.adres,"rezat_reklamu":n.rezat_reklamu,"pustaya":n.pustaya,"poryadok":n.poryadok})
+    json!({"id":n.id,"nazvanie":n.nazvanie,"cvet":n.cvet,"ikona":n.ikona,"timezone":n.timezone,"adres":n.adres,"rezat_reklamu":n.rezat_reklamu,"pustaya":n.pustaya,"poryadok":n.poryadok})
 }
 pub(crate) static HISTORY: Mutex<()> = Mutex::new(());
 fn history_load(v: &VaultState) -> Result<sync_history::History, String> {
@@ -191,6 +191,7 @@ fn historical_settings(entry: &sync_history::Entry) -> Result<crate::Nastrojki, 
         || n.nazvanie.chars().count() > 80
         || !crate::supervkladki::cvet_dopustim(&n.cvet)
         || !crate::supervkladki::ikona_dopustima(&n.ikona)
+        || !crate::timezone_protocol::valid_id(&n.timezone)
     {
         return Err("Недопустимая запись восстановления".into());
     }
@@ -522,6 +523,10 @@ async fn apply(
                     .filter(|n| !n.trim().is_empty() && n.chars().count() <= 80)
                     .ok_or("Неверное имя супер-вкладки")?;
                 let color = value["cvet"].as_str().unwrap_or("");
+                let timezone = match value.get("timezone") {
+                    None => None,
+                    Some(v) => Some(v.as_str().filter(|z|crate::timezone_protocol::valid_id(z)).ok_or("Некорректный часовой пояс")?),
+                };
                 let icon = value["ikona"].as_str().unwrap_or("");
                 if !crate::supervkladki::ikona_dopustima(icon) { return Err("Некорректный значок супер-вкладки".into()); }
                 if !crate::supervkladki::cvet_dopustim(color) || value["id"] != key {
@@ -557,6 +562,10 @@ async fn apply(
                 {
                     return Err("Супер-вкладка изменилась во время синхронизации".into());
                 }
+                if timezone.is_some_and(|zone|existing.as_ref().is_some_and(|n|n.timezone!=zone))
+                    && map.get(key).is_some_and(|v|v.proc.is_some()||v.zapusk_idet) {
+                    return Err("Закройте супервкладку перед синхронизацией изменённого часового пояса".into());
+                }
                 if let Some(previous) = existing.as_ref() {
                     if portable_super(previous).to_string() != item.value {
                         archive_super(v, previous, "cloud_change")?;
@@ -567,6 +576,7 @@ async fn apply(
                     nazvanie: name.into(),
                     cvet: String::new(),
                     ikona: String::new(),
+                    timezone: String::new(),
                     proxy: String::new(),
                     proxy_uzel: String::new(),
                     adres: "about:blank".into(),
@@ -578,6 +588,7 @@ async fn apply(
                 n.nazvanie = name.into();
                 n.cvet = color.into();
                 n.ikona = icon.into();
+                if let Some(zone)=timezone {n.timezone=zone.into();}
                 n.adres = address.into();
                 n.rezat_reklamu = value["rezat_reklamu"].as_bool().unwrap_or(true);
                 n.pustaya = value["pustaya"].as_bool().unwrap_or(false);

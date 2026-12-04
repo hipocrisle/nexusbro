@@ -7,6 +7,7 @@ import {shortcutKey} from "./shortcuts";
 import SecuritySettings from "./SecuritySettings";
 import Biblioteka from "./Biblioteka";
 import Vybor from "./Vybor";
+import TimezonePicker from "./TimezonePicker";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
@@ -36,6 +37,7 @@ type Nastrojki = {
   poryadok?: number;
   proxy: string;
   proxy_uzel?: string;
+  timezone?: string;
   adres: string;
   rezat_reklamu: boolean;
   pustaya: boolean;
@@ -223,7 +225,7 @@ export default function App() {
     };
   }, [soobshchitMesto]);
 
-  async function dobavit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, privatnaya=false, cvet="", ikona="") {
+  async function dobavit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, privatnaya=false, cvet="", ikona="", timezone="") {
     setZanyat(true);
     setOshibka("");
     const id = (privatnaya?"pvt-":"sv") + Date.now().toString(36);
@@ -240,6 +242,7 @@ export default function App() {
           privatnaya,
           cvet,
           ikona,
+          timezone,
         },
       });
       if (!o.ok) {
@@ -285,14 +288,14 @@ export default function App() {
     setDialog(true);
   }
 
-  async function pravit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, _privatnaya=false, cvet="", ikona="") {
+  async function pravit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, _privatnaya=false, cvet="", ikona="", timezone="") {
     if (!pravka) return;
     setZanyat(true);
     setOshibka("");
     let success = false;
     try {
       const o = await invoke<Otvet>("izmenit", {
-        nastrojki: { ...pravka, nazvanie, proxy, proxy_uzel, cvet, ikona, adres: adres || "about:blank", rezat_reklamu: rezat, pustaya },
+        nastrojki: { ...pravka, nazvanie, proxy, proxy_uzel, cvet, ikona, timezone, adres: adres || "about:blank", rezat_reklamu: rezat, pustaya },
       });
       if (!o.ok) {
         setOshibka(o.soobshchenie);
@@ -654,17 +657,18 @@ export default function App() {
   );
 }
 
-function Dialog(props: {
+export function Dialog(props: {
   zanyat: boolean;
   pravka: Nastrojki | null;
   vyhody: Vyhod[];
   oshibka: string;
   onOtmena: () => void;
-  onOk: (n: string, p: string, a: string, r: boolean, pu: boolean, uzel: string, privatnaya:boolean, cvet:string, ikona:string) => void;
+  onOk: (n: string, p: string, a: string, r: boolean, pu: boolean, uzel: string, privatnaya:boolean, cvet:string, ikona:string, timezone:string) => void;
 }) {
   const [nazvanie, setNazvanie] = useState(props.pravka?.nazvanie ?? "");
   const [proxy, setProxy] = useState(props.pravka?.proxy ?? "");
   const [uzel, setUzel] = useState(props.pravka?.proxy_uzel ?? "");
+  const [timezone, setTimezone] = useState(props.pravka?.timezone ?? "");
   const [uzly, setUzly] = useState<{ imya: string; ssylka: string }[]>([]);
   const [zagruzka, setZagruzka] = useState(false);
   const [oshibkaPodpiski, setOshibkaPodpiski] = useState("");
@@ -761,6 +765,7 @@ function Dialog(props: {
           </label>
           {oshibkaPodpiski && <small role="alert">{oshibkaPodpiski}</small>}
         </>}
+        <TimezonePicker privateProfile={privatnaya} value={timezone} onChange={setTimezone} disabled={props.zanyat} restarting={!!props.pravka && timezone !== (props.pravka.timezone ?? "")} />
         <label>
           Открыть сразу
           <input
@@ -804,7 +809,7 @@ function Dialog(props: {
           <button
             className="glavnaya"
             disabled={props.zanyat || !nazvanie.trim()}
-            onClick={() => props.onOk(nazvanie.trim(), proxy.trim(), adres.trim(), rezat, pustaya, uzel, privatnaya, cvet, iconMode?ikona:"")}
+            onClick={() => props.onOk(nazvanie.trim(), proxy.trim(), adres.trim(), rezat, pustaya, uzel, privatnaya, cvet, iconMode?ikona:"", timezone)}
           >
             {props.zanyat
               ? props.pravka

@@ -612,6 +612,28 @@ jobs:
           # executable whose Tauri resource_dir still points at /usr/lib.
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo dpkg -i "${debs[0]}"
+      - name: Native first-script timezone isolation before long GUI acceptance
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            BIN=.dev-check/installed/nexusbro.exe
+            CEF=.dev-check/installed
+          else
+            BIN=/usr/bin/nexusbro
+            CEF=/usr/lib/NexusBro
+          fi
+          python tests/gui/timezone_native.py --self-test
+          python tests/gui/timezone_native.py --exe "$BIN" --cef "$CEF" --out .dev-check/timezone-native
+      - name: Preserve native first-script timezone evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: timezone-native-${{ matrix.os }}
+          path: .dev-check/timezone-native/result.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Verify every packaged YouTube helper and notice before execution
         shell: bash
         run: |
@@ -1292,6 +1314,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install Pillow pyautogui pywinauto psutil websocket-client cryptography
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native Windows first-script timezone gate before long runtime acceptance
+        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          python tests/gui/timezone_native.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/gui/timezone_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/timezone-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve Windows runtime timezone evidence
+        if: always() && !inputs.runtime_memory_only && !inputs.runtime_baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: timezone-native-windows-reuse
+          path: .dev-check/timezone-native/result.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Fetch controlled media for exact Windows package acceptance
         if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
         uses: actions/download-artifact@v4
@@ -1614,6 +1653,20 @@ jobs:
           mv .dev-check/cef/Resources/* .dev-check/cef/
           chmod +x .dev-check/native-binary/nexusbro .dev-check/backend-package/nexusbro-sync-server
           (cd .dev-check/backend-package && sha256sum -c SHA256SUMS)
+      - name: Native Linux first-script timezone gate before long runtime acceptance
+        if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
+        timeout-minutes: 6
+        run: |
+          python3 tests/gui/timezone_native.py --self-test
+          python3 tests/gui/timezone_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/timezone-native
+      - name: Preserve Linux runtime timezone evidence
+        if: always() && !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed'
+        uses: actions/upload-artifact@v4
+        with:
+          name: timezone-native-linux-reuse
+          path: .dev-check/timezone-native/result.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Official YouTube embed feasibility on exact binary DIAGNOSTIC ONLY
         if: steps.producer_request.outputs.probe == 'official_embed'
         timeout-minutes: 6

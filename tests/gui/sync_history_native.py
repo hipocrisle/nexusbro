@@ -62,6 +62,7 @@ def run(exe, cef, out):
                             proxy='socks5://history-fixture-user:history-fixture-password@127.0.0.1:9')
     ordinary['proxy_uzel'] = 'history-fixture-node'
     ordinary['ikona'] = 'briefcase'
+    ordinary['timezone'] = 'Asia/Almaty'
     private = super_record('legacy-private-history', 'PrivateHistoryNameFixture', base + '/private', private=True)
     master = 'independent history native fixture password'
     (device.data / 'nastrojki.json').write_text(json.dumps(settings('temnaya', 'history-route-id')))
@@ -116,7 +117,7 @@ def run(exe, cef, out):
         native_button(client, 'Подтвердить восстановление')
         js_wait(client, 'document.querySelector(".security-content > details")?.textContent.includes("Настройки супервкладки восстановлены на этом устройстве.")', 'Confirmed restore did not finish')
         restored = next(row for row in saved() if row['id'] == ordinary['id'])
-        for field in ['id', 'nazvanie', 'proxy', 'proxy_uzel', 'adres', 'cvet', 'ikona', 'rezat_reklamu', 'pustaya', 'privatnaya']:
+        for field in ['id', 'nazvanie', 'proxy', 'proxy_uzel', 'adres', 'cvet', 'ikona', 'timezone', 'rezat_reklamu', 'pustaya', 'privatnaya']:
             require(restored[field] == ordinary[field], 'Restore changed original ordinary metadata or route')
         no_start(client)
         status = call(client, 'security_sync', action='status')

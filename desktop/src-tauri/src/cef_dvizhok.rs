@@ -260,7 +260,9 @@ pub fn zapustit_cep(
     generation:u64,
     lease:crate::super_process_owner::ProfileLease,
     restoring:bool,
+    timezone:&str,
 ) -> anyhow::Result<crate::super_process_owner::ProcessOwner> {
+    anyhow::ensure!(crate::timezone_protocol::valid_id(timezone),"Неизвестный часовой пояс");
     let profil = crate::brauzer::papka_profilya(id);
     std::fs::create_dir_all(&profil)?;
     // Native Chromium Singleton remains authoritative across parent crashes.
@@ -291,6 +293,7 @@ pub fn zapustit_cep(
     use sha2::{Digest,Sha256};
     cmd.arg(format!("--nb-profile-key={:x}",Sha256::digest(id.as_bytes())));
     cmd.arg(format!("--nb-engine-generation={generation}"));
+    if !timezone.is_empty(){cmd.arg(format!("--nb-timezone={timezone}"));}
     if restoring {cmd.arg("--nb-restore-escrow");}
     if crate::privatnost::eto_id(id){cmd.arg("--nb-private-profile");}
     if crate::passwords::enabled(){cmd.arg("--nb-passwords");}
