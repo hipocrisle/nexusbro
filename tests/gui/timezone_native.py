@@ -93,6 +93,100 @@ def private_cookie_policy(before, after, normal_families):
                                            for values in (old, new) for family in normal for index in (0, 1))}
 
 
+def restart_failure_category(message):
+    if not isinstance(message, str):
+        return 'malformed_reply'
+    known = (
+        ('Не удалось подтвердить сохранение входов.', 'cookie_custody_unconfirmed'),
+        ('Сохранение профиля не подтверждено.', 'cookie_custody_timeout'),
+        ('Не удалось начать сохранение входов.', 'cookie_custody_begin_failed'),
+        ('Не удалось отправить сохранение входов.', 'cookie_custody_send_failed'),
+        ('Нет канала сохранения профиля', 'cookie_custody_channel_missing'),
+        ('Дождитесь завершения запуска супервкладки', 'engine_start_pending'),
+        ('Не удалось проверить завершение движка', 'owned_exit_probe_failed'),
+        ('Завершение сетевых ресурсов не подтверждено', 'network_cleanup_unconfirmed'),
+        ('Новый движок не подтвердил восстановление', 'new_engine_restore_unconfirmed'),
+        ('Восстановление входов ещё не подтверждено', 'restore_ack_pending'),
+        ('Прежние настройки сохранены; восстановление входов не подтверждено', 'rollback_restore_unconfirmed'),
+        ('Новый выход не запустился.', 'new_engine_start_failed'),
+        ('Браузер завершает работу', 'app_draining'),
+        ('Изменение этой супервкладки уже выполняется.', 'edit_busy'),
+        ('Неизвестный часовой пояс', 'invalid_timezone'),
+        ('Супервкладка не найдена', 'super_missing'),
+        ('такой супер-вкладки нет', 'super_missing'),
+    )
+    return next((category for prefix, category in known if message.startswith(prefix)), 'unclassified_failure')
+
+
+def restart_log_events(cef_text, parent_text, owner):
+    """Strict structured allowlist: never retain raw IPC frames, keys or jars."""
+    require(owner in FIXTURE_OWNERS, 'Restart trace owner is not a fixture Super')
+    cef = []
+    pattern = (r'^NEXUSBRO_SUPER_RESTART phase=(carriers_ready|final_cookie_custody|all_normal_jars_verified)'
+               r' engine=(\d{1,20})(?!\d)(?: normal_contexts=(\d{1,3})(?!\d))?')
+    for phase, engine, contexts in re.findall(pattern, cef_text, re.M):
+        if int(engine) >= 2 ** 64 or contexts and int(contexts) > 256:
+            continue
+        item = {'phase': phase, 'engine': int(engine)}
+        if contexts:
+            item['normal_contexts'] = int(contexts)
+        cef.append(item)
+    parent = []
+    for marker, name in (('сохранение входов перед изменением', 'cookie_custody_begin'),
+                         ('входы сохранены, CEF завершён и дерево процессов освобождено', 'owned_exit_and_custody_confirmed')):
+        for generation in re.findall(r'^\d{1,20} ' + re.escape(owner + ': ' + marker)
+                                     + r', поколение (\d{1,20})(?!\d)', parent_text, re.M):
+            if int(generation) < 2 ** 64:
+                parent.append({'marker': name, 'engine': int(generation)})
+    return {'cef': cef[-32:], 'parent': parent[-32:]}
+
+
+class RestartTrace:
+    """Retain sanitized observations while the next child truncates cef.log."""
+    def __init__(self, data, owner, cef_path):
+        self.data, self.owner, self.cef_path = data, owner, cef_path
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.events = {'cef': [], 'parent': []}
+        self.available = {'cef': False, 'parent': False}
+        self.thread = None
+
+    def sample(self):
+        texts = {}
+        for kind, path in (('cef', self.cef_path), ('parent', self.data / 'zhurnal.log')):
+            try:
+                with path.open('rb') as stream:
+                    stream.seek(max(0, path.stat().st_size - 65536))
+                    texts[kind] = stream.read(65536).decode('utf-8', errors='replace')
+                self.available[kind] = True
+            except OSError:
+                texts[kind] = ''
+        observed = restart_log_events(texts['cef'], texts['parent'], self.owner)
+        with self.lock:
+            for kind, events in observed.items():
+                for item in events:
+                    if item not in self.events[kind]:
+                        self.events[kind].append(item)
+                self.events[kind] = self.events[kind][-32:]
+
+    def start(self):
+        self.sample()
+        def watch():
+            while not self.stop.wait(.05):
+                self.sample()
+        self.thread = threading.Thread(target=watch, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        if self.thread:
+            self.thread.join(timeout=1)
+        self.sample()
+        with self.lock:
+            return {**self.events, 'sources_available': dict(self.available),
+                    'sampling_interval_ms': 50, 'raw_log_lines_retained': False}
+
+
 def matching_loaded_tab(session, *, address=None, private=None, tab_id=None,
                         new_ids=None, absent_ids=(), route=None, route_generation=None,
                         replaced_browser=None, browser_id=None):
@@ -495,6 +589,32 @@ def run(args):
             return min(cap, 240 - (time.monotonic() - started))
         def command(owner, action, **data):
             return call(client, 'obychnaya_komanda', id=owner, komanda={'deystvie': action, **data}, timeout=remaining())
+        def edit_super(definition):
+            owner = definition['id']
+            cef_path = device.data / 'profili' / owner / 'cef.log'
+            if owner == PRIVATE_OWNER:
+                import tempfile
+                parent_pid = native_app_identity(device)['pid']
+                cef_path = pathlib.Path(tempfile.gettempdir()) / ('NexusBro-private-' + str(parent_pid)) / owner / 'cef.log'
+            trace = RestartTrace(device.data, owner, cef_path)
+            operation = {'owner': owner, 'stage': report['stage'], 'accepted': False}
+            report.setdefault('super_restart_operations', []).append(operation)
+            trace.start()
+            try:
+                # Exactly one real invocation. Capture only structured outcome
+                # classification; arbitrary returned/error text stays in RAM.
+                client.js('window.__timezoneRestartResult=null;window.__TAURI_INTERNALS__.invoke("izmenit",'
+                          + json.dumps({'nastrojki': definition})
+                          + ').then(value=>window.__timezoneRestartResult={value},()=>window.__timezoneRestartResult={ipc_rejected:true});true')
+                reply = js_wait(client, 'window.__timezoneRestartResult', 'Single-Super restart IPC reply missing', remaining())
+                value = reply.get('value')
+                operation['category'] = ('ipc_rejected' if reply.get('ipc_rejected') else
+                                         'accepted' if isinstance(value, dict) and value.get('ok') is True else
+                                         restart_failure_category(value.get('soobshchenie') if isinstance(value, dict) else None))
+                operation['accepted'] = operation['category'] == 'accepted'
+                require(operation['accepted'], 'Single-Super restart refused: ' + operation['category'])
+            finally:
+                operation['trace'] = trace.close()
         def loaded(owner, *, evidence=None, **expected):
             def ready():
                 session = rows(client, owner, timeout=remaining())
@@ -634,7 +754,7 @@ def run(args):
         before_a, before_b = identity(before[a]), identity(before[b])
         floor = fixture.count()
         edited = dict(records[0], timezone='Asia/Tokyo')
-        call(client, 'izmenit', nastrojki=edited, timeout=remaining())
+        edit_super(edited)
         command(a, 'vybrat', id=1)
         loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False,
                evidence=(floor, 'initial', 'Asia/Tokyo'))
@@ -704,7 +824,7 @@ def run(args):
                 'Private Super creation copied normal-profile cookies')
         report['stage'] = 'private-super-timezone-edit'
         floor = fixture.count()
-        call(client, 'izmenit', nastrojki=dict(private_definition, timezone='Asia/Tokyo'), timeout=remaining())
+        edit_super(dict(private_definition, timezone='Asia/Tokyo'))
         command(PRIVATE_OWNER, 'vybrat', id=1)
         loaded(PRIVATE_OWNER, tab_id=1, address=private_definition['adres'], private=True,
                evidence=(floor, 'private-super', 'Asia/Tokyo'))
@@ -851,13 +971,30 @@ def self_test():
             'Copying normal cookies into a private Super was accepted')
     require(PRIVATE_OWNER.startswith('pvt-') and PRIVATE_OWNER in FIXTURE_OWNERS and PRIVATE_OWNER not in OWNERS,
             'Private Super fixture identity was mixed into the normal owner loops')
+    require(restart_failure_category('Не удалось подтвердить сохранение входов. private-canary') == 'cookie_custody_unconfirmed'
+            and restart_failure_category('arbitrary private-canary') == 'unclassified_failure',
+            'Restart failure classification retained arbitrary native error text')
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='timezone-restart-trace-') as folder:
+        data = pathlib.Path(folder)
+        cef_path = data / 'cef.log'
+        cef_path.write_text('NEXUSBRO_SUPER_RESTART phase=carriers_ready engine=123 normal_contexts=2\nNB-UI private-canary\n', encoding='utf-8')
+        (data / 'zhurnal.log').write_text('123 ' + OWNERS[0] + ': сохранение входов перед изменением, поколение 123\nprivate-canary\n', encoding='utf-8')
+        trace = RestartTrace(data, OWNERS[0], cef_path)
+        trace.sample()
+        cef_path.write_text('new child truncated the old log\n', encoding='utf-8')
+        captured = trace.close()
+        require(captured['cef'] == [{'phase': 'carriers_ready', 'engine': 123, 'normal_contexts': 2}]
+                and captured['parent'] == [{'marker': 'cookie_custody_begin', 'engine': 123}]
+                and 'private-canary' not in json.dumps(captured), 'Sanitized restart trace lost old facts or retained private log text')
     return {'self_test': True, 'native_execution': False, 'catalog_version': catalog['version'],
             'checks': ['fixture_zones_in_catalog', 'wrong_zone_offsets_and_boolean_rejected',
                        'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction',
                        'all_worker_kinds_own_first_snapshot_fetch_and_initial_only_extension',
                        'old_active_private_close_and_route_snapshots_rejected_until_exact_ack',
                        'persistent_and_session_cookie_replacements_or_missing_witness_rejected',
-                       'private_super_cookie_retention_and_normal_cookie_import_rejected']}
+                       'private_super_cookie_retention_and_normal_cookie_import_rejected',
+                       'restart_outcome_and_old_log_truncation_trace_are_sanitized']}
 
 
 if __name__ == '__main__':
