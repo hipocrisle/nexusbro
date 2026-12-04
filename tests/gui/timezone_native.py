@@ -27,6 +27,7 @@ import urllib.parse
 from security_native import Device, call, js_wait, require, settings, super_record, wait_for
 from tab_routes import WindowsDevice, rows, switch_super
 from route_socks_fixture import SocksFixture
+from download_fixture_target import fixture_target
 from youtube_player_native import OwnedWindowManager, close_for_privacy, native_app_identity
 
 DATES = ('2026-01-01T12:00:00Z', '2026-12-01T12:00:00Z')
@@ -91,6 +92,15 @@ class Fixture:
             def log_message(self, *_):
                 pass
 
+            def own_target(self):
+                host = self.headers.get('Host', '')
+                allowed = {name + ':' + str(self.server.server_port) for name in ('127.0.0.1', 'localhost')}
+                if host not in allowed:
+                    return None
+                # The actual browser proxy may preserve absolute-form targets.
+                # Accept only this same-origin fixture; never a foreign URL.
+                return fixture_target(self.path, 'http://' + host)[0]
+
             def send(self, body, content_type='text/html; charset=utf-8', cookie=None):
                 self.send_response(200)
                 self.send_header('Content-Type', content_type)
@@ -107,6 +117,9 @@ class Fixture:
 
             def do_GET(self):
                 endpoint = urllib.parse.urlsplit(self.path)
+                if self.own_target() is None:
+                    self.send_error(400)
+                    return
                 if endpoint.path == '/favicon.ico':
                     self.send(b'', 'image/x-icon')
                     return
@@ -139,7 +152,7 @@ class Fixture:
                 self.send(body.encode(), cookie=None if token else cookie)
 
             def do_POST(self):
-                if self.path != '/receipt':
+                if self.own_target() != '/receipt' or urllib.parse.urlsplit(self.path).query:
                     self.send_error(404)
                     return
                 try:
