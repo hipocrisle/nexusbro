@@ -4,9 +4,9 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "carrier_renderer_readiness_fix_full_native_acceptance_pending",
-    "source": "b27e19bb6d228f2b1326c6596408722f5b2df3d1",
-    "build_run": "47394677228"
+    "status": "windows_owned_carrier_close_fix_full_native_acceptance_pending",
+    "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
+    "build_run": "47399832830"
   },
   "release_policy": {
     "mode": "functional",
@@ -18,8 +18,8 @@
       "authorized": true,
       "authorization_type": "owner_instruction",
       "version": "0.2.31",
-      "source": "b27e19bb6d228f2b1326c6596408722f5b2df3d1",
-      "build_run": "47394677228",
+      "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
+      "build_run": "47399832830",
       "baseline_version": "0.2.29",
       "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
       "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
@@ -48,14 +48,15 @@
       "service_worker"
     ],
     "previous_linux_early_gate": {
-      "run": "47388861525",
+      "run": "47394677228",
       "completed": true,
       "two_normal_routes_persistent_and_session_cookies_preserved": true,
       "private_super_resets_without_normal_data_copy": true,
-      "normal_shutdown_receipts": 2,
-      "raw_report": "timezone-native-ubuntu-24.04/result.json"
+      "raw_report": "timezone-native-ubuntu-24.04/result.json",
+      "sha256": "5d9f2a709c66a00a2e1905c65ddc973ad15b9efbe6facef9cd008f7253e9d621"
     },
-    "renderer_readiness": "Actual main about:blank load required before cookie capture and restore; current Windows and Linux gate pending"
+    "renderer_readiness": "Actual main about:blank load required before cookie capture and restore; current Windows and Linux gate pending",
+    "windows_carrier_close": "Explicit child-only deferred close prevents default CEF WM_CLOSE to Tauri; native acceptance pending"
   },
   "owner_publication_authorization": {
     "authorized": true,
@@ -87,6 +88,11 @@
       "status": "linux_timezone_cookie_acceptance_passed_full_native_and_windows_pending",
       "source": "680a2704459568f543d8d201ea9eec8cfc769a00",
       "build_run": "47388861525"
+    },
+    {
+      "status": "carrier_renderer_readiness_fix_full_native_acceptance_pending",
+      "source": "b27e19bb6d228f2b1326c6596408722f5b2df3d1",
+      "build_run": "47394677228"
     }
   ],
   "vpn_recovery_acceptance": {
