@@ -6,7 +6,9 @@ our server. Same-origin and two nested cross-origin iframes plus a dedicated
 worker independently sample their own first script. Shell inspector access drives real IPC and reads native state;
 it never evaluates timezone getters in CEF, replaces IPC, changes OS timezone,
 or installs a JS timezone shim. Picker styling/physical selection is a separate
-frontend criterion. Shared/service workers are deliberately not claimed here.
+frontend criterion. Shared/service worker first-script proofs are mandatory only
+in the initial Almaty document; its unique service registration is unregistered
+before proceeding. Later navigations retain the five original probes.
 """
 import argparse
 import datetime
@@ -37,7 +39,11 @@ SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offsets:'
             + json.dumps(DATES) + '.map(date=>new Date(date).getTimezoneOffset())})')
 COOKIE = 'nb_timezone_fixture'
 KINDS = ('window', 'iframe', 'cross_iframe_1', 'cross_iframe_2', 'worker')
-WORKER_EVENTS = ('constructed', 'message', 'constructor_error', 'load_or_script_error', 'message_error')
+EXTENDED_KINDS = ('shared_worker', 'service_worker')
+WORKER_PATHS = {'/worker.js': 'worker', '/shared-worker.js': 'shared_worker', '/service-worker.js': 'service_worker'}
+WORKER_EVENTS = ('constructed', 'message', 'constructor_error', 'load_or_script_error', 'message_error',
+                 'shared_constructed', 'shared_message', 'shared_error', 'shared_constructor_error',
+                 'service_registered', 'service_unregistered', 'service_cleanup_failed', 'service_registration_error')
 
 
 def system_policy():
@@ -107,7 +113,9 @@ class Fixture:
         self.receipts = []
         self.invalid_receipts = 0
         self.worker_requests = {'get': 0, 'served_200': 0, 'rejected_400': 0, 'rejected_404': 0}
+        self.extended_worker_requests = {kind: dict.fromkeys(self.worker_requests, 0) for kind in EXTENDED_KINDS}
         self.worker_events = []
+        self.extended_started = False
         self.nonce = secrets.token_hex(20)
         fixture = self
 
@@ -144,14 +152,15 @@ class Fixture:
 
             def do_GET(self):
                 endpoint = urllib.parse.urlsplit(self.path)
-                worker = endpoint.path == '/worker.js'
+                worker_kind = WORKER_PATHS.get(endpoint.path)
+                worker = fixture.worker_requests if worker_kind == 'worker' else fixture.extended_worker_requests.get(worker_kind)
                 if worker:
                     with fixture.lock:
-                        fixture.worker_requests['get'] += 1
+                        worker['get'] += 1
                 if self.own_target() is None:
                     if worker:
                         with fixture.lock:
-                            fixture.worker_requests['rejected_400'] += 1
+                            worker['rejected_400'] += 1
                     self.send_error(400)
                     return
                 if endpoint.path == '/favicon.ico':
@@ -163,21 +172,17 @@ class Fixture:
                 if owner not in OWNERS or query.get('nonce') != [fixture.nonce] or len(phase) > 40:
                     if worker:
                         with fixture.lock:
-                            fixture.worker_requests['rejected_404'] += 1
+                            worker['rejected_404'] += 1
                     self.send_error(404)
                     return
-                if endpoint.path == '/worker.js':
+                if worker_kind:
                     # Snapshot is the first executed statement in this worker.
                     # The worker itself owns the HTTP proof; the parent message
                     # handler is diagnostic only and never fabricates a receipt.
-                    code = ('const first=' + SNAPSHOT + ';const q=new URLSearchParams(self.location.search);'
-                            'const body={nonce:q.get("nonce"),owner:q.get("owner"),phase:q.get("phase"),family:q.get("family"),'
-                            'kind:"worker",source:"worker_fetch",snapshot:first};'
-                            'fetch("/receipt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})'
-                            '.then(response=>{postMessage({reported:response.ok});close()},()=>{postMessage({reported:false});close()});')
+                    code = fixture.worker_document(worker_kind)
                     self.send(code.encode(), 'text/javascript; charset=utf-8')
                     with fixture.lock:
-                        fixture.worker_requests['served_200'] += 1
+                        worker['served_200'] += 1
                     return
                 if endpoint.path != '/page':
                     self.send_error(404)
@@ -193,7 +198,11 @@ class Fixture:
                 if frame not in ('', 'same', 'cross1', 'cross2'):
                     self.send_error(404)
                     return
-                body = fixture.document(owner, phase, frame, query.get('family', [''])[0])
+                with fixture.lock:
+                    extended = owner == OWNERS[0] and phase == 'initial' and not frame and not fixture.extended_started
+                    if extended:
+                        fixture.extended_started = True
+                body = fixture.document(owner, phase, frame, query.get('family', [''])[0], extended=extended)
                 self.send(body.encode(), cookie=None if token else cookie)
 
             def do_POST(self):
@@ -226,9 +235,9 @@ class Fixture:
                                                           'event': item['event'], 'info': safe})
                         self.send(b'{}', 'application/json')
                         return
-                    if item.get('kind') not in KINDS:
+                    if item.get('kind') not in KINDS + EXTENDED_KINDS:
                         raise ValueError()
-                    if item['kind'] == 'worker' and item.get('source') != 'worker_fetch':
+                    if item['kind'] in ('worker', *EXTENDED_KINDS) and item.get('source') != 'worker_fetch':
                         raise ValueError()
                     with fixture.lock:
                         item['lane'] = fixture.peers.get(self.client_address[1], 'Direct')
@@ -251,7 +260,22 @@ class Fixture:
         require(host in ('127.0.0.1', 'localhost'), 'Fixture origin must remain loopback')
         return self.base.replace('127.0.0.1', host, 1) + '/page?' + urllib.parse.urlencode({'owner': owner, 'phase': phase, 'nonce': self.nonce, **extra})
 
-    def document(self, owner, phase, frame='', parent=''):
+    def worker_document(self, kind):
+        require(kind in ('worker', *EXTENDED_KINDS), 'Unknown owned worker fixture')
+        code = ('const first=' + SNAPSHOT + ';const q=new URLSearchParams(self.location.search);'
+                'const body={nonce:q.get("nonce"),owner:q.get("owner"),phase:q.get("phase"),family:q.get("family"),'
+                'kind:' + json.dumps(kind) + ',source:"worker_fetch",snapshot:first};'
+                'const proof=fetch("/receipt",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});')
+        if kind == 'worker':
+            code += 'proof.then(response=>{postMessage({reported:response.ok});close()},()=>{postMessage({reported:false});close()});'
+        elif kind == 'shared_worker':
+            code += ('onconnect=e=>{const port=e.ports[0];proof.then(response=>{port.postMessage({reported:response.ok});port.close();close()},'
+                     '()=>{port.postMessage({reported:false});port.close();close()})};')
+        else:
+            code += ('self.addEventListener("install",event=>event.waitUntil(proof.then(response=>{if(!response.ok)throw Error("Fixture proof refused");return self.skipWaiting()})));')
+        return code
+
+    def document(self, owner, phase, frame='', parent='', *, extended=False):
         kind = {'same': 'iframe', 'cross1': 'cross_iframe_1', 'cross2': 'cross_iframe_2'}.get(frame, 'window')
         params = json.dumps({'nonce': self.nonce, 'owner': owner, 'phase': phase}, separators=(',', ':'))
         code = ('const first=' + SNAPSHOT + ';const load=crypto.randomUUID();const family='
@@ -275,6 +299,24 @@ class Fixture:
                      'worker.onerror=e=>workerEvent("load_or_script_error",workerError(e));'
                      'worker.onmessageerror=()=>workerEvent("message_error");workerEvent("constructed");'
                      '}catch(e){workerEvent("constructor_error",workerError(e))}')
+            if extended:
+                shared = self.base + '/shared-worker.js?' + urllib.parse.urlencode({'owner': owner, 'phase': phase, 'nonce': self.nonce})
+                service = self.base + '/service-worker.js?' + urllib.parse.urlencode({'owner': owner, 'phase': phase, 'nonce': self.nonce})
+                scope = self.base + '/timezone-sw/' + self.nonce + '/'
+                code += ('let shared;try{shared=new SharedWorker(' + json.dumps(shared) + '+"&family="+encodeURIComponent(family),{name:"timezone-"+family});'
+                         'shared.port.onmessage=()=>{workerEvent("shared_message");shared.port.close()};'
+                         'shared.onerror=e=>workerEvent("shared_error",workerError(e));shared.port.start();workerEvent("shared_constructed");'
+                         '}catch(e){workerEvent("shared_constructor_error",workerError(e))}'
+                         'let serviceRegistration;navigator.serviceWorker.register(' + json.dumps(service) + '+"&family="+encodeURIComponent(family),'
+                         '{scope:' + json.dumps(scope) + '+encodeURIComponent(family)+"/",updateViaCache:"none"}).then(async registration=>{'
+                         'serviceRegistration=registration;workerEvent("service_registered");'
+                         'try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("Fixture activation timeout")),8000);'
+                         'const check=()=>{if(registration.active?.state==="activated"){clearTimeout(timer);resolve();return}'
+                         'const pending=registration.installing||registration.waiting||registration.active;'
+                         'if(pending?.state==="redundant"){clearTimeout(timer);reject(Error("Fixture installation redundant"));return}'
+                         'pending?.addEventListener("statechange",check,{once:true})};registration.addEventListener("updatefound",check);check()})}'
+                         'finally{workerEvent(await registration.unregister()?"service_unregistered":"service_cleanup_failed")}'
+                         '}).catch(e=>workerEvent("service_registration_error",workerError(e)));')
             children = [self.url(owner, phase, frame='same'), self.url(owner, phase, host='localhost', frame='cross1')]
         elif frame == 'cross1':
             # 127.0.0.1 -> localhost -> 127.0.0.1: both child edges cross origin.
@@ -308,7 +350,8 @@ class Fixture:
                            and all(type(value) is int and -1440 <= value <= 1440 for value in offsets) else None})
         return result
 
-    def witness(self, owner, phase, zone, offsets, since, lane=None, timeout=30):
+    def witness(self, owner, phase, zone, offsets, since, lane=None, timeout=30, extended=False):
+        required = KINDS + EXTENDED_KINDS if extended else KINDS
         def ready():
             with self.lock:
                 observed = [dict(item) for item in self.receipts[since:]
@@ -317,7 +360,7 @@ class Fixture:
             # leak, even if the earlier document's worker never finished.
             for item in observed:
                 check_snapshot(item.get('snapshot'), zone, offsets)
-                if item['kind'] == 'worker':
+                if item['kind'] in ('worker', *EXTENDED_KINDS):
                     require(item.get('source') == 'worker_fetch', 'Worker first-script proof did not come from its own fetch')
                 expected_host = 'localhost' if item['kind'] == 'cross_iframe_1' else '127.0.0.1'
                 require(item['origin_host'] == expected_host, 'Iframe chain did not use the required distinct loopback origins')
@@ -327,7 +370,7 @@ class Fixture:
                 if main['kind'] != 'window':
                     continue
                 family = {item['kind']: item for item in observed if item['family'] == main['family']}
-                if all(kind in family for kind in KINDS):
+                if all(kind in family for kind in required):
                     return family
             return None
         family = wait_for(ready, 'Real first-script window/nested-cross-origin-iframe/dedicated-worker receipts incomplete', timeout)
@@ -412,12 +455,12 @@ def run(args):
             return item['pid'], item['generation']
         def cookie(family):
             return family['window']['cookie']
-        def observation(owner, phase, zone, since, lane=None):
+        def observation(owner, phase, zone, since, lane=None, extended=False):
             report['last_known_probe'] = {'owner': owner, 'phase': phase, 'zone': zone}
             family = fixture.witness(owner, phase, zone, EXPECTED.get(zone, original_system['offsets']), since,
-                                     lane=lane, timeout=remaining(30))
+                                     lane=lane, timeout=remaining(30), extended=extended)
             report['checks'].append({'owner': owner, 'phase': phase, 'zone': zone,
-                                     'first_script_kinds': list(KINDS), 'offsets_verified': True,
+                                     'first_script_kinds': list(KINDS + EXTENDED_KINDS if extended else KINDS), 'offsets_verified': True,
                                      'route': lane or 'inherited'})
             return family
         a, b, system = OWNERS
@@ -430,7 +473,16 @@ def run(args):
         observation(system, 'initial', shell_zone, initial_floor)
         report['stage'] = 'initial-almaty'
         initial_browser = activate(a)
-        initial = observation(a, 'initial', 'Asia/Almaty', initial_floor)
+        initial = observation(a, 'initial', 'Asia/Almaty', initial_floor, extended=True)
+        def extended_cleanup():
+            with fixture.lock:
+                events = [event['event'] for event in fixture.worker_events if event['owner'] == a and event['phase'] == 'initial']
+            require(not any(event in events for event in ('shared_error', 'shared_constructor_error', 'service_cleanup_failed', 'service_registration_error')),
+                    'Shared/service worker fixture failed execution or unregister cleanup')
+            return 'shared_message' in events and 'service_unregistered' in events
+        wait_for(extended_cleanup, 'Shared worker closure and service worker unregister were not acknowledged', remaining(5))
+        report['coverage'].update(shared_worker='passed_initial_almaty_only', service_worker='passed_initial_almaty_only')
+        report['checks'].append({'initial_shared_service_worker_first_script_and_unregister_cleanup': True})
         # Cross-origin HTML alone may stay in one renderer. Require the actual
         # recursive iframe guard to execute in this owned initial Browser.
         # Its state machine sends each step once per attached iframe session;
@@ -536,6 +588,7 @@ def run(args):
             report['observations'] = fixture.observations()
             with fixture.lock:
                 report['worker_http'] = dict(fixture.worker_requests)
+                report['extended_worker_http'] = {kind: dict(value) for kind, value in fixture.extended_worker_requests.items()}
                 report['worker_events'] = list(fixture.worker_events[-48:])
         if device:
             report['cef_timezone_trace'] = minimal_timezone_trace(device.data)
@@ -576,9 +629,18 @@ def self_test():
         require(body.startswith('<!doctype html><script>const first=' + SNAPSHOT + ';'), 'Timezone sample is not the first inline statement')
     require('localhost:12345/page?' in fixture.document(OWNERS[0], 'pure'), 'First cross-origin iframe missing')
     require('frame=cross2' in fixture.document(OWNERS[0], 'pure', 'cross1', 'family'), 'Second nested cross-origin iframe missing')
+    for kind in ('worker', *EXTENDED_KINDS):
+        script = fixture.worker_document(kind)
+        require(script.startswith('const first=' + SNAPSHOT + ';') and 'source:"worker_fetch"' in script,
+                'Worker proof is not its own first-script snapshot/fetch')
+    require('new SharedWorker(' in fixture.document(OWNERS[0], 'initial', extended=True)
+            and 'navigator.serviceWorker.register(' in fixture.document(OWNERS[0], 'initial', extended=True)
+            and 'new SharedWorker(' not in fixture.document(OWNERS[0], 'new'),
+            'Extended workers escaped the bounded initial-only fixture')
     return {'self_test': True, 'native_execution': False, 'catalog_version': catalog['version'],
             'checks': ['fixture_zones_in_catalog', 'wrong_zone_offsets_and_boolean_rejected',
-                       'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction']}
+                       'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction',
+                       'all_worker_kinds_own_first_snapshot_fetch_and_initial_only_extension']}
 
 
 if __name__ == '__main__':

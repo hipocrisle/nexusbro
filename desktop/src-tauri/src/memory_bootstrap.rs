@@ -150,6 +150,7 @@ fn finish(browser: &Browser, setup: &Bootstrap, approved: bool) {
         }
         return;
     }
+    if !crate::cef_timezone::root_ready(browser,&setup.timezone,&setup.timezone_targets){return;}
     setup.approved.store(approved, Ordering::Release);
     eprintln!(
         "NEXUSBRO_MEMORY_BOOTSTRAP browser={} registered={approved} safety={}",
@@ -207,7 +208,7 @@ wrap_dev_tools_message_observer! {
     struct BootstrapObserver{setup:Arc<Bootstrap>,message:i32,enable:i32,timezone:i32,attach:i32}
     impl DevToolsMessageObserver{
         fn on_dev_tools_message(&self,browser:Option<&mut Browser>,message:Option<&[u8]>)->i32{
-            if self.timezone!=0{if let(Some(browser),Some(message))=(browser,message){crate::cef_timezone::observe(browser,&self.setup.timezone,&self.setup.timezone_targets,message);}}
+            if self.timezone!=0&&!self.setup.closed.load(Ordering::Acquire){if let(Some(browser),Some(message))=(browser,message){crate::cef_timezone::observe(browser,&self.setup.timezone,&self.setup.timezone_targets,message);}}
             0 // Never consume another native observer's CDP message.
         }
         fn on_dev_tools_method_result(&self,browser:Option<&mut Browser>,message_id:i32,success:i32,result:Option<&[u8]>){

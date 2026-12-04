@@ -527,6 +527,7 @@ jobs:
           cargo test --release --target ${{ matrix.target }} --lib browser_backup::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib super_hibernation_parent::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib app_shutdown_protocol::tests -- --test-threads=1
+          cargo test --release --target ${{ matrix.target }} --lib memory_bootstrap:: -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib app_shutdown_parent::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_app_shutdown::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib youtube_light::tests -- --test-threads=1

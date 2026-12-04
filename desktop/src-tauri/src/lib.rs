@@ -741,7 +741,7 @@ async fn podgotovit_dvizhok(
             release_route_resources(&h,&s, &id_fon, zapusk_id);
             if let Some(v)=s.vkladki.lock().unwrap().get_mut(&id_fon).filter(|v|v.zapusk_id==zapusk_id&&v.proc.is_none()){v.hibernate.no_child_start_failed(zapusk_id);}
             zapisat_v_zhurnal(format!("{id_fon}: движок не ответил за 25 с (см. cef.log)"));
-            let _ = h.emit("oshibka-dvizhka", format!("{id_fon}: движок не ответил за 25 с (см. cef.log)"));
+            oshibka_dvizhka_super(&h,&s,&id_fon,"Движок не ответил за 25 секунд. Откройте эту супервкладку повторно; подробности — в диагностике.");
         }
         let _ = h.emit("vkladki-izmenilis", "");
     });
@@ -843,7 +843,7 @@ fn pereklyuchit_vnutri(app:&tauri::AppHandle,s: &State<Sostoyanie>, id: &str) {
 }
 
 // Recovery of a background Super must not show an unrelated global error.
-fn oshibka_vpn_super(app:&tauri::AppHandle,s:&Sostoyanie,id:&str,message:&str){
+fn oshibka_dvizhka_super(app:&tauri::AppHandle,s:&Sostoyanie,id:&str,message:&str){
     zapisat_v_zhurnal(format!("{id}: {message}"));
     if s.aktivnaya.lock().unwrap().as_deref()==Some(id){let _=app.emit_to("main","oshibka-dvizhka",message);}
     let labels=s.okna.0.lock().unwrap().iter().filter(|(_,w)|w.super_id==id&&!w.closing).map(|(label,_)|label.clone()).collect::<Vec<_>>();
@@ -1638,10 +1638,10 @@ pub fn run() {
                                         if let Some(id) = active { let _ = k.try_send(sessiya::Komanda::Vybrat { id }); }
                                     }
                                 } else {
-                                    oshibka_vpn_super(&h,&s,&id,"VPN завершился, восстановить подключение не удалось. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
+                                    oshibka_dvizhka_super(&h,&s,&id,"VPN завершился, восстановить подключение не удалось. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
                                 }
                             } else {
-                                oshibka_vpn_super(&h,&s,&id,"VPN повторно завершился. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
+                                oshibka_dvizhka_super(&h,&s,&id,"VPN повторно завершился. Нажмите супер-вкладку для повторного подключения или выберите другой узел.");
                             }
                         }
                         if !vpn_umer { zapisat_v_zhurnal(format!("{id}: движок умер, вкладка спит")); }
