@@ -11,7 +11,7 @@ publisher-only run. Verified provenance, never invented success:
 - desktop/ is byte-identical source -> evidence_head and evidence_head ->
   current HEAD; non-desktop changes since evidence are limited to
   publication-only files (plus Windows-only physical/memory drivers and the
-  physical driver's source-contract test for the Linux evidence only);
+  their source-contract tests for the Linux evidence only);
 - the native job recipe block in .github/workflows/build.yml is byte-equal
   between the evidence head and the current head.
 
@@ -201,7 +201,7 @@ def _change_allowed(invoke, platform, path, evidence_head, current_head):
 # None is executed by the Linux native suites; no Linux driver is waived.
 LINUX_EXTRA_IGNORE = frozenset({
     'tests/gui/windows_physical.py', 'tests/recovery_focus_receipt_test.py',
-    'tests/gui/memory_windows.py',
+    'tests/gui/memory_windows.py', 'tests/memory_input_target_test.py',
 })
 RUN_ID = re.compile(r'^[1-9][0-9]{0,19}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')

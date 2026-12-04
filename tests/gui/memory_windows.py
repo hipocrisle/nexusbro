@@ -37,6 +37,16 @@ def automatic_media_refusals(logs, tab_id, kind):
     return found
 
 
+def physical_page_target_ready(facts):
+    """A visible window or a family PID alone is not a trusted page target."""
+    return all(facts.get(key) is True for key in (
+        'foreground_is_main', 'active_is_main', 'focus_root_is_main',
+        'container_visible', 'point_inside_client', 'target_visible',
+        'target_owned_cef', 'target_in_container', 'target_root_is_main',
+        'native_popup_absent', 'ctrl_released', 'shift_released',
+        'alt_released', 'win_released'))
+
+
 def run(a):
     if sys.platform != "win32":
         raise RuntimeError("Requires an actual disposable Windows desktop")
@@ -386,14 +396,78 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
             gui.press("enter")
 
         def physical_page_click(y=103):
-            journal = (data / "zhurnal.log").read_text(encoding="utf-8")
-            handles = re.findall(r'memory: запуск ок, окно (\d+)', journal)
-            if not handles:
-                raise AssertionError("No owned CEF container in actual application journal")
-            box = wintypes.RECT()
-            if not u.GetWindowRect(int(handles[-1]), ctypes.byref(box)):
-                raise AssertionError("Actual CEF rectangle missing")
-            gui.click(box.left + 100, box.top + y)
+            # Server readiness proves JS installed the handler, not that the
+            # native page is mapped/hit-testable. Activate without spending the
+            # ONE action click on dismissing an owned popup or stale focus.
+            win.set_focus()
+            u.GetForegroundWindow.restype=wintypes.HWND
+            u.GetAncestor.argtypes=[wintypes.HWND,wintypes.UINT];u.GetAncestor.restype=wintypes.HWND
+            u.WindowFromPoint.argtypes=[wintypes.POINT];u.WindowFromPoint.restype=wintypes.HWND
+            u.GetClientRect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+            u.ClientToScreen.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.POINT)]
+            u.IsChild.argtypes=[wintypes.HWND,wintypes.HWND];u.IsChild.restype=wintypes.BOOL
+            u.IsWindowVisible.argtypes=[wintypes.HWND];u.IsWindowVisible.restype=wintypes.BOOL
+            u.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+            class ThreadInfo(ctypes.Structure):
+                _fields_=[('cbSize',wintypes.DWORD),('flags',wintypes.DWORD),
+                    ('active',wintypes.HWND),('focus',wintypes.HWND),('capture',wintypes.HWND),
+                    ('menu_owner',wintypes.HWND),('move_size',wintypes.HWND),
+                    ('caret',wintypes.HWND),('caret_rect',wintypes.RECT)]
+            receipt={'fixture_y':y,'physical_clicks':0,'samples':[]}
+            report.setdefault('physical_page_clicks',[]).append(receipt)
+            deadline=time.monotonic()+8;stable=0;previous=None;point=None
+            while time.monotonic()<deadline:
+                live=processes()
+                journal=(data/'zhurnal.log').read_text(encoding='utf-8')
+                handles=re.findall(r'memory: запуск ок, окно (\d+)',journal)
+                if not handles:time.sleep(.1);continue
+                container=int(handles[-1]);client=wintypes.RECT();origin=wintypes.POINT()
+                if not u.GetClientRect(container,ctypes.byref(client)) or not u.ClientToScreen(container,ctypes.byref(origin)):
+                    time.sleep(.1);continue
+                # The fixture has an explicit fixed CSS position. Use the real
+                # CEF CLIENT origin, not the outer window rectangle/border.
+                point=wintypes.POINT(origin.x+100,origin.y+y)
+                target=u.WindowFromPoint(point);target_pid=wintypes.DWORD()
+                if target:u.GetWindowThreadProcessId(target,ctypes.byref(target_pid))
+                target_role='foreign'
+                for process in live:
+                    if process.pid==target_pid.value:
+                        try:target_role=role(process.name(),process.cmdline(),process.pid==app.pid)
+                        except (psutil.NoSuchProcess,psutil.AccessDenied):target_role='unavailable'
+                        break
+                info=ThreadInfo();info.cbSize=ctypes.sizeof(info)
+                if not u.GetGUIThreadInfo(0,ctypes.byref(info)):
+                    time.sleep(.1);continue
+                popups=desktop.windows(process=app.pid,title='NexusBro — меню')
+                facts={'foreground_is_main':int(u.GetForegroundWindow() or 0)==int(win.handle),
+                    'active_is_main':int(info.active or 0)==int(win.handle),
+                    'focus_root_is_main':bool(info.focus) and int(u.GetAncestor(info.focus,2) or 0)==int(win.handle),
+                    'container_visible':bool(u.IsWindowVisible(container)),
+                    'point_inside_client':client.left<=100<client.right and client.top<=y<client.bottom,
+                    'target_visible':bool(target) and bool(u.IsWindowVisible(target)),
+                    'target_owned_cef':target_role.startswith('cef/'),
+                    'target_in_container':bool(target) and (int(target)==container or bool(u.IsChild(container,target))),
+                    'target_root_is_main':bool(target) and int(u.GetAncestor(target,2) or 0)==int(win.handle),
+                    'native_popup_absent':not any(popup.is_visible() for popup in popups),
+                    'ctrl_released':(u.GetAsyncKeyState(0x11)&0x8000)==0,
+                    'shift_released':(u.GetAsyncKeyState(0x10)&0x8000)==0,
+                    'alt_released':(u.GetAsyncKeyState(0x12)&0x8000)==0,
+                    'win_released':all((u.GetAsyncKeyState(key)&0x8000)==0 for key in (0x5b,0x5c))}
+                sample={**facts,'point':[point.x,point.y],
+                    'client':[origin.x,origin.y,client.right-client.left,client.bottom-client.top],
+                    'target_role':target_role}
+                receipt['samples']=(receipt['samples']+[sample])[-10:]
+                signature=(point.x,point.y,int(target or 0),origin.x,origin.y,client.right,client.bottom)
+                stable=stable+1 if physical_page_target_ready(facts) and signature==previous else 1 if physical_page_target_ready(facts) else 0
+                previous=signature
+                if stable>=2:break
+                time.sleep(.1)
+            receipt['stable_samples']=stable
+            if stable<2:raise AssertionError('Actual CEF page did not become the stable physical input target')
+            # No retry and no JS/IPC action: existing fixture trusted-gesture
+            # receipts below remain the authoritative success condition.
+            gui.click(point.x,point.y)
+            receipt['physical_clicks']=1
 
         def native_logs():
             return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in folder.glob("*.log"))

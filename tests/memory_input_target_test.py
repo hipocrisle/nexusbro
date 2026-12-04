@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Offline native-target contract; it does not claim Windows input acceptance."""
+import ast
+import json
+from pathlib import Path
+
+source=(Path(__file__).resolve().parent/'gui/memory_windows.py').read_text(encoding='utf-8')
+tree=ast.parse(source)
+helper=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='physical_page_target_ready')
+namespace={}
+exec(compile(ast.Module(body=[helper],type_ignores=[]),'<target-ready>','exec'),namespace)
+ready=namespace['physical_page_target_ready']
+keys=('foreground_is_main','active_is_main','focus_root_is_main','container_visible',
+      'point_inside_client','target_visible','target_owned_cef','target_in_container',
+      'target_root_is_main','native_popup_absent','ctrl_released','shift_released',
+      'alt_released','win_released')
+good=dict.fromkeys(keys,True)
+assert ready(good)
+for key in keys:
+    assert not ready({**good,key:False}),key
+    assert not ready({k:v for k,v in good.items() if k!=key}),key
+    assert not ready({**good,key:1}),key
+click=next(node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef) and node.name=='physical_page_click')
+def physical_click(node):
+    return (isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
+            and isinstance(node.func.value,ast.Name) and node.func.value.id=='gui' and node.func.attr=='click')
+assert sum(physical_click(node) for node in ast.walk(click))==1
+assert not any(physical_click(node) for loop in ast.walk(click) if isinstance(loop,(ast.For,ast.While)) for node in ast.walk(loop))
+body=ast.get_source_segment(source,click)
+for required in ('ClientToScreen','GetClientRect','WindowFromPoint','IsWindowVisible','GetWindowThreadProcessId','IsChild'):
+    assert required in body,required
+assert 'GetWindowRect' not in body,'Outer rectangle cannot define a page-client point'
+for forbidden in ('invoke','evaluate','execute_script','SendMessage','PostMessage','mouse_event'):
+    assert forbidden not in body,forbidden
+# Preserve the actual trusted DOM event receipt as a required post-click gate.
+assert 'Actual trusted gesture did not arm beforeunload' in source
+assert 'any(r.get("guard") and r.get("trusted") for r in receipts)' in source
+assert "if(e.isTrusted){window.onbeforeunload" in source
+print(json.dumps({'native_page_target_contract':'PASS','prerequisites':len(keys),'physical_clicks_per_action':1,'windows_acceptance':'not_run'}))
