@@ -4,9 +4,9 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "linux_timezone_cookie_acceptance_passed_full_native_and_windows_pending",
-    "source": "680a2704459568f543d8d201ea9eec8cfc769a00",
-    "build_run": "47388861525"
+    "status": "carrier_renderer_readiness_fix_full_native_acceptance_pending",
+    "source": "b27e19bb6d228f2b1326c6596408722f5b2df3d1",
+    "build_run": "47394677228"
   },
   "release_policy": {
     "mode": "functional",
@@ -18,8 +18,8 @@
       "authorized": true,
       "authorization_type": "owner_instruction",
       "version": "0.2.31",
-      "source": "680a2704459568f543d8d201ea9eec8cfc769a00",
-      "build_run": "47388861525",
+      "source": "b27e19bb6d228f2b1326c6596408722f5b2df3d1",
+      "build_run": "47394677228",
       "baseline_version": "0.2.29",
       "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
       "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
@@ -47,14 +47,15 @@
       "shared_worker",
       "service_worker"
     ],
-    "linux_early_gate": {
+    "previous_linux_early_gate": {
       "run": "47388861525",
       "completed": true,
       "two_normal_routes_persistent_and_session_cookies_preserved": true,
       "private_super_resets_without_normal_data_copy": true,
       "normal_shutdown_receipts": 2,
       "raw_report": "timezone-native-ubuntu-24.04/result.json"
-    }
+    },
+    "renderer_readiness": "Actual main about:blank load required before cookie capture and restore; current Windows and Linux gate pending"
   },
   "owner_publication_authorization": {
     "authorized": true,
@@ -81,6 +82,11 @@
       "status": "final_sync_history_guard_build_and_native_acceptance_pending",
       "source": "118516d71613e39be036cece87f701cb5eecf592",
       "build_run": "47370687677"
+    },
+    {
+      "status": "linux_timezone_cookie_acceptance_passed_full_native_and_windows_pending",
+      "source": "680a2704459568f543d8d201ea9eec8cfc769a00",
+      "build_run": "47388861525"
     }
   ],
   "vpn_recovery_acceptance": {
