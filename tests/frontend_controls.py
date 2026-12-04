@@ -80,12 +80,17 @@ try:
   expect(page.locator('.node-row').filter(has_text='Local second')).to_contain_text('34 мс')
   expect(page.locator('.node-row').filter(has_text='Unavailable')).to_contain_text('Не отвечает')
   assert page.locator('.subscription-nodes [role=combobox]').count()==0
-  nastrojki=page.get_by_role('button',name='Сохранить',exact=True)
-  nastrojki.click()
-  page.wait_for_function('window.__saved!==null')
+  # Settings persist immediately and stay open; no separate Save action.
+  assert page.locator('.nastrojki-okno').get_by_role('button',name='Сохранить',exact=True).count()==0
+  page.wait_for_function("window.__saved&&window.__saved.shrift==='arial'&&window.__saved.plotnost==='kompaktno'")
   page.wait_for_timeout(300)
   saved=page.evaluate('window.__saved');assert saved['shrift']=='arial' and saved['plotnost']=='kompaktno',saved
   assert saved['vyhody'][0]['proxy_uzel']=='',saved
+  expect(page.get_by_role('dialog',name='Настройки NexusBro',exact=True)).to_be_visible()
+  assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--font-ui').includes('Arial')")
+  assert page.locator('html').get_attribute('data-plotnost')=='kompaktno'
+  page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+  page.wait_for_selector('.nastrojki-okno',state='detached',timeout=5000)
   page.locator('.niz button').first.click()
   page.set_viewport_size({'width':900,'height':560})
   footer=page.get_by_role('button',name='Отмена',exact=True)
@@ -101,9 +106,7 @@ try:
   page.get_by_role('combobox',name='Сохранённое подключение',exact=True).click()
   page.get_by_role('option',name='Test subscription',exact=True).click()
   expect(page.get_by_role('combobox',name='Узел подписки',exact=True)).to_contain_text('Первый узел подписки')
-  # ⛔ Не искать кнопку заново: после сохранения кнопка ОСТАЁТСЯ в DOM и
-  # уже отцеплена — но «Закрыть настройки» может ещё висеть в кэше роли.
-  # Настройки после «Сохранить» закрываются сами, это и проверяем.
+  # Global settings stay closed while the independent Super editor is open.
   page.wait_for_selector('.nastrojki-okno',state='detached',timeout=5000)
   page.evaluate("""() => {window.__tabs=[{id:'layout',nazvanie:'Layout',proxy:'',zapushchena:true,sohranena:false}];window.__active='layout';window.__callbacks[window.__events['vkladki-izmenilis']]({event:'vkladki-izmenilis',payload:'layout'});} """)
   page.get_by_role('combobox',name='Узел подписки',exact=True).click()
@@ -179,7 +182,7 @@ try:
   extra.goto(f'http://127.0.0.1:{server.server_port}/?okno=browser-test&super=layout')
   extra.get_by_role('button',name='Меню NexusBro',exact=True).click()
   extra.get_by_role('menuitem',name='Настройки NexusBro',exact=True).click()
-  expect(extra.get_by_role('heading',name='Настройки браузера',exact=True)).to_be_visible()
+  expect(extra.get_by_role('heading',name='Настройки',exact=True)).to_be_visible()
   targets_extra=extra.evaluate("window.__args.filter(x=>x.cmd==='plugin:event|listen').map(x=>x.args.target)")
   assert targets_extra and all(t=={'kind':'Window','label':'browser-test'} for t in targets_extra),targets_extra
   extra.close()

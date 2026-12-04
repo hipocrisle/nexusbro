@@ -33,7 +33,7 @@ try:
   assert page.locator('.library-shortcuts').count()==0
   network=page.get_by_role('button',name='Сеть вкладки',exact=True);expect(network).to_have_class('tab-route-button')
   buttons=[network,page.get_by_role('button',name='Защита супер-вкладки',exact=True),page.get_by_role('button',name='Меню NexusBro',exact=True)]
-  boxes=[b.bounding_box() for b in buttons];assert all(b['width']==30 and b['height']==30 for b in boxes),boxes;assert boxes[0]['x']<boxes[1]['x']<boxes[2]['x'],boxes
+  boxes=[b.bounding_box() for b in buttons];assert all(b['width']==32 and b['height']==32 for b in boxes),boxes;assert boxes[0]['x']<boxes[1]['x']<boxes[2]['x'],boxes
   assert network.inner_text()==''
   assert page.locator('.network-button').count()==0
 

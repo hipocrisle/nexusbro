@@ -65,10 +65,16 @@ try:
         normal.click(button='right')
         page.get_by_role('menuitem', name='Настройки', exact=True).click()
         expect(page.get_by_role('radio', name='Синий', exact=True)).to_be_checked()
+        # A profile keeps letters unless an icon is explicitly selected.
+        expect(page.get_by_role('radio', name='Первые три символа', exact=True)).to_be_checked()
+        page.get_by_role('radio', name='Иконка', exact=True).check()
+        page.locator('.super-icon-options').get_by_role('button', name='Работа', exact=True).click()
         page.get_by_role('radio', name='Зелёный', exact=True).check()
         page.get_by_role('button', name='Сохранить', exact=True).click()
         expect(page.locator('.super-color-picker')).not_to_be_visible()
         assert page.evaluate('window.__lastProfile.cvet') == '#72b566'
+        assert page.evaluate('window.__lastProfile.ikona') == 'briefcase'
+        expect(normal.locator('.super-profile-glyph svg')).to_be_visible()
         assert normal.evaluate('e=>getComputedStyle(e).backgroundColor')!=initial_fill
         assert normal.evaluate('e=>getComputedStyle(e).boxShadow')==active_shadow
         assert not page.evaluate("window.__args.some(x=>['zapustit','ostanovit'].includes(x.cmd))")
@@ -76,11 +82,16 @@ try:
         normal.click(button='right')
         page.get_by_role('menuitem', name='Настройки', exact=True).click()
         expect(page.get_by_role('radio', name='Зелёный', exact=True)).to_be_checked()
+        expect(page.get_by_role('radio', name='Иконка', exact=True)).to_be_checked()
+        expect(page.locator('.super-icon-options').get_by_role('button', name='Работа', exact=True)).to_have_attribute('aria-pressed','true')
+        page.get_by_role('radio', name='Первые три символа', exact=True).check()
         page.get_by_role('radio', name='Без цвета', exact=True).check()
         page.get_by_role('button', name='Сохранить', exact=True).click()
         expect(normal).not_to_have_attribute('style', '--super-color: #72b566;')
         assert 'super-colored' not in normal.get_attribute('class').split()
         assert page.evaluate('window.__lastProfile.cvet') == ''
+        assert page.evaluate('window.__lastProfile.ikona') == ''
+        expect(normal.locator('.super-profile-glyph')).to_have_text('Раб')
         # Навигация и сохранение цвета не меняют приватный признак соседней Super.
         private.click(button='right')
         page.get_by_role('menuitem', name='Настройки', exact=True).click()

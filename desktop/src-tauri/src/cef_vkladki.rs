@@ -1952,6 +1952,17 @@ impl Rabota {
                         let status=serde_json::json!({"tip":"perevod","id":id,"done":done,"total":total,"error":error,"auto":s.vkladki.iter().find(|v|v.id==id).is_some_and(|v|avto_dlya(perevod_avto,id,&v.adres))});perevod_ui.insert(id,status.clone());let _=tx.send(Sobytie::Sluzhebnoe(status));
                     }
                 }
+                Sobytie::Komanda(Komanda::SiteInfo{id,request,expected_browser,expected_url,expected_route_generation})=>{
+                    if !crate::site_info_protocol::valid_request(&request,expected_browser,&expected_url){continue;}
+                    let mut data=match s.vkladki.iter().find(|t|t.id==id&&s.aktivnaya==id&&!t.route_pending&&!t.memory_pending&&t.route_generation==expected_route_generation)
+                        .and_then(|tab|brauzery.get(&id).map(|browser|(tab,browser))){
+                        Some((tab,browser)) if !sleep_requests.contains_key(&id)&&!route_attempts.contains_key(&id)=>crate::cef_site_info::snapshot(browser,id,&request,expected_browser,&expected_url,tab.route_generation),
+                        _=>crate::cef_site_info::unavailable(id,&request,"page_changed"),
+                    };
+                    data["label"]=serde_json::json!(label);
+                    println!("NB-UI {}",serde_json::to_string(&data)?);
+                    std::io::stdout().flush()?;
+                }
                 Sobytie::Komanda(Komanda::Nayti { id, text, vpered, dalshe }) => {
                     if let Some(h) = brauzery.get(&id).and_then(|b| b.host()) {
                         if text.is_empty() {crate::poisk::ochistit(id); h.stop_finding(1); }

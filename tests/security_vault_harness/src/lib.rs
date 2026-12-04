@@ -11,3 +11,6 @@ mod memory_guard;
 
 #[path = "../../../desktop/src-tauri/src/sync_receipts.rs"]
 mod sync_receipts;
+
+#[path = "../../../desktop/src-tauri/src/site_info_protocol.rs"]
+mod site_info_protocol;

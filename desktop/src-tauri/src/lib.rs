@@ -56,6 +56,8 @@ mod cef_youtube_fullscreen;
 mod youtube_fullscreen_parent;
 mod youtube_download_parent;
 mod cef_page_save;
+mod cef_site_info;
+mod site_info_protocol;
 mod page_save_parent;
 mod youtube_download_diagnostics;
 mod cef_youtube_probe;
@@ -134,6 +136,9 @@ pub struct Nastrojki {
     pub nazvanie: String,
     #[serde(default)]
     pub cvet: String,
+    /// Empty selects the first three letters; otherwise a built-in icon name.
+    #[serde(default)]
+    pub ikona: String,
     #[serde(default)]
     pub poryadok: i64,
     /// Пусто = прямое соединение. Иначе вид `socks5://127.0.0.1:1080`.
@@ -418,6 +423,7 @@ async fn otkryt(
     s: State<'_, Sostoyanie>,
     mut nastrojki: Nastrojki,
 ) -> Result<Otvet, String> {
+    if !supervkladki::ikona_dopustima(&nastrojki.ikona){return Ok(net("Неизвестный значок супер-вкладки"));}
     if !supervkladki::cvet_dopustim(&nastrojki.cvet){return Ok(net("Неизвестный цвет супер-вкладки"));}
     nastrojki.privatnaya|=privatnost::eto_id(&nastrojki.id);
     if nastrojki.privatnaya&&!privatnost::eto_id(&nastrojki.id){nastrojki.id=format!("pvt-{}",nastrojki.id);}
@@ -872,6 +878,7 @@ async fn ostanovit_vnutri(app:&tauri::AppHandle,s: &State<'_, Sostoyanie>, id: &
 /// остановленную просто перезаписываем.
 #[tauri::command]
 async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nastrojki) -> Result<Otvet, String> {
+    if !supervkladki::ikona_dopustima(&nastrojki.ikona){return Ok(net("Неизвестный значок супер-вкладки"));}
     if !supervkladki::cvet_dopustim(&nastrojki.cvet){return Ok(net("Неизвестный цвет супер-вкладки"));}
     v_zhurnal_granica("izmenit", &nastrojki.id, "вход");
     let (staraya, aktivnaya_stranica) = {
@@ -1505,7 +1512,7 @@ pub fn run() {
                     let s: tauri::State<Sostoyanie> = h.state();
                     let n = Nastrojki {
                         id: "proba".into(),
-                        nazvanie: "Проба".into(), cvet:String::new(), poryadok: 0,
+                        nazvanie: "Проба".into(), cvet:String::new(), ikona:String::new(), poryadok: 0,
                         proxy: String::new(),
                         proxy_uzel: String::new(),
                         adres: "about:blank".into(),
@@ -1524,7 +1531,7 @@ pub fn run() {
                         shag("создаю вторую…");
                         let n2 = Nastrojki {
                             id: "proba2".into(),
-                            nazvanie: "Проба2".into(), cvet:String::new(), poryadok: 1,
+                            nazvanie: "Проба2".into(), cvet:String::new(), ikona:String::new(), poryadok: 1,
                             proxy: String::new(),
                             proxy_uzel: String::new(),
                             adres: "about:blank".into(),

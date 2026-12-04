@@ -7,11 +7,13 @@ production changes, simulated Tauri replies, or external network probes.
 Unexecuted/missing prerequisites always leave completed=false and exit nonzero.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
 import pathlib
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -1451,6 +1453,31 @@ def run(args):
             require(first_b and first_b[0]['auth'] is None, 'Different route inherited another profile before first navigation')
         report['coverage']['https_connect'] = 'passed'
         report['checks'].append('http_https_connect_same_effective_key_shares_different_key_isolates')
+        # Inspect the certificate of the actual routed CEF navigation. The
+        # pretrusted disposable fixture is the only expected certificate; no
+        # second TLS connection and no certificate-ignore flag can satisfy this.
+        leaf = re.search(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',
+                         pathlib.Path(args.tls_cert).read_text(), re.S)
+        require(leaf is not None, 'Runner certificate PEM is missing')
+        digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(leaf.group(0))).digest()
+        expected_fingerprint = ':'.join(f'{byte:02X}' for byte in digest)
+        click_control(client, '.site-info-button', 30)
+        js_wait(client, '!!document.querySelector(".site-info-dialog[data-site-info-state=https]")',
+                'Actual routed HTTPS connection was not confirmed by CEF')
+        click_control(client, '.site-info-tabs button:nth-child(2)', 30)
+        js_wait(client, 'document.querySelector("[data-site-info-sha256]")?.getAttribute("data-site-info-sha256")===' + json.dumps(expected_fingerprint),
+                'CEF certificate does not match the actual routed TLS fixture')
+        click_control(client, '[aria-label="Закрыть информацию о сайте"]', 30)
+        js_wait(client, '!document.querySelector(".site-info-dialog")', 'Certificate viewer did not close')
+        select(client, 'routes-a', 2)
+        click_control(client, '.site-info-button', 30)
+        js_wait(client, '!!document.querySelector(".site-info-dialog[data-site-info-state=http]")',
+                'Unencrypted HTTP fixture was incorrectly labelled as HTTPS')
+        require(client.js('document.querySelector(".site-info-reputation").textContent.includes("Репутация сайта не проверена")') is True,
+                'Transport encryption was incorrectly promoted to a reputation verdict')
+        click_control(client, '[aria-label="Закрыть информацию о сайте"]', 30)
+        js_wait(client, '!document.querySelector(".site-info-dialog")', 'HTTP site information did not close')
+        report['checks'].append('site_info_actual_routed_tls_certificate_sha256_and_http_no_reputation_claim')
         # The owner's first route choice must work before any website loads.
         before_ids = {t['id'] for t in rows(client, 'routes-a')['vkladki']}
         call(client, 'obychnaya_komanda', id='routes-a', komanda={'deystvie': 'novaya', 'adres': 'about:blank'})

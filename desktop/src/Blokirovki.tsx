@@ -1,6 +1,7 @@
 import Vybor from "./Vybor";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "./Icons";
+import "./protectionWorkspace.css";
 export type Zhurnal = { vklyuchena: boolean; zarezano: number; udaleny_elementy?:number; propushcheno: number; pravila_vsego: number; summy: [string, number][]; zapisi: { domen: string; pravilo: string; metod: string; vremya_ms: number;kolichestvo?:number }[] };
 type Opisanie = { servis: string; kategoriya: string; zachem: string };
 const ads = "Реклама", stats = "Аналитика", social = "Социальные сети", telemetry = "Диагностика", tags = "Управление тегами";
@@ -53,24 +54,87 @@ export function opisanie(rule: string): Opisanie {
   return row ? { servis: row[1], kategoriya: row[2], zachem: row[3] } : { servis: rule, kategoriya: "Другие сервисы", zachem: "Сработало правило защиты; точная причина и источник указаны в событии." };
 }
 export default function Blokirovki({ journal, name, onClose }: { journal: Zhurnal; name: string; onClose: () => void }) {
-  const [search, setSearch] = useState(""); const [category, setCategory] = useState(""); const [view, setView] = useState("summary");
+  const workspace = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    workspace.current?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [view, setView] = useState<"summary" | "events">("summary");
   const services = useMemo(() => {
-    const grouped = new Map<string, Opisanie & { count: number; rules: string[] }>();
+    const grouped = new Map<string, Opisanie & { count: number; rules: string[]; domains: string[] }>();
     for (const entry of journal.zapisi ?? []) {
-      const info=opisanie(entry.domen),prior=grouped.get(info.servis),count=entry.kolichestvo??1;
-      grouped.set(info.servis,{...info,count:count+(prior?.count??0),rules:[...new Set([...(prior?.rules??[]),entry.pravilo])]});
+      const info = opisanie(entry.domen), prior = grouped.get(info.servis);
+      grouped.set(info.servis, {
+        ...info, count: (entry.kolichestvo ?? 1) + (prior?.count ?? 0),
+        rules: [...new Set([...(prior?.rules ?? []), entry.pravilo])],
+        domains: [...new Set([...(prior?.domains ?? []), entry.domen])],
+      });
     }
-    return [...grouped.values()].sort((a,b) => b.count-a.count);
+    return [...grouped.values()].sort((a, b) => b.count - a.count);
   }, [journal.zapisi]);
-  const fits = (info: Opisanie, text: string) => (!category || category === info.kategoriya) && (info.servis + " " + text).toLowerCase().includes(search.toLowerCase());
-  return <div className="zatemnenie" onClick={onClose} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}><section className="dialog protection-dialog" role="dialog" aria-label="Защита супер-вкладки" onClick={(e) => e.stopPropagation()}>
-    <header className="settings-header"><div><span className="eyebrow">ЗАЩИТА · {name}</span><h2>Что заблокировано</h2><p className="muted">{journal.vklyuchena ? "Блокировка включена" : "Блокировка выключена"} · Все обычные вкладки этого профиля</p></div><button className="icon-button" aria-label="Закрыть журнал защиты" onClick={onClose}><Icon name="close" /></button></header>
-    <div className="protection-stats"><div><strong>{journal.zarezano}</strong><small>заблокировано запросов</small></div><div><strong>{journal.udaleny_elementy??0}</strong><small>убрано элементов страницы</small></div><div><strong>{journal.propushcheno}</strong><small>пропущено соединений</small></div></div>
-    <p className="settings-tip">Запросы и элементы страницы считаются отдельно. В журнале — последние 200 событий; после закрытия приватных вкладок журнал профиля очищается. Встроенный список NexusBro: {journal.pravila_vsego} доменных правил.</p>
-    <div className="protection-controls"><div className="protection-views"><button className={view === "summary" ? "selected" : ""} onClick={() => setView("summary")}>По сервисам</button><button className={view === "events" ? "selected" : ""} onClick={() => setView("events")}>События</button></div><input aria-label="Поиск в журнале защиты" placeholder="Домен или сервис…" value={search} onChange={(e) => setSearch(e.target.value)} /><Vybor aria-label="Категория блокировки" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">Все категории</option>{[ads,stats,social,tags,telemetry,"Другие сервисы"].map((c) => <option key={c}>{c}</option>)}</Vybor></div>
-    <div className="block-list">{view === "summary" ? services.filter((s) => fits(s,s.rules.join(" "))).map((s) => <details className="service-entry" key={s.servis}><summary><Icon name="shield" size={18} /><div><strong>{s.servis}</strong><small>{s.kategoriya}</small></div><b>{s.count}</b></summary><p>{s.zachem}</p><small>Причины блокировки показаны ниже. Сводка относится к последним событиям журнала.</small><div className="rule-tags">{s.rules.map((r) => <code key={r}>{r}</code>)}</div></details>) : journal.zapisi.filter((r) => fits(opisanie(r.domen),r.domen+" "+r.pravilo)).map((r,i) => { const info = opisanie(r.domen); return <details className="block-entry" key={r.vremya_ms+":"+i}><summary><Icon name="shield" size={16} /><div><strong>{info.servis}</strong><small>{r.domen}</small></div><time>{new Date(r.vremya_ms).toLocaleTimeString()}</time></summary><p>{info.zachem}</p><dl><dt>Категория</dt><dd>{info.kategoriya}</dd><dt>Действие</dt><dd>{r.metod==="DOM"?`Убрано элементов: ${r.kolichestvo??1}`:"Запрос отменён до загрузки"}</dd><dt>Протокол</dt><dd>{r.metod==="DOM"?"Косметическая очистка":r.metod==="CEF"?"Обработчик ресурса CEF":r.metod === "CONNECT" ? "HTTPS (CONNECT)" : "HTTP · " + r.metod}</dd><dt>Правило</dt><dd><code>{r.pravilo}</code></dd><dt>Источник</dt><dd>{r.metod==="DOM"?"Правила очистки страницы":r.metod==="CEF"?"Правила ресурсов CEF":"Список доменов прокси"}</dd></dl></details>; })}</div>
-    {!journal.zarezano&&!journal.udaleny_elementy && <p className="muted">За этот запуск заблокированных соединений ещё нет.</p>}
-    <small className="muted">Итоги — за текущий запуск профиля; события — последние 200. Обновляется автоматически. Журнал хранится в памяти. Прокси не расшифровывает HTTPS. Обработчик CEF проверяет адреса ресурсов, а очистка страницы сообщает правило и число удалённых элементов.</small>
-    <div className="knopki"><button onClick={onClose}>Закрыть</button></div>
+  const fits = (info: Opisanie, text: string) => (!category || category === info.kategoriya)
+    && (info.servis + " " + text).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+  const visibleServices = services.filter(s => fits(s, s.domains.join(" ") + " " + s.rules.join(" ")));
+  const visibleEvents = journal.zapisi.filter(r => fits(opisanie(r.domen), r.domen + " " + r.pravilo));
+  const empty = view === "summary" ? !visibleServices.length : !visibleEvents.length;
+  const hasEvents = journal.zapisi.length > 0;
+  return <div className="protection-workspace-backdrop"><section ref={workspace} tabIndex={-1} className="protection-workspace" role="dialog" aria-modal="true" aria-label="Защита супер-вкладки" onKeyDown={e => {
+    if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); }
+    if (e.key === "Tab" && !e.defaultPrevented) {
+      const controls = [...(workspace.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary, [tabindex="0"]') ?? [])].filter(el => el.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (first && e.shiftKey && (document.activeElement === first || document.activeElement === workspace.current)) { e.preventDefault(); last.focus(); }
+      else if (first && !e.shiftKey && (document.activeElement === last || document.activeElement === workspace.current)) { e.preventDefault(); first.focus(); }
+    }
+  }}>
+    <header className="protection-workspace-header">
+      <div><p className="protection-scope">Супервкладка «{name}»</p><h1>Защита и блокировки</h1></div>
+      <button type="button" className="icon-button" aria-label="Закрыть журнал защиты" title="Закрыть · Esc" onClick={onClose}><Icon name="close" /></button>
+    </header>
+    <div className="protection-workspace-body">
+      <div className="protection-page-heading"><div><h2>Что остановила защита</h2><p>Все вкладки супервкладки «{name}» за текущий запуск.</p></div>
+        <span className={"protection-state" + (journal.vklyuchena ? " enabled" : "")}><Icon name="shield" size={15}/>{journal.vklyuchena ? "Блокировка включена" : "Блокировка выключена"}</span>
+      </div>
+      <div className="protection-statistics" aria-label="Статистика защиты">
+        <div><strong>{journal.zarezano.toLocaleString()}</strong><span>Заблокировано запросов</span></div>
+        <div><strong>{(journal.udaleny_elementy ?? 0).toLocaleString()}</strong><span>Убрано элементов страницы</span></div>
+        <div><strong>{journal.propushcheno.toLocaleString()}</strong><span>Пропущено соединений</span></div>
+      </div>
+      <p className="protection-scope-note">Запросы и убранные элементы считаются отдельно. Встроенный список NexusBro: {journal.pravila_vsego.toLocaleString()} доменных правил.</p>
+      <div className="protection-journal-tools">
+        <div className="protection-journal-tabs" role="group" aria-label="Вид журнала">
+          <button type="button" aria-pressed={view === "summary"} className={view === "summary" ? "selected" : ""} onClick={() => setView("summary")}>По сервисам</button>
+          <button type="button" aria-pressed={view === "events"} className={view === "events" ? "selected" : ""} onClick={() => setView("events")}>События</button>
+        </div>
+        <div className="protection-search"><Icon name="search" size={16}/><input aria-label="Поиск в журнале защиты" placeholder="Домен, сервис или правило" value={search} onChange={e => setSearch(e.target.value)}/></div>
+        <Vybor aria-label="Категория блокировки" value={category} onChange={e => setCategory(e.target.value)}><option value="">Все категории</option>{[ads, stats, social, tags, telemetry, "Другие сервисы"].map(c => <option key={c}>{c}</option>)}</Vybor>
+      </div>
+      <div className="protection-journal">
+        {view === "summary" ? visibleServices.map(s => <details className="protection-entry" key={s.servis}>
+          <summary><span className="blocked-kind"><Icon name="shield" size={18}/></span><div className="blocked-service"><strong>{s.servis}</strong><small>{s.kategoriya}</small></div><b className="blocked-count">{s.count.toLocaleString()}</b><Icon name="chevronDown" size={15}/></summary>
+          <div className="blocked-details"><p>{s.zachem}</p><dl><dt>Домены</dt><dd>{s.domains.map(d => <code key={d}>{d}</code>)}</dd><dt>Правила</dt><dd>{s.rules.map(r => <code key={r}>{r}</code>)}</dd><dt>Сводка</dt><dd>По последним событиям журнала. Запросы и убранные элементы показаны в итогах отдельно.</dd></dl></div>
+        </details>) : visibleEvents.map((r, i) => {
+          const info = opisanie(r.domen);
+          return <details className="protection-entry" key={r.vremya_ms + ":" + i}>
+            <summary><span className="blocked-kind"><Icon name="shield" size={18}/></span><div className="blocked-service"><strong>{info.servis}</strong><small>{r.domen}</small></div><time dateTime={new Date(r.vremya_ms).toISOString()}>{new Date(r.vremya_ms).toLocaleTimeString()}</time><Icon name="chevronDown" size={15}/></summary>
+            <div className="blocked-details"><p>{info.zachem}</p><dl>
+              <dt>Категория</dt><dd>{info.kategoriya}</dd>
+              <dt>Действие</dt><dd>{r.metod === "DOM" ? `Убрано элементов: ${r.kolichestvo ?? 1}` : "Запрос отменён до загрузки"}</dd>
+              {r.metod !== "DOM" && <><dt>Количество</dt><dd>{r.kolichestvo ?? 1}</dd></>}
+              <dt>Домен</dt><dd>{r.domen}</dd>
+              <dt>Протокол</dt><dd>{r.metod === "DOM" ? "Косметическая очистка" : r.metod === "CEF" ? "Обработчик ресурса CEF" : r.metod === "CONNECT" ? "HTTPS (CONNECT)" : "HTTP · " + r.metod}</dd>
+              <dt>Правило</dt><dd><code>{r.pravilo}</code></dd>
+              <dt>Источник</dt><dd>{r.metod === "DOM" ? "Правила очистки страницы" : r.metod === "CEF" ? "Правила ресурсов CEF" : "Список доменов прокси"}</dd>
+              <dt>Время</dt><dd>{new Date(r.vremya_ms).toLocaleString()}</dd>
+            </dl></div>
+          </details>;
+        })}
+        {empty && <div className="protection-journal-empty"><Icon name={hasEvents ? "search" : "shield"} size={26}/><strong>{hasEvents ? "По вашему запросу ничего не найдено" : "Заблокированных событий пока нет"}</strong><p>{hasEvents ? "Измените запрос или выберите другую категорию." : journal.vklyuchena ? "Здесь появятся домены и правила, когда защита остановит запрос или уберёт элемент страницы." : "Блокировку рекламы можно включить в настройках этой супервкладки."}</p></div>}
+      </div>
+      <footer className="protection-workspace-note"><Icon name="shield" size={16}/><p>Журнал обновляется автоматически и хранит последние 200 событий в памяти. После закрытия приватных вкладок журнал профиля очищается. Страница, отправившая запрос, в журнале не сохраняется.<br/>Прокси не расшифровывает HTTPS. Обработчик CEF проверяет адреса ресурсов; очистка страницы сообщает правило и число удалённых элементов.</p></footer>
+    </div>
   </section></div>;
 }

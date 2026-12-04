@@ -39,6 +39,7 @@ try:
   assert not any(c.get('deystvie')=='pereyti' for c in calls),'Retry submitted the address form'
   page.get_by_title('Настройки NexusBro',exact=True).click();settings=page.get_by_role('dialog',name='Настройки NexusBro',exact=True);expect(settings).to_be_visible()
   settings.get_by_role('button',name='Океан',exact=True).click()
+  page.wait_for_function("window.__saved?.tema==='okean'&&document.documentElement.dataset.tema==='okean'")
   settings.get_by_role('button',name='Пароли, аккаунт и синхронизация',exact=True).click()
   security=page.get_by_role('dialog',name='Пароли, аккаунт и синхронизация NexusBro',exact=True);expect(security).to_be_visible();expect(settings).not_to_be_visible()
   expect(page.locator('[role=dialog]:visible')).to_have_count(1)
@@ -47,7 +48,7 @@ try:
   security.get_by_role('button',name='Показать историю',exact=True).click();expect(security.get_by_text('Архивная Super',exact=True)).to_be_visible()
   security.get_by_role('button',name='Закрыть пароли и синхронизацию',exact=True).click();expect(settings).to_be_visible();expect(settings.get_by_role('button',name='Океан',exact=True)).to_have_attribute('aria-pressed','true')
   assert page.evaluate('window.__args.filter(c=>c.cmd==="pokazat_dvizhki").at(-1).args.vidno') is False,'Closing security exposed CEF over preserved settings'
-  settings.get_by_role('button',name='Отмена',exact=True).click();expect(settings).not_to_be_visible();page.wait_for_function('window.__args.filter(c=>c.cmd==="pokazat_dvizhki").at(-1)?.args.vidno===true')
+  settings.get_by_role('button',name='Закрыть настройки',exact=True).click();expect(settings).not_to_be_visible();page.wait_for_function('window.__args.filter(c=>c.cmd==="pokazat_dvizhki").at(-1)?.args.vidno===true')
   browser.close()
 finally:server.shutdown()
-print(json.dumps({'real_chromium':True,'native_events_and_ipc':'fixture','banner_outside_address_form':True,'visible_wrapped_route_and_buttons_at_900px':True,'native_content_layout_reserves_banner_height':True,'physical_retry_exactly_one_reload_no_address_submit':True,'settings_security_navigation_one_visible_modal_and_unsaved_settings_preserved':True,'local_history_visible_without_account_login':True}))
+print(json.dumps({'real_chromium':True,'native_events_and_ipc':'fixture','banner_outside_address_form':True,'visible_wrapped_route_and_buttons_at_900px':True,'native_content_layout_reserves_banner_height':True,'physical_retry_exactly_one_reload_no_address_submit':True,'settings_security_navigation_one_visible_modal_and_applied_settings_preserved':True,'local_history_visible_without_account_login':True}))

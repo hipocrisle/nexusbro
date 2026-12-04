@@ -1,3 +1,4 @@
+import {SiteInfoButton} from "./SiteInfo";
 import "./networkError.css";
 import {networkError} from "./networkError";
 import WindowControls from "./WindowControls";
@@ -358,6 +359,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       <button type="button" title="Назад" disabled={!aktivnaya?.nazad||!!aktivnaya.memory_pending} onClick={() => void poslat({ deystvie: "nazad", id: aktivnaya?.id })}><Icon name="back" size={17} /></button>
       <button type="button" title="Вперёд" disabled={!aktivnaya?.vpered||!!aktivnaya.memory_pending} onClick={() => void poslat({ deystvie: "vpered", id: aktivnaya?.id })}><Icon name="forward" size={17} /></button>
       <button type="button" title="Обновить страницу" disabled={!aktivnaya||aktivnaya.memory_pending} onClick={() => void poslat({ deystvie: "obnovit", id: aktivnaya?.id })}><Icon name="reload" size={17} /></button>
+      <SiteInfoButton owner={id} tab={aktivnaya} onError={setOshibka}/>
       <input ref={pole} aria-label="Адрес страницы" placeholder="Введите адрес" disabled={!aktivnaya||aktivnaya.memory_pending} role="combobox" aria-autocomplete="both" aria-controls="address-history" aria-expanded={pravka&&suggestions.length>0} aria-activedescendant={suggestionIndex>=0?`address-option-${suggestionIndex}`:undefined} autoComplete="off" spellCheck={false}
         value={adres}
         onPointerDown={e=>{addressPointer.current=addressDown(e.currentTarget,e.button,e.clientX,e.clientY);}}

@@ -1,0 +1,182 @@
+/* Approved Soft workspace. Shared by the main shell and owned menu windows.
+   Keep native CEF bounds rectangular: rounding belongs to shell surfaces only. */
+:root {
+  --browser-header-height:40px;
+  --fon:#202124; --fon2:#1a1b1e; --fon3:#303238;
+  --kraj:#3c3e45; --tekst:#eceef2; --tiho:#acafb9;
+  --akcent:#87d9a0; --tab:transparent; --tab-active:#34363d;
+  --soft-radius:14px; --soft-control-radius:9px;
+  --soft-shadow:0 20px 60px #0005;
+  color-scheme:dark;
+}
+:root[data-tema="temnaya"],:root[data-tema="sistemnaya"] {
+  --fon:#202124; --fon2:#1a1b1e; --fon3:#303238;
+  --kraj:#3c3e45; --tekst:#eceef2; --tiho:#acafb9;
+  --akcent:#87d9a0; --tab:transparent; --tab-active:#34363d;
+}
+:root[data-tema="grafit"] {
+  --fon:#25272a; --fon2:#1d1f22; --fon3:#35383d;
+  --kraj:#484c53; --tekst:#eff0f3; --tiho:#b4b8c0;
+  --akcent:#bbcaf0; --tab:transparent; --tab-active:#3b3e45;
+}
+:root[data-tema="nexus"] {
+  --fon:#202324; --fon2:#191c1e; --fon3:#303638;
+  --kraj:#40494a; --tekst:#eef3f1; --tiho:#b0bcb8;
+  --akcent:#7eddab; --tab:transparent; --tab-active:#343e3b;
+}
+:root[data-tema="okean"] {
+  --fon:#20272e; --fon2:#192027; --fon3:#303c47;
+  --kraj:#435361; --tekst:#edf3f7; --tiho:#acbecd;
+  --akcent:#8ed4ef; --tab:transparent; --tab-active:#354653;
+}
+:root[data-tema="sliva"] {
+  --fon:#29242e; --fon2:#211d25; --fon3:#3b3343;
+  --kraj:#53475e; --tekst:#f3eef7; --tiho:#c3b4cf;
+  --akcent:#d5b3f1; --tab:transparent; --tab-active:#46394f;
+}
+:root[data-tema="pesok"] {
+  --fon:#faf7f1; --fon2:#eee9df; --fon3:#e5ded2;
+  --kraj:#c8beae; --tekst:#353027; --tiho:#716553;
+  --akcent:#865c2e; --tab:transparent; --tab-active:#fffdf9;
+  color-scheme:light;
+}
+:root[data-tema="svetlaya"] {
+  --fon:#f8f9fb; --fon2:#eef0f4; --fon3:#e1e5ec;
+  --kraj:#c7cdd7; --tekst:#242830; --tiho:#5a6371;
+  --akcent:#237b52; --tab:transparent; --tab-active:#fff;
+  color-scheme:light;
+}
+@media(prefers-color-scheme:light) {
+  :root[data-tema="sistemnaya"] {
+    --fon:#f8f9fb; --fon2:#eef0f4; --fon3:#e1e5ec;
+    --kraj:#c7cdd7; --tekst:#242830; --tiho:#5a6371;
+    --akcent:#237b52; --tab:transparent; --tab-active:#fff;
+    color-scheme:light;
+  }
+}
+body { -webkit-font-smoothing:antialiased; }
+button,input,textarea { font-family:inherit; }
+button { transition:background-color 120ms ease,border-color 120ms ease; }
+button:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible {
+  outline:2px solid var(--akcent); outline-offset:2px;
+}
+button:disabled { cursor:default; }
+.reika { background:var(--fon2); border-right-color:transparent; }
+.zagolovok { padding:4px 9px; }
+.tab-search-toggle { border-radius:9px; gap:9px; font-size:12px; }
+.spisok { padding:8px; gap:6px; }
+.super-cloud-group { gap:3px; }
+.super-cloud-heading { padding:5px 8px; height:32px; min-height:32px; max-height:32px; }
+.super-cloud-heading-text strong { font-weight:500; letter-spacing:0; }
+.super-cloud-group[data-cloud-group="local"]>.super-cloud-heading { border-top:0; margin-top:7px; }
+.vkladka { min-height:42px; margin:0; padding:5px 10px; gap:10px; border-radius:12px; }
+.vkladka.aktivna { background:var(--tab-active); border-color:transparent; box-shadow:inset 3px 0 var(--akcent); }
+.vkladka:hover { background:var(--fon3); }
+.vkladka.super-colored { background:color-mix(in srgb,var(--super-color) 12%,var(--fon2)); }
+.vkladka.super-colored:hover { background:color-mix(in srgb,var(--super-color) 20%,var(--fon3)); }
+.vkladka.super-colored.aktivna { background:color-mix(in srgb,var(--super-color) 24%,var(--fon3)); border-color:transparent; box-shadow:inset 3px 0 var(--akcent); }
+.vkladka .imya { font-size:13px; }
+.super-profile-glyph { display:flex; align-items:center; justify-content:center; flex:0 0 30px; width:30px; height:30px; border-radius:9px; background:var(--fon3); font-size:10px; font-weight:600; color:var(--tekst); }
+.super-colored .super-profile-glyph { color:var(--super-color); background:color-mix(in srgb,var(--super-color) 12%,var(--fon2)); }
+.vkladka>.tochka { display:none; }
+.panel-svernuta .super-profile-glyph { display:none; }
+.panel-svernuta .super-colored .kratkoe-imya { color:var(--super-color); }
+.super-editor { width:min(650px,calc(100vw - 48px)); height:min(760px,calc(100vh - 48px)); min-height:0; overflow:hidden; }
+.super-editor>h2 { flex:none; }
+.super-editor-body { display:flex; flex-direction:column; gap:18px; flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; padding:2px 6px 4px 2px; }
+.super-editor-body>* { flex-shrink:0; min-width:0; }
+.super-editor>.knopki { margin-top:auto; flex:none; padding-top:14px; border-top:1px solid var(--kraj); }
+.super-icon-picker { border:0; padding:0; margin:0; min-width:0; }
+.super-icon-picker legend { padding:0; margin-bottom:10px; font-size:13px; }
+.super-icon-modes { display:flex; gap:18px; }
+.super-icon-modes label { flex-direction:row; align-items:center; font-size:12px; }
+.super-icon-modes input { accent-color:var(--akcent); }
+.super-icon-options { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:5px; margin-top:12px; }
+.super-icon-options[hidden] { display:none; }
+.super-icon-options button { min-width:0; height:36px; border:1px solid transparent; border-radius:8px; background:var(--fon2); color:var(--tiho); cursor:pointer; padding:5px; }
+.super-icon-options button:hover { background:var(--fon3); color:var(--tekst); }
+.super-icon-options button[aria-pressed="true"] { border-color:var(--akcent); color:var(--akcent); }
+.super-icon-preview { display:flex; align-items:center; gap:12px; margin-top:12px; }
+.super-icon-preview>span { display:flex; align-items:center; justify-content:center; width:36px; height:36px; background:var(--fon2); border-radius:10px; font-size:11px; }
+.super-icon-preview>small { color:var(--tiho); }
+.tochka { width:6px; height:6px; }
+.vkladka .krest { font-size:18px; line-height:20px; opacity:0; }
+.vkladka:hover .krest,.vkladka:focus-within .krest { opacity:.65; }
+.niz { padding:6px 8px; gap:5px; }
+.plyus { border-radius:9px; }
+.rail-footer { padding:12px 10px 10px; gap:8px; }
+.footer-brand { font-size:12px; line-height:1.4; font-weight:550; }
+.footer-brand small { font-size:10px; color:var(--tiho); }
+.svernut-panel { border-radius:7px; height:28px; width:28px; }
+.svernut-panel:hover { background:var(--fon3); }
+.panel-svernuta .zagolovok { padding:4px; }
+.panel-svernuta .spisok { padding:8px 4px; }
+.panel-svernuta .vkladka { min-height:40px; padding:8px 2px; border-radius:10px; }
+.panel-svernuta .super-cloud-heading { padding-inline:0; }
+.panel-svernuta .niz { padding:6px; }
+.panel-svernuta .rail-footer { padding:8px 4px; }
+.polosa { background:var(--fon2); border-bottom:0; height:var(--browser-header-height); min-height:var(--browser-header-height); }
+.obychnaya { border-radius:11px; background:var(--tab); }
+.obychnaya.vybrana { background:var(--tab-active); border-color:transparent; box-shadow:none; }
+.obychnaya:hover { background:var(--fon3); border-color:transparent; }
+.obychnaya-imya { font-size:12px; }
+.obychnaya button { border-radius:6px; }
+.novaya-obychnaya { border-radius:9px; }
+.window-controls button { border-radius:0; }
+.navigaciya { min-height:48px; padding:6px 10px 8px 4px; gap:5px; border-bottom:0; }
+.navigaciya>button { width:32px; height:32px; padding:6px; border-radius:9px; display:inline-flex; align-items:center; justify-content:center; }
+.navigaciya .tab-route-button,.navigaciya .protection-button,.navigaciya .browser-menu-button,.navigaciya .bookmark-star,.navigaciya .site-info-button { flex:0 0 32px; width:32px; min-width:32px; height:32px; border-radius:9px; padding:6px; }
+.navigaciya>button:hover:not(:disabled) { background:var(--fon3); color:var(--tekst); }
+.navigaciya input { min-height:34px; padding:6px 13px; border-radius:18px; background:var(--fon); border-color:transparent; }
+.navigaciya input:focus { border-color:var(--akcent); }
+.pole { background:var(--fon); }
+/* Uniform bounded dialogs. Content scrolls internally; titles and actions stay put. */
+.zatemnenie { background:color-mix(in srgb,var(--fon2) 70%,transparent); backdrop-filter:blur(4px); }
+.dialog { border:1px solid var(--kraj); border-radius:18px; background:var(--fon); box-shadow:var(--soft-shadow); padding:24px; gap:20px; }
+.dialog h2 { font-size:20px; font-weight:600; letter-spacing:-.3px; line-height:1.3; }
+.dialog input:not([type="checkbox"]):not([type="radio"]),.dialog textarea { min-height:38px; padding:9px 12px; border:1px solid var(--kraj); border-radius:var(--soft-control-radius); background:var(--fon2); color:var(--tekst); }
+.dialog label { gap:8px; color:var(--tekst); }
+.dialog label small,.muted { color:var(--tiho); }
+.knopki { gap:8px; align-items:center; }
+.knopki button,.dialog>button,.connection-actions button { min-height:36px; border-radius:9px; padding:8px 14px; }
+.dialog .glavnaya { border-color:var(--akcent); }
+.vybor>button { min-height:38px; gap:12px; padding:8px 13px; border-radius:9px; }
+.vybor>button>svg { width:14px; height:14px; margin-left:auto; flex:none; }
+.vybor-popup { padding:6px; border-radius:12px; background:var(--fon2); box-shadow:var(--soft-shadow); }
+.vybor-popup [role="option"] { min-height:34px; border-radius:7px; padding:8px 10px; }
+.nexus-popup-menu { border-radius:12px; padding:6px; background:var(--fon2); }
+.nexus-popup-menu button { border-radius:7px; padding:0 12px; }
+.nexus-popup-menu button:hover:not(:disabled),.nexus-popup-menu button:focus-visible { background:var(--fon3); box-shadow:none; }
+.nexus-popup-separator { margin-inline:9px; }
+.menu-obychnyh,.browser-menu { border-radius:12px; padding:6px; box-shadow:var(--soft-shadow); }
+.menu-obychnyh button,.browser-menu button { border-radius:7px; min-height:34px; }
+.library-panel { width:min(820px,calc(100vw - 48px)); height:min(720px,calc(100vh - 48px)); }
+.library-list { border-radius:10px; }
+.library-list article { padding:10px; border-bottom:1px solid var(--kraj); }
+.library-panel nav button { border-radius:8px; }
+.clear-data-panel { width:min(620px,calc(100vw - 48px)); }
+.dialog .settings-tip { border:0; border-radius:10px; padding:12px 14px; background:var(--fon2); line-height:1.6; }
+.security-backdrop { background:transparent; backdrop-filter:none; }
+.security-backdrop .dialog.security-panel {
+  position:absolute; inset:calc(var(--browser-header-height) + 2px) 2px 2px calc(var(--reika-w) + 2px);
+  width:auto; height:auto; max-height:none; border:0; border-radius:12px 0 0 0;
+  box-shadow:none; padding:0; gap:0;
+}
+.security-panel .security-header { min-height:94px; height:94px; padding:20px 30px; gap:18px; }
+.security-panel .security-header h2 { font-size:22px; font-weight:550; }
+.security-panel .security-tabs { padding:12px 30px; gap:6px; }
+.security-panel .security-content { padding:24px 30px; }
+.security-panel .security-footer { padding:12px 30px; }
+.security-panel .security-card { border-radius:12px; box-shadow:none; }
+.security-panel button { border-radius:9px; }
+.security-panel input:not([type="checkbox"]) { min-height:38px; border-radius:9px; }
+.tab-search-popup { border-radius:12px; }
+.tab-search-row { border-radius:9px; }
+:root[data-plotnost="kompaktno"] .vkladka { min-height:36px; padding-block:6px; }
+:root[data-plotnost="kompaktno"] .navigaciya { min-height:42px; padding-block:4px; }
+@media(max-width:850px) {
+  .navigaciya { gap:3px; padding-inline:3px; }
+  .navigaciya>button { width:29px; padding:5px; }
+  .dialog { padding:20px; }
+}
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; scroll-behavior:auto!important; } }

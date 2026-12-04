@@ -4,6 +4,7 @@ import App from "./App";
 import PopupMenu from "./PopupMenu";
 import BrowserGuard from "./BrowserLock";
 import "./App.css";
+import "./softDesign.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -128,7 +128,7 @@ fn id(kind: &str, key: &str) -> String {
     format!("nexusbro.v1/{kind}/{key}")
 }
 fn portable_super(n: &crate::Nastrojki) -> Value {
-    json!({"id":n.id,"nazvanie":n.nazvanie,"cvet":n.cvet,"adres":n.adres,"rezat_reklamu":n.rezat_reklamu,"pustaya":n.pustaya,"poryadok":n.poryadok})
+    json!({"id":n.id,"nazvanie":n.nazvanie,"cvet":n.cvet,"ikona":n.ikona,"adres":n.adres,"rezat_reklamu":n.rezat_reklamu,"pustaya":n.pustaya,"poryadok":n.poryadok})
 }
 pub(crate) static HISTORY: Mutex<()> = Mutex::new(());
 fn history_load(v: &VaultState) -> Result<sync_history::History, String> {
@@ -190,6 +190,7 @@ fn historical_settings(entry: &sync_history::Entry) -> Result<crate::Nastrojki, 
         || n.nazvanie.trim().is_empty()
         || n.nazvanie.chars().count() > 80
         || !crate::supervkladki::cvet_dopustim(&n.cvet)
+        || !crate::supervkladki::ikona_dopustima(&n.ikona)
     {
         return Err("Недопустимая запись восстановления".into());
     }
@@ -521,6 +522,8 @@ async fn apply(
                     .filter(|n| !n.trim().is_empty() && n.chars().count() <= 80)
                     .ok_or("Неверное имя супер-вкладки")?;
                 let color = value["cvet"].as_str().unwrap_or("");
+                let icon = value["ikona"].as_str().unwrap_or("");
+                if !crate::supervkladki::ikona_dopustima(icon) { return Err("Некорректный значок супер-вкладки".into()); }
                 if !crate::supervkladki::cvet_dopustim(color) || value["id"] != key {
                     return Err("Некорректная супер-вкладка".into());
                 }
@@ -563,6 +566,7 @@ async fn apply(
                     id: key.into(),
                     nazvanie: name.into(),
                     cvet: String::new(),
+                    ikona: String::new(),
                     proxy: String::new(),
                     proxy_uzel: String::new(),
                     adres: "about:blank".into(),
@@ -573,6 +577,7 @@ async fn apply(
                 });
                 n.nazvanie = name.into();
                 n.cvet = color.into();
+                n.ikona = icon.into();
                 n.adres = address.into();
                 n.rezat_reklamu = value["rezat_reklamu"].as_bool().unwrap_or(true);
                 n.pustaya = value["pustaya"].as_bool().unwrap_or(false);

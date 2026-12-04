@@ -1,5 +1,14 @@
 import { CSSProperties } from "react";
 const paths: Record<string, string> = {
+  panelExpand: "M3 4h18v16H3V4Zm5 0v16m5-12 4 4-4 4",
+  panelCollapse: "M3 4h18v16H3V4Zm5 0v16m9-12-4 4 4 4",
+  lock: "M5 10h14v11H5V10Zm3 0V6a4 4 0 0 1 8 0v4M12 14v3",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v6M12 7h.01",
+  shieldQuestion: "M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Zm-2 7a2 2 0 1 1 3 1.7c-1 .6-1 1-1 2M12 17h.01",
+  book: "M4 3h7a3 3 0 0 1 3 3v15a4 4 0 0 0-4-2H4V3Zm10 3a3 3 0 0 1 3-3h4v16h-3a4 4 0 0 0-4 2",
+  briefcase: "M8 7V4h8v3M3 7h18v13H3V7Zm0 5a24 24 0 0 0 18 0M10 12h4v3h-4v-3",
+  heart: "M20 5c-3-3-6-1-8 1-2-2-5-4-8-1-5 5 3 11 8 15 5-4 13-10 8-15Z",
+  music: "M9 18V5l12-2v13M9 9l12-2M9 18a3 3 0 1 1-3-3h3m12 1a3 3 0 1 1-3-3h3",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6",
   download: "M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5",
   globe: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c4 4 4 14 0 18-4-4-4-14 0-18Z",

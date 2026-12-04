@@ -654,7 +654,7 @@ try:
     results.append({'physical_ordinary_drag_reorders':True})
 
     deadline=time.monotonic()+10
-    while time.monotonic()<deadline and any(x.element_info.name=='Настройки браузера' for x in uia_descendants(win)):time.sleep(.1)
+    while time.monotonic()<deadline and any(x.element_info.name=='Закрыть настройки' for x in uia_descendants(win)):time.sleep(.1)
     ui('Настройки NexusBro',['Button']).click_input()
     for dropdown_attempt in range(3):
         ui('Шрифт интерфейса',['ComboBox','Button']).click_input()
@@ -663,19 +663,26 @@ try:
             break
         except AssertionError:
             if dropdown_attempt==2:raise
-    ui('Сохранить',['Button']).click_input()
+    # Selection is applied immediately; persistence must precede closing.
     deadline=time.monotonic()+10
     while time.monotonic()<deadline:
         cfg=json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))
         if cfg['shrift']=='arial':break
         time.sleep(.1)
     assert cfg['shrift']=='arial',cfg
+    ui('Закрыть настройки',['Button']).click_input()
     deadline=time.monotonic()+10
-    while time.monotonic()<deadline and any(x.element_info.name=='Настройки браузера' for x in uia_descendants(win)):time.sleep(.1)
+    while time.monotonic()<deadline and any(x.element_info.name=='Закрыть настройки' for x in uia_descendants(win)):time.sleep(.1)
     ui('Настройки NexusBro',['Button']).click_input()
     ui('Шрифт интерфейса',['ComboBox','Button']).click_input()
     ui('Системный',['ListItem','Button']).click_input()
-    ui('Сохранить',['Button']).click_input()
+    ui('Закрыть настройки',['Button']).click_input()
+    deadline=time.monotonic()+10
+    while time.monotonic()<deadline:
+        cfg=json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))
+        if cfg['shrift']=='system':break
+        time.sleep(.1)
+    assert cfg['shrift']=='system',cfg
     results.append({'physical_settings_dropdown_mouse_selection':True})
     # Restore all URLs without any HTTP request, then wake exactly one by click.
     app.terminate();app.wait(timeout=10);time.sleep(.5)

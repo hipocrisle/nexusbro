@@ -1,0 +1,47 @@
+/* Settings retain the browser's real theme tokens and content bounds. */
+.zatemnenie.settings-workspace-overlay{background:transparent;backdrop-filter:none;z-index:20}
+.settings-workspace-overlay .dialog.settings-workspace{position:absolute;inset:calc(var(--browser-header-height,40px) + 2px) 2px 2px calc(var(--reika-w,180px) + 2px);width:auto;height:auto;max-height:none;padding:0;gap:0;border:0;border-radius:12px 0 0 0;background:var(--fon);box-shadow:none;overflow:hidden}
+.settings-workspace .settings-header{flex:0 0 94px;height:94px;padding:20px 30px;align-items:center;background:var(--fon)}
+.settings-workspace .settings-header h2{font-size:23px;font-weight:550;letter-spacing:-.45px;line-height:1.35}
+.settings-workspace .settings-caption{display:block;font-size:12px;color:var(--tiho);margin-bottom:4px}
+.settings-workspace .settings-layout{min-width:0;overflow:hidden}
+.settings-workspace .settings-nav{flex:0 0 190px;padding:20px 10px 16px;overflow:auto;min-height:0;scrollbar-width:thin;background:var(--fon)}
+.settings-workspace .settings-nav button{width:100%;min-height:42px;flex-shrink:0;padding:10px 12px;gap:10px;font:inherit;font-size:13px;line-height:1.5;border-radius:10px}
+.settings-workspace .settings-nav button svg{flex:0 0 18px}
+.settings-workspace .settings-nav button.selected{background:var(--fon2);color:var(--tekst)}
+.settings-workspace .settings-nav button.selected svg{color:var(--akcent)}
+.settings-workspace .settings-nav button:hover{background:var(--fon2)}
+.settings-workspace .settings-version{padding:16px 12px 0;font-size:11px}
+.settings-workspace .settings-content{flex:1 1 0;min-width:0;padding:28px 32px 32px;gap:20px;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin;align-items:stretch}
+.settings-workspace .settings-content>*{flex-shrink:0;min-width:0}
+.settings-workspace .settings-content h3{font-size:19px;line-height:1.4;font-weight:550;letter-spacing:-.25px}
+.settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{display:grid;grid-template-columns:minmax(150px,1fr) minmax(170px,42%);align-items:center;gap:8px 24px;min-height:68px;padding-bottom:18px;border-bottom:1px solid var(--kraj);color:var(--tekst);line-height:1.5;font-size:13px}
+.settings-workspace .settings-content label>small{grid-column:2}
+.settings-workspace .settings-content input:not([type=checkbox]),.settings-workspace .settings-content .vybor{min-width:0;width:100%}
+.settings-workspace .settings-content input:not([type=checkbox]){min-height:40px;padding:9px 12px;border-radius:9px;font-size:13px;background:var(--fon2)}
+.settings-workspace .settings-pair{display:flex;flex-direction:column;gap:18px}
+.settings-workspace .settings-content label.galka{display:flex;flex-direction:row;gap:13px;min-height:56px;align-items:flex-start;padding-bottom:18px;border-bottom:1px solid var(--kraj)}
+.settings-workspace .galka input{width:17px;height:17px;flex:0 0 17px;margin:3px 0 0}
+.settings-workspace .galka span{gap:6px;font-size:13px}
+.settings-workspace .galka small{line-height:1.65}
+.settings-workspace .theme-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.settings-workspace .theme-option{min-width:0;min-height:88px;padding:12px;border-radius:11px;gap:8px;border-color:var(--kraj);background:var(--fon);font-size:12px}
+.settings-workspace .theme-swatch{height:29px;border-radius:6px}
+.settings-workspace .theme-option.selected{background:var(--fon2);border-color:var(--akcent)}
+.settings-workspace .font-preview,.settings-workspace .info-card{padding:18px 20px;border-radius:12px;box-shadow:none}
+.settings-workspace .settings-tip{border:0;padding:14px 16px;border-radius:10px;line-height:1.65}
+.settings-workspace .connection-list{display:flex;flex-direction:column;gap:8px}
+.settings-workspace .connection-record{border:1px solid var(--kraj);border-radius:11px;padding:0 16px 12px}
+.settings-workspace .connection-actions{flex-wrap:wrap;gap:10px}
+.settings-workspace .connection-actions button,.settings-workspace .settings-save-error button{min-height:36px;border-radius:9px;font:inherit;font-size:12px}
+.settings-workspace .shortcut-list{gap:0}
+.settings-workspace .shortcut-list>span{min-height:42px;border-bottom:1px solid var(--kraj)}
+.settings-workspace .about-brand{align-items:flex-start;padding:0;gap:14px}
+.settings-workspace .settings-autosave-footer{flex:0 0 auto;min-height:46px;padding:12px 30px;color:var(--tiho);font-size:12px;line-height:1.5;background:var(--fon)}
+.settings-workspace .settings-save-error{display:flex;align-items:center;gap:18px;margin-top:8px}
+.settings-workspace .settings-save-error>span{flex:1;min-width:0;overflow-wrap:anywhere;color:#e99797}
+.settings-workspace .settings-save-error button{background:var(--fon2);color:var(--tekst);border:1px solid var(--kraj);padding:6px 12px;flex-shrink:0;cursor:pointer}
+.settings-workspace .settings-field-error{color:#e99797}
+.settings-workspace button:focus-visible,.settings-workspace input:focus-visible{outline:2px solid var(--akcent);outline-offset:3px}
+@media(max-width:1100px){.settings-workspace .settings-nav{flex-basis:170px;padding-inline:8px}.settings-workspace .settings-nav button{padding-inline:10px;font-size:12px}.settings-workspace .settings-content{padding-inline:24px}.settings-workspace .theme-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{grid-template-columns:minmax(120px,1fr) minmax(130px,46%);gap:8px 16px}}
+@media(max-width:760px){.settings-workspace .settings-header{padding-inline:18px}.settings-workspace .settings-nav{flex-basis:54px;padding:14px 5px}.settings-workspace .settings-nav button{justify-content:center;padding:10px 0}.settings-workspace .settings-nav button>span,.settings-workspace .settings-version{display:none}.settings-workspace .settings-content{padding:22px 18px;gap:16px}.settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{grid-template-columns:1fr;gap:9px}.settings-workspace .settings-content label>small{grid-column:1}.settings-workspace .settings-autosave-footer{padding-inline:18px}}

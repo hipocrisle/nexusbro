@@ -20,6 +20,14 @@ import "./superColors.css";
 import {useSuperCloud,SuperCloudHeading} from "./SuperCloud";
 
 const superColors = [{value:"",label:"Без цвета"},{value:"#5b9ee8",label:"Синий"},{value:"#56b6a2",label:"Бирюзовый"},{value:"#72b566",label:"Зелёный"},{value:"#d4ae55",label:"Золотой"},{value:"#dc9365",label:"Оранжевый"},{value:"#d77d8f",label:"Розовый"},{value:"#b48ad8",label:"Фиолетовый"}];
+const superIcons = [
+  ["globe","Сайты"],["code","Разработка"],["network","Сеть"],["archive","Архив"],
+  ["shield","Защита"],["monitor","Компьютер"],["tabs","Вкладки"],["pin","Избранное"],
+  ["search","Поиск"],["download","Загрузки"],["save","Сохранённое"],["settings","Настройки"],
+  ["text","Тексты"],["check","Задачи"],["book","Чтение"],["briefcase","Работа"],
+  ["heart","Личное"],["music","Музыка"]
+];
+function superIcon(value?:string){return superIcons.some(([name])=>name===value)?(value??""):"";}
 function superColor(value?:string){return superColors.some(c=>c.value===value)?value:undefined;}
 
 type Nastrojki = {
@@ -33,6 +41,7 @@ type Nastrojki = {
   pustaya: boolean;
   privatnaya?: boolean;
   cvet?: string;
+  ikona?: string;
 };
 type Vidno = Nastrojki & { zapushchena: boolean; sohranena: boolean };
 type Otvet = { ok: boolean; soobshchenie: string };
@@ -131,7 +140,7 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (nastroykiOtkryty) { setNastroykiOtkryty(false); void restoreModalContent().catch(e=>setOshibka(String(e))); return; }
+      if (nastroykiOtkryty) { window.dispatchEvent(new Event("nexusbro-settings-close")); return; }
       if (dialog) void zakrytDialog();
     };
     document.addEventListener("keydown", key);
@@ -214,7 +223,7 @@ export default function App() {
     };
   }, [soobshchitMesto]);
 
-  async function dobavit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, privatnaya=false, cvet="") {
+  async function dobavit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, privatnaya=false, cvet="", ikona="") {
     setZanyat(true);
     setOshibka("");
     const id = (privatnaya?"pvt-":"sv") + Date.now().toString(36);
@@ -230,6 +239,7 @@ export default function App() {
           pustaya,
           privatnaya,
           cvet,
+          ikona,
         },
       });
       if (!o.ok) {
@@ -275,14 +285,14 @@ export default function App() {
     setDialog(true);
   }
 
-  async function pravit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, _privatnaya=false, cvet="") {
+  async function pravit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, _privatnaya=false, cvet="", ikona="") {
     if (!pravka) return;
     setZanyat(true);
     setOshibka("");
     let success = false;
     try {
       const o = await invoke<Otvet>("izmenit", {
-        nastrojki: { ...pravka, nazvanie, proxy, proxy_uzel, cvet, adres: adres || "about:blank", rezat_reklamu: rezat, pustaya },
+        nastrojki: { ...pravka, nazvanie, proxy, proxy_uzel, cvet, ikona, adres: adres || "about:blank", rezat_reklamu: rezat, pustaya },
       });
       if (!o.ok) {
         setOshibka(o.soobshchenie);
@@ -429,14 +439,14 @@ export default function App() {
                 className={"tochka" + (v.zapushchena ? "" : " spit")}
                 data-pryamo={v.proxy ? "net" : "da"}
               />
-              <span className="imya">{v.nazvanie}</span>{v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.7"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 9.5v1.5"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}<span className="kratkoe-imya">{Array.from(v.nazvanie).slice(0,3).join('')}</span>
+              <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span><span className="imya">{v.nazvanie}</span>{v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.7"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 9.5v1.5"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}<span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
               <span className="krest" aria-label="Закрыть" onClick={(e) => zakrytVkladku(v.id, v.nazvanie, e)}>
                 ×
               </span>
             </button></div>
   );}
   function renderSaved(v:Nastrojki){return <div className="super-cloud-row super-cloud-row-saved" data-super-row={v.id} key={v.id}><button type="button" data-super-id={v.id} data-cloud-state={cloud.state(v.id)} data-cloud-saved="true" className={"vkladka super-cloud-saved"+(cloud.selected(v.id)?" super-cloud-selected":"")+(superColor(v.cvet)?" super-colored":"")} style={superColor(v.cvet)?{"--super-color":v.cvet} as CSSProperties:undefined} title={v.nazvanie} aria-label={v.nazvanie+" — сохранённая супер-вкладка, открыть"} data-super-hint={v.nazvanie+" · Сохранена на устройстве; открыть · "+cloud.label(v.id)} onClick={()=>void otkrytSohranennuyu(v.id)}>
-    <span className="super-cloud-saved-name"><span className="imya">{v.nazvanie}</span><small>Сохранена · открыть</small></span><span className="kratkoe-imya">{Array.from(v.nazvanie).slice(0,3).join('')}</span>
+    <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span><span className="super-cloud-saved-name"><span className="imya">{v.nazvanie}</span><small>Сохранена · открыть</small></span><span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
   </button></div>;}
   return (
     <div className={"okno" + (youtubeFullscreen ? " youtube-fullscreen" : "") + (nastrojki.panel_svernuta ? " panel-svernuta" : "") + (tyanem ? " tyanem-panel" : "")} style={{ "--reika-w": (nastrojki.panel_svernuta ? 52 : nastrojki.panel_shirina) + "px" } as CSSProperties} onMouseDownCapture={(e) => { if(e.button!==0||editableTarget(e.target)||(e.target instanceof Element&&e.target.closest(".window-drag-space,.window-controls,.window-resize-edges")))return;void invoke("fokus_obolochke").catch(() => {}); }} onContextMenu={(e) => {if(!editableTarget(e.target))e.preventDefault();}}>
@@ -502,7 +512,7 @@ export default function App() {
           }}><Icon name="settings" /></button>
         </div>
         <Biblioteka superId={aktivnaya} superName={vkladki.find(v=>v.id===aktivnaya)?.nazvanie??aktivnaya??""}/>
-        <div className="rail-footer"><div className="versiya-app" title={"NexusBro " + (versiya || "…")}><img src="/nexusbro.png" width="23" height="23" alt="NexusBro"/><span className="footer-brand">NexusBro <small>v{versiya || "…"}</small></span></div><button className="svernut-panel" aria-label={nastrojki.panel_svernuta?"Развернуть левую панель":"Свернуть левую панель"} onClick={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_svernuta:!nastrojkiRef.current.panel_svernuta}).catch(e=>setOshibka(String(e)));}}>{nastrojki.panel_svernuta?"»":"«"}</button></div>
+        <div className="rail-footer"><div className="versiya-app" title={"NexusBro " + (versiya || "…")}><img src="/nexusbro.png" width="23" height="23" alt="NexusBro"/><span className="footer-brand">NexusBro <small>v{versiya || "…"}</small></span></div><button className="svernut-panel" aria-label={nastrojki.panel_svernuta?"Развернуть левую панель":"Свернуть левую панель"} onClick={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_svernuta:!nastrojkiRef.current.panel_svernuta}).catch(e=>setOshibka(String(e)));}}><Icon name={nastrojki.panel_svernuta?"panelExpand":"panelCollapse"} size={16}/></button></div>
       </div>
 
       <div className="kolonka">
@@ -650,7 +660,7 @@ function Dialog(props: {
   vyhody: Vyhod[];
   oshibka: string;
   onOtmena: () => void;
-  onOk: (n: string, p: string, a: string, r: boolean, pu: boolean, uzel: string, privatnaya:boolean, cvet:string) => void;
+  onOk: (n: string, p: string, a: string, r: boolean, pu: boolean, uzel: string, privatnaya:boolean, cvet:string, ikona:string) => void;
 }) {
   const [nazvanie, setNazvanie] = useState(props.pravka?.nazvanie ?? "");
   const [proxy, setProxy] = useState(props.pravka?.proxy ?? "");
@@ -682,11 +692,14 @@ function Dialog(props: {
   const [rezat, setRezat] = useState(props.pravka?.rezat_reklamu ?? true);
   const [privatnaya,setPrivatnaya]=useState(props.pravka?.privatnaya??false);
   const [cvet,setCvet]=useState(superColor(props.pravka?.cvet)??"");
+  const [ikona,setIkona]=useState(superIcon(props.pravka?.ikona));
+  const [iconMode,setIconMode]=useState(!!superIcon(props.pravka?.ikona));
   const [pustaya, setPustaya] = useState(props.pravka?.pustaya ?? false);
   return (
     <div className="zatemnenie" onClick={props.zanyat ? undefined : props.onOtmena}>
-      <div className="dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="dialog super-editor" role="dialog" aria-modal="true" aria-label={props.pravka?"Настройки супер-вкладки":"Новая супер-вкладка"} onClick={(e) => e.stopPropagation()}>
         <h2>{props.pravka ? "Настройки супер-вкладки" : "Новая супер-вкладка"}</h2>
+        <div className="super-editor-body">
         {props.oshibka && <p className="oshibka-nastroek" role="alert">{props.oshibka}</p>}
         <label>
           Название
@@ -697,6 +710,15 @@ function Dialog(props: {
             placeholder="Работа"
           />
         </label>
+        <fieldset className="super-icon-picker" disabled={props.zanyat}>
+          <legend>Обозначение супер-вкладки</legend>
+          <div className="super-icon-modes">
+            <label><input type="radio" name="super-symbol-mode" checked={!iconMode} onChange={()=>setIconMode(false)}/>Первые три символа</label>
+            <label><input type="radio" name="super-symbol-mode" checked={iconMode} onChange={()=>{setIconMode(true);if(!ikona)setIkona("globe");}}/>Иконка</label>
+          </div>
+          <div className="super-icon-options" aria-label="Иконки супер-вкладки" hidden={!iconMode}>{superIcons.map(([name,label])=><button type="button" key={name} title={label} aria-label={label} aria-pressed={ikona===name} onClick={()=>setIkona(name)}><Icon name={name}/></button>)}</div>
+          <div className="super-icon-preview"><span aria-hidden="true" style={cvet?{color:cvet}:undefined}>{iconMode?<Icon name={ikona||"globe"}/>:Array.from(nazvanie||"Работа").slice(0,3).join("")}</span><small>Так выглядит обозначение в панели</small></div>
+        </fieldset>
         <fieldset className="super-color-picker" disabled={props.zanyat}>
           <legend>Цвет супер-вкладки</legend>
           <div className="super-color-options">{superColors.map(c=><label key={c.value} title={c.label}>
@@ -776,12 +798,13 @@ function Dialog(props: {
           </span>
         </label>
         <label className="galka"><input type="checkbox" disabled={!!props.pravka||props.zanyat} checked={privatnaya} onChange={e=>setPrivatnaya(e.target.checked)}/><span>Приватная супер-вкладка<small>Настройки супер-вкладки сохраняются. История, cookies и данные страниц — только до закрытия сеанса. Скачанные файлы остаются.</small></span></label>
+        </div>
         <div className="knopki">
           <button disabled={props.zanyat} onClick={props.onOtmena}>Отмена</button>
           <button
             className="glavnaya"
             disabled={props.zanyat || !nazvanie.trim()}
-            onClick={() => props.onOk(nazvanie.trim(), proxy.trim(), adres.trim(), rezat, pustaya, uzel, privatnaya, cvet)}
+            onClick={() => props.onOk(nazvanie.trim(), proxy.trim(), adres.trim(), rezat, pustaya, uzel, privatnaya, cvet, iconMode?ikona:"")}
           >
             {props.zanyat
               ? props.pravka

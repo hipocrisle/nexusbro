@@ -110,6 +110,8 @@ struct Super {
     id: String,
     name: String,
     color: String,
+    #[serde(default)]
+    icon: String,
     start: String,
     block_ads: bool,
     empty: bool,
@@ -487,6 +489,7 @@ fn config(
                 id: n.id,
                 name: n.nazvanie,
                 color: n.cvet,
+                icon: n.ikona,
                 start: url(&n.adres, true)?,
                 block_ads: n.rezat_reklamu,
                 empty: n.pustaya,
@@ -580,6 +583,7 @@ fn validate_config(c: &Config) -> Result<()> {
             || s.name.trim().is_empty()
             || s.name.chars().count() > 80
             || !crate::supervkladki::cvet_dopustim(&s.color)
+            || !crate::supervkladki::ikona_dopustima(&s.icon)
             || url(&s.start, true)? != s.start
         {
             return Err(error());
@@ -952,6 +956,7 @@ fn run(
                 id: id()?,
                 nazvanie: s.name,
                 cvet: s.color,
+                ikona: s.icon,
                 poryadok: s.order,
                 proxy,
                 proxy_uzel: node,
@@ -1080,7 +1085,7 @@ mod tests {
             adres: "socks5://secret-user:secret-pass@host.test:1080".into(),
             proxy_uzel: String::new(),
         });
-        let normal:crate::Nastrojki=serde_json::from_value(json!({"id":"ordinary","nazvanie":"Ordinary","proxy":"socks5://proxy-user:proxy-password@host.test:1080","adres":"https://user:password@site.test/path?auth=secret#fragment"})).unwrap();
+        let normal:crate::Nastrojki=serde_json::from_value(json!({"id":"ordinary","nazvanie":"Ordinary","ikona":"briefcase","proxy":"socks5://proxy-user:proxy-password@host.test:1080","adres":"https://user:password@site.test/path?auth=secret#fragment"})).unwrap();
         let private:crate::Nastrojki=serde_json::from_value(json!({"id":"pvt-hidden","nazvanie":"Private secret name","privatnaya":true,"adres":"https://private.test/"})).unwrap();
         let mut files = BTreeMap::new();
         files.insert(
@@ -1110,6 +1115,7 @@ mod tests {
                 "Export leaked forbidden field"
             );
         }
+        assert!(exported.contains("\"icon\":\"briefcase\""));
         assert!(exported.contains("requires_route\":true"));
         assert!(exported.contains("https://site.test/path"));
     }

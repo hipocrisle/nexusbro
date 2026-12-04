@@ -5,6 +5,12 @@ pub static SOHRANENNYE: Mutex<()> = Mutex::new(());
 pub fn cvet_dopustim(cvet: &str) -> bool {
     ["", "#5b9ee8", "#56b6a2", "#72b566", "#d4ae55", "#dc9365", "#d77d8f", "#b48ad8"].contains(&cvet)
 }
+/// Names only: never accept a file path, SVG or URL from a profile.
+pub fn ikona_dopustima(ikona: &str) -> bool {
+    ["", "globe", "code", "network", "archive", "shield", "monitor", "tabs", "pin",
+     "search", "download", "save", "settings", "text", "check", "book", "briefcase",
+     "heart", "music"].contains(&ikona)
+}
 pub fn obnovit_sohranennye(f: impl FnOnce(&mut Vec<Nastrojki>)) -> Result<(), String> {
     let _lock = SOHRANENNYE.lock().map_err(|e| e.to_string())?;
     let mut list = zagruzit_sohranennye(); f(&mut list); sohranit_sohranennye(&list)
@@ -35,4 +41,31 @@ pub async fn peremestit_super(app: tauri::AppHandle, s: State<'_, Sostoyanie>, i
     };
     tauri::async_runtime::spawn_blocking(move || { sohranit_spisok(&list); }).await.map_err(|e| e.to_string())?;
     let _ = app.emit("vkladki-izmenilis", ""); Ok(da())
+}
+
+#[cfg(test)]
+mod profile_symbol_tests {
+    use super::*;
+
+    #[test]
+    fn old_profiles_keep_letters_and_selected_icon_survives_serialization() {
+        let mut profile: Nastrojki = serde_json::from_value(serde_json::json!({
+            "id":"test-symbol", "nazvanie":"Работа"
+        })).unwrap();
+        assert!(profile.ikona.is_empty());
+        assert!(ikona_dopustima(&profile.ikona));
+        profile.ikona = "briefcase".into();
+        let restored: Nastrojki = serde_json::from_slice(&serde_json::to_vec(&profile).unwrap()).unwrap();
+        assert_eq!(restored.ikona, "briefcase");
+    }
+
+    #[test]
+    fn icon_names_never_admit_external_content() {
+        for value in ["https://example.test/a.svg", "../icon", "<svg/>", "music ", "javascript:alert(1)"] {
+            assert!(!ikona_dopustima(value));
+        }
+        for value in ["", "globe", "briefcase", "heart", "music"] {
+            assert!(ikona_dopustima(value));
+        }
+    }
 }

@@ -1,6 +1,8 @@
 import Vybor from "./Vybor";
 import UzlyPodpiski from "./UzlyPodpiski";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSettingsAutosave } from "./useSettingsAutosave";
+import "./settingsWorkspace.css";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import Icon from "./Icons";
@@ -19,21 +21,81 @@ export const shrifty: Record<string, string> = { system: 'system-ui, "Segoe UI",
 const temy = [{ id: "temnaya", name: "Полночь", color: "#4f9df8" }, { id: "svetlaya", name: "Светлая", color: "#ecf0f7" }, { id: "grafit", name: "Графит", color: "#8593a8" }, { id: "nexus", name: "Nexus", color: "#53d6a0" }, { id: "okean", name: "Океан", color: "#50bfe8" }, { id: "sliva", name: "Слива", color: "#bc91ec" }, { id: "pesok", name: "Песок", color: "#e5c291" }, { id: "sistemnaya", name: "Как в системе", color: "linear-gradient(135deg,#263040 50%,#ecf0f7 50%)" }];
 type Section = "vid" | "vkladki" | "set" | "privacy" | "about";
 export default function Nastrojki({ value, onSave, onClose }: { value: NastrojkiApp; onSave: (n: NastrojkiApp) => Promise<void>; onClose: () => void }) {
-  const [n, setN] = useState({ ...poUmolchaniyu, ...value });
+  const { settings: n, field, flush, busy, error } = useSettingsAutosave(value, onSave);
   const [section, setSection] = useState<Section>("vid");
-  const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [version, setVersion] = useState("");
+  const [version, setVersion] = useState("");
+  const [newPage, setNewPage] = useState(value.novaya_stranica);
+  const [pageError, setPageError] = useState("");
+  const closing = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const newPageRef = useRef(newPage);
+  newPageRef.current = newPage;
   const [name, setName] = useState(""); const [address, setAddress] = useState(""); const [test, setTest] = useState(""); const [testing, setTesting] = useState(false);
   useEffect(() => { void getVersion().then(setVersion).catch(() => {}); }, []);
-  const field = <K extends keyof NastrojkiApp>(key: K, val: NastrojkiApp[K]) => setN((n) => ({ ...n, [key]: val }));
+  function commitNewPage(reportError = false): boolean {
+    const text = newPageRef.current.trim();
+    let valid = text === "about:blank";
+    try { const url = new URL(text); valid ||= ["http:", "https:"].includes(url.protocol) && !!url.hostname; } catch { /* An incomplete address remains a local draft. */ }
+    if (!valid) {
+      if (reportError) setPageError("Укажите полный адрес http://, https:// или about:blank.");
+      return false;
+    }
+    setPageError("");
+    field("novaya_stranica", text);
+    return true;
+  }
+  useEffect(() => {
+    const timer = window.setTimeout(() => { commitNewPage(); }, 600);
+    return () => window.clearTimeout(timer);
+  }, [newPage]);
+  async function closeSettings() {
+    if (closing.current) return;
+    if (!commitNewPage(true)) { setSection("vkladki"); return; }
+    closing.current = true;
+    try { if (await flush()) onClose(); } finally { closing.current = false; }
+  }
+  const closeRef = useRef(closeSettings);
+  closeRef.current = closeSettings;
+  useEffect(() => {
+    const close = () => { void closeRef.current(); };
+    window.addEventListener("nexusbro-settings-close", close);
+    return () => window.removeEventListener("nexusbro-settings-close", close);
+  }, []);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusInside = () => formRef.current?.querySelector<HTMLButtonElement>('[aria-label="Закрыть настройки"]')?.focus();
+    const retainFocus = (event: FocusEvent) => {
+      const form = formRef.current;
+      if (!form?.getClientRects().length || !(event.target instanceof Element)) return;
+      if (!form.contains(event.target) && !event.target.closest(".vybor-popup")) focusInside();
+    };
+    focusInside();
+    document.addEventListener("focusin", retainFocus);
+    return () => { document.removeEventListener("focusin", retainFocus); if (previous?.isConnected) previous.focus(); };
+  }, []);
+  function keyboardInWorkspace(e: React.KeyboardEvent) {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); void closeSettings(); return; }
+    if (e.key !== "Tab") return;
+    const form = formRef.current;
+    if (!form) return;
+    if (e.target instanceof Element && e.target.closest(".vybor-popup")) {
+      // Vybor closes its portal on Tab. Return to its owning control before traversal.
+      e.preventDefault();
+      form.querySelector<HTMLButtonElement>('[role="combobox"][aria-expanded="true"]')?.focus();
+      return;
+    }
+    const controls = [...form.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),a[href],[tabindex="0"]')].filter(el => el.getClientRects().length > 0);
+    const first = controls[0], last = controls[controls.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+  }
   const sectionNames: [Section, string, string][] = [["vid", "text", "Внешний вид"], ["vkladki", "tabs", "Вкладки и поиск"], ["set", "network", "Сеть и VPN"], ["privacy", "shield", "Приватность"], ["about", "globe", "Обновления и версия"]];
-  return <div className="zatemnenie" onKeyDown={(e) => { if (e.key === "Escape" && !busy) onClose(); }}>
-    <form className="dialog nastrojki-okno" role="dialog" aria-modal="true" aria-label="Настройки NexusBro" onSubmit={async (e) => {
-      e.preventDefault(); setBusy(true); setError(""); try { await onSave(n); onClose(); } catch (err) { setError(String(err)); } finally { setBusy(false); }
-    }}>
-      <header className="settings-header"><div><span className="eyebrow">ПОД ВАШ ПРИВЫЧНЫЙ РИТМ</span><h2>Настройки браузера</h2></div><button type="button" className="icon-button" aria-label="Закрыть настройки" disabled={busy} onClick={onClose}><Icon name="close" /></button></header>
+  return <div className="zatemnenie settings-workspace-overlay" onKeyDown={keyboardInWorkspace}>
+    <form ref={formRef} className="dialog nastrojki-okno settings-workspace" role="dialog" aria-modal="true" aria-label="Настройки NexusBro" onSubmit={(e) => { e.preventDefault(); commitNewPage(true); }}>
+      <header className="settings-header"><div><span className="settings-caption">NexusBro</span><h2>Настройки</h2></div><button type="button" className="icon-button" aria-label="Закрыть настройки" onClick={() => { void closeSettings(); }}><Icon name="close" /></button></header>
       <div className="settings-layout"><nav className="settings-nav" aria-label="Разделы настроек">
-        {sectionNames.map(([key, icon, label]) => <button key={key} type="button" className={section === key ? "selected" : ""} aria-current={section === key ? "page" : undefined} onClick={() => { setSection(key); setError(""); }}><Icon name={icon} />{label}</button>)}
-        <button type="button" onClick={()=>window.dispatchEvent(new Event("nexusbro-security"))}><Icon name="shield"/>Пароли, аккаунт и синхронизация</button>
+        {sectionNames.map(([key, icon, label]) => <button key={key} type="button" className={section === key ? "selected" : ""} aria-current={section === key ? "page" : undefined} title={label} onClick={() => { commitNewPage(); setSection(key); }}><Icon name={icon} /><span>{label}</span></button>)}
+        <button type="button" title="Пароли, аккаунт и синхронизация" onClick={()=>window.dispatchEvent(new Event("nexusbro-security"))}><Icon name="shield"/><span>Пароли, аккаунт и синхронизация</span></button>
         <small className="settings-version">NexusBro {version || "…"}</small>
       </nav><div className="settings-content">
         {section === "vid" && <><h3>Ваше рабочее пространство</h3><p className="muted">Тема, шрифт и плотность интерфейса.</p>
@@ -45,7 +107,7 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
           <p className="settings-tip">Ширину левой панели меняйте перетаскиванием её границы.</p>
         </>}
         {section === "vkladki" && <><h3>Открывайте привычным способом</h3><label>Поисковая система<Vybor aria-label="Поисковая система" value={n.poisk} onChange={(e) => field("poisk", e.target.value)}><option value="duckduckgo">DuckDuckGo</option><option value="google">Google</option><option value="yandex">Яндекс</option></Vybor></label>
-          <label>Страница новой вкладки<input aria-label="Страница новой вкладки" value={n.novaya_stranica} onChange={(e) => field("novaya_stranica", e.target.value)} placeholder="about:blank" /></label>
+          <label>Страница новой вкладки<input aria-label="Страница новой вкладки" value={newPage} aria-invalid={!!pageError} aria-describedby={pageError ? "new-page-error" : undefined} onChange={(e) => { setNewPage(e.target.value); setPageError(""); }} onBlur={() => { commitNewPage(true); }} placeholder="about:blank" />{pageError && <small id="new-page-error" role="alert" className="settings-field-error">{pageError}</small>}</label>
           <label>Масштаб страниц<Vybor aria-label="Масштаб страниц" value={n.masshtab_stranic} onChange={(e) => field("masshtab_stranic", Number(e.target.value))}>{[50,67,75,80,90,100,110,125,150,175,200].map((v) => <option key={v} value={v}>{v}%</option>)}</Vybor></label>
           <label className="galka"><input type="checkbox" checked={!!n.panel_zakladok} onChange={e=>field("panel_zakladok",e.target.checked)}/><span>Показывать панель закладок<small>Также переключается через Ctrl+Shift+B.</small></span></label>
           <label className="galka"><input type="checkbox" aria-label="Экономить память неактивных вкладок" checked={n.memory_saver} onChange={e=>field("memory_saver",e.target.checked)}/><span>Экономить память неактивных вкладок<small>Не выгружать вкладки с медиа, звонками, вводом и загрузками. Страница восстановится при открытии.</small></span></label>
@@ -57,12 +119,12 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
           <label>Название подключения<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Мой VPN" /></label><label>Ссылка подписки или адрес прокси<input type="password" autoComplete="off" value={address} onChange={(e) => { setAddress(e.target.value); setTest(""); }} placeholder="https://… / vless://… / socks5://…" /><small>Поддерживаются VLESS-ссылки, подписки со списком ссылок и полные Xray JSON-конфигурации, включая автовыбор Happ.</small></label>
           <div className="connection-actions"><button type="button" disabled={!address.trim() || testing} onClick={async () => { setTesting(true); try { setTest(await invoke<string>("proverit_vyhod", { adres: address })); } catch (e) { setTest(String(e)); } finally { setTesting(false); } }}>{testing ? "Проверяю…" : "Проверить"}</button><button type="button" disabled={!name.trim() || !address.trim()} onClick={() => { field("vyhody", [...n.vyhody, { id: "vyh"+Date.now().toString(36), nazvanie: name.trim(), adres: address.trim() }]); setName(""); setAddress(""); setTest(""); }}>Добавить подключение</button></div>{test && <p className="settings-tip" role="status">{test}</p>}
         </>}
-        {section === "privacy" && <><h3>Профили и защита</h3><div className="info-card"><Icon name="shield" size={24} /><div><strong>Своя среда для каждой супер-вкладки</strong><p>Входы на сайты и обычные вкладки разделены по профилям. Подключение к сети выбирается отдельно.</p></div></div><p>Блокировку рекламы включайте в настройках супер-вкладки. Кнопка «Защита» рядом с адресной строкой показывает заблокированные домены и сработавшие правила.</p><p className="settings-tip">Блокировка работает по доменам соединений. Содержимое HTTPS не читается, отдельные рекламные блоки внутри разрешённого домена не различаются.</p>
+        {section === "privacy" && <><h3>Профили и защита</h3><div className="info-card"><Icon name="shield" size={24} /><div><strong>Своя среда для каждой супер-вкладки</strong><p>Входы на сайты и обычные вкладки разделены по профилям. Подключение к сети выбирается отдельно.</p></div></div><p>Блокировку рекламы включайте в настройках супер-вкладки. Кнопка «Защита» рядом с адресной строкой показывает заблокированные домены и сработавшие правила.</p><p className="settings-tip">Блокируются рекламные домены и адреса ресурсов, убираются рекламные элементы страницы. Прокси не расшифровывает HTTPS. Полное удаление видеорекламы на обычном YouTube не гарантируется.</p>
           <label className="galka"><input type="checkbox" checked={n.apparatnoe_uskorenie} onChange={(e) => field("apparatnoe_uskorenie", e.target.checked)} /><span>Аппаратное ускорение страниц<small>Применится после перезапуска супер-вкладки. При проблемах с изображением отключите.</small></span></label>
         </>}
         {section === "about" && <><div className="about-brand"><img src="/nexusbro.png" width="48" height="48" alt=""/><h3>NexusBro</h3><span className="version-chip">Версия {version || "…"}</span></div><p className="muted">Супер-вкладки для отдельных профилей и подключений. Обычные вкладки — для повседневной работы.</p><label className="galka"><input type="checkbox" checked={n.avtoobnovleniya} onChange={(e) => field("avtoobnovleniya", e.target.checked)} /><span>Проверять обновления при запуске<small>Установка всегда требует подтверждения. Проверить вручную можно кнопкой обновления в левой панели.</small></span></label></>}
       </div></div>
-      <footer className="settings-footer">{error && <div role="alert" className="oshibka-nastroek">{error}</div>}<div className="knopki"><button type="button" disabled={busy} onClick={onClose}>Отмена</button><button className="glavnaya" disabled={busy}>{busy ? "Сохраняю…" : "Сохранить"}</button></div></footer>
+      <footer className="settings-footer settings-autosave-footer"><span role="status" aria-live="polite">{busy ? "Применяем изменения…" : error ? "Есть неприменённые изменения" : "Изменения применяются автоматически"}</span>{error && <div className="settings-save-error"><span role="alert">{error}</span><button type="button" disabled={busy} onClick={() => { void flush(); }}>Повторить</button></div>}</footer>
     </form>
   </div>;
 }

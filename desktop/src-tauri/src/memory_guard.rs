@@ -22,6 +22,10 @@ struct Protection {
     pending_error_document: Option<(u64, String, String)>,
 }
 thread_local! { static DOCUMENTS:RefCell<HashMap<i32,Protection>>=Default::default(); }
+/// Read-only binding for current main-frame connection metadata. No unload permission.
+pub fn site_info_epoch(browser:i32)->u64 {
+    DOCUMENTS.with(|m|m.borrow().get(&browser).map(|p|p.navigation_epoch).unwrap_or(0))
+}
 pub fn navigation(browser: i32, get: bool) {
     navigation_to(browser, get, "");
 }

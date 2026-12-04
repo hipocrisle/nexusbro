@@ -1,0 +1,205 @@
+"""Bounded UI checks of real settings/protection components, with mocked IPC.
+
+This is not native CEF layering, real network blocking, certificate validation,
+or a browser release acceptance. Fixtures contain deliberately unusual values
+so replacing real journal data with prototype demo numbers fails these checks.
+"""
+import functools
+import http.server
+import json
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import threading
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ENTRY = r'''
+import React,{useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import Nastrojki,{poUmolchaniyu} from './src/Nastrojki';
+import Blokirovki from './src/Blokirovki';
+import PopupMenu from './src/PopupMenu';
+import './src/App.css';
+import './src/softDesign.css';
+const journal={vklyuchena:true,zarezano:17,udaleny_elementy:3,propushcheno:101,pravila_vsego:83,
+ summy:[['doubleclick.net',11],['google-analytics.com',6]],
+ zapisi:[{domen:'ad.doubleclick.net',pravilo:'doubleclick.net',metod:'CONNECT',vremya_ms:1733270400000,kolichestvo:11},
+ {domen:'google-analytics.com',pravilo:'google-analytics.com',metod:'CEF',vremya_ms:1733270401000,kolichestvo:6},
+ {domen:'article.example.test',pravilo:'page-ad-selector',metod:'DOM',vremya_ms:1733270402000,kolichestvo:3}]};
+function Host(){
+ const [value,setValue]=useState({...poUmolchaniyu});
+ const [open,setOpen]=useState(true);
+ const mode=new URLSearchParams(location.search).get('mode')||'settings';
+ const save=async(n)=>{window.__saveCalls.push(structuredClone(n));window.__inFlight++;window.__maxInFlight=Math.max(window.__maxInFlight,window.__inFlight);
+  await new Promise(resolve=>setTimeout(resolve,window.__saveDelay||30));
+  window.__inFlight--;if(window.__rejectSaves){throw new Error('Проверочный отказ записи');}
+  window.__saved=structuredClone(n);setValue(n);
+ };
+ return <div className='okno' style={{'--reika-w':'180px'}}><aside className='reika'/><main className='kolonka'><div className='polosa'/><div className='pole'/></main>
+ {open&&(mode==='settings'?<Nastrojki value={value} onSave={save} onClose={()=>{window.__closed++;setOpen(false);}}/>:
+ mode==='protection'?<Blokirovki journal={new URLSearchParams(location.search).has('empty')?{...journal,zarezano:0,udaleny_elementy:0,propushcheno:0,summy:[],zapisi:[]}:journal} name='Проверочный профиль' onClose={()=>{window.__closed++;setOpen(false);}}/>:<PopupMenu/>)}</div>;
+}
+createRoot(document.getElementById('root')).render(<Host/>);
+'''
+INIT = r'''
+window.__saveCalls=[];window.__saved=null;window.__closed=0;window.__inFlight=0;window.__maxInFlight=0;window.__rejectSaves=false;
+window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+ if(cmd==='plugin:app|version')return '0.2.30';
+ if(cmd==='popup_menu_data')return {items:[{text:'Новое окно',enabled:true},{text:'Недоступно',enabled:false}],theme:{colors:{'--fon2':[43,44,49],'--tekst':[234,235,239],'--tiho':[161,164,174],'--kraj':[65,67,75],'--fon3':[54,56,63]},font_family:'sans-serif',font_size:14}};
+ if(cmd==='popup_menu_ready'||cmd==='popup_menu_choose'||cmd==='popup_menu_dismiss')return null;
+ throw new Error('Unexpected mocked command: '+cmd);
+}};
+'''
+
+
+def geometry(page, selector):
+    return page.locator(selector).evaluate('e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}}')
+
+
+def assert_contained(page):
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), 'Document horizontal overflow'
+    for selector in ('.settings-content', '.settings-layout', '.protection-workspace', '.protection-journal-tools'):
+        loc = page.locator(selector)
+        if loc.count():
+            assert loc.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), selector+' horizontal overflow'
+
+
+def run():
+    results = []
+    with tempfile.TemporaryDirectory(prefix='nexusbro-soft-ui-') as directory:
+        folder = pathlib.Path(directory)
+        build = '''import {build} from 'esbuild';const c=JSON.parse(await new Promise(resolve=>{let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>resolve(s));}));await build({stdin:{contents:c.entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',outfile:c.output,jsx:'automatic'});'''
+        subprocess.run(['node','--input-type=module','-e',build],input=json.dumps({'entry':ENTRY,'output':str(folder/'ui.js')}),text=True,cwd=ROOT/'desktop',check=True,timeout=30)
+        (folder/'index.html').write_text('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="root"></div><script src="ui.js"></script>')
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self,*_):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=folder))
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(channel=os.environ.get('NEXUSBRO_PLAYWRIGHT_CHANNEL','chrome') or None,headless=True,args=['--no-sandbox'])
+                page=browser.new_page(viewport={'width':1100,'height':800})
+                errors=[];external=[]
+                page.on('pageerror',lambda e: errors.append(str(e)))
+                url=f'http://127.0.0.1:{server.server_port}/'
+                page.on('request',lambda r: external.append(r.url) if not r.url.startswith(url) else None)
+                page.add_init_script(INIT)
+                page.goto(url)
+                expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
+                assert page.get_by_role('button',name='Сохранить',exact=True).count()==0
+                assert page.get_by_role('button',name='Сброс',exact=True).count()==0
+                assert page.evaluate('__saveCalls.length')==0, 'Initial mount must not save'
+                for key in ['Shift+Tab']+['Tab']*24:
+                    page.keyboard.press(key)
+                    assert page.evaluate("!!document.activeElement.closest('.nastrojki-okno')"), 'Settings keyboard focus escaped workspace'
+                themes=['Полночь','Светлая','Графит','Nexus','Океан','Слива','Песок','Как в системе']
+                for name in themes:
+                    expect(page.get_by_role('button',name=name,exact=True)).to_be_visible()
+                page.get_by_role('button',name='Графит',exact=True).click()
+                page.wait_for_function("__saved&&__saved.tema==='grafit'")
+                expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
+                page.get_by_role('combobox',name='Шрифт интерфейса').click()
+                expect(page.get_by_role('listbox')).to_be_visible()
+                page.get_by_role('option',name='Arial',exact=True).click()
+                page.wait_for_function("__saved.shrift==='arial'")
+                assert page.get_by_role('listbox').count()==0
+                for width in (1100,900,768):
+                    page.set_viewport_size({'width':width,'height':800})
+                    first=geometry(page,'.nastrojki-okno')
+                    for section in ('Внешний вид','Вкладки и поиск','Сеть и VPN','Приватность','Обновления и версия'):
+                        page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name=section,exact=True).click()
+                        assert geometry(page,'.nastrojki-okno')==first, section+' shifted workspace'
+                        assert_contained(page)
+                results.append('settings-preserved-themes/autosave/custom-select/stable-sections')
+                artifact_dir=os.environ.get('NEXUSBRO_UI_ARTIFACTS')
+                if artifact_dir:
+                    pathlib.Path(artifact_dir).mkdir(parents=True,exist_ok=True)
+                    page.set_viewport_size({'width':1100,'height':800})
+                    page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Внешний вид',exact=True).click()
+                    page.screenshot(path=str(pathlib.Path(artifact_dir)/'settings.png'))
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Внешний вид',exact=True).click()
+                page.evaluate('window.__saveDelay=200')
+                page.get_by_role('button',name='Nexus',exact=True).click()
+                page.get_by_role('button',name='Слива',exact=True).click()
+                page.get_by_role('button',name='Песок',exact=True).click()
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                page.wait_for_function('__closed===1')
+                assert page.evaluate('__saved.tema')=='pesok', 'Closing lost latest setting'
+                assert page.evaluate('__maxInFlight')==1, 'Writes ran concurrently'
+                results.append('settings-latest-write/close-flush/serialized-writes')
+                page.goto(url)
+                page.evaluate('window.__rejectSaves=true')
+                page.get_by_role('button',name='Графит',exact=True).click()
+                expect(page.get_by_role('alert')).to_contain_text('Проверочный отказ записи')
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                page.wait_for_function('__inFlight===0')
+                expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
+                assert page.evaluate('__closed')==0
+                page.evaluate('window.__rejectSaves=false')
+                page.get_by_role('button',name='Повторить',exact=True).click()
+                page.wait_for_function("__saved&&__saved.tema==='grafit'")
+                expect(page.get_by_role('alert')).to_have_count(0)
+                page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Вкладки и поиск',exact=True).click()
+                page.get_by_role('textbox',name='Страница новой вкладки').fill('https://')
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
+                assert page.evaluate('__saved.novaya_stranica')=='about:blank'
+                page.get_by_role('textbox',name='Страница новой вкладки').fill('https://page.example.test/start')
+                page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+                page.wait_for_function('__closed===1')
+                assert page.evaluate('__saved.novaya_stranica')=='https://page.example.test/start'
+                results.append('settings-failure-stays-open/retry/incomplete-url-not-persisted/close-flush-url')
+                page.goto(url+'?mode=protection')
+                expect(page.get_by_text('Защита и блокировки',exact=True)).to_be_visible()
+                for count in ('17','3','101'):
+                    expect(page.locator('.protection-statistics strong').filter(has_text=re.compile('^'+count+'$'))).to_be_visible()
+                assert page.get_by_text('Пример данных',exact=True).count()==0
+                expect(page.get_by_text('Google Ads / DoubleClick',exact=True)).to_be_visible()
+                page.get_by_role('button',name='События',exact=True).click()
+                search=page.get_by_role('textbox',name='Поиск в журнале защиты')
+                search.fill('doubleclick')
+                expect(page.locator('.protection-entry')).to_have_count(1)
+                page.locator('.protection-entry summary').click()
+                expect(page.get_by_text('doubleclick.net',exact=True)).to_be_visible()
+                expect(page.get_by_text('Список доменов прокси',exact=True)).to_be_visible()
+                search.fill('analytics')
+                expect(page.locator('.protection-entry')).to_have_count(1)
+                page.locator('.protection-entry summary').click()
+                expect(page.get_by_text('Правила ресурсов CEF',exact=True)).to_be_visible()
+                search.fill('page-ad-selector')
+                expect(page.locator('.protection-entry')).to_have_count(1)
+                page.locator('.protection-entry summary').click()
+                expect(page.get_by_text('Правила очистки страницы',exact=True)).to_be_visible()
+                for width in (1100,900,768):
+                    page.set_viewport_size({'width':width,'height':800})
+                    assert_contained(page)
+                results.append('protection-real-fixture-values/filter/source/rules/geometry')
+                search.fill('')
+                if artifact_dir:
+                    page.set_viewport_size({'width':1100,'height':800})
+                    page.screenshot(path=str(pathlib.Path(artifact_dir)/'protection.png'))
+                page.goto(url+'?mode=protection&empty')
+                expect(page.get_by_text('Заблокированных событий пока нет',exact=True)).to_be_visible()
+                for strong in page.locator('.protection-statistics strong').all():
+                    expect(strong).to_have_text('0')
+                expect(page.locator('.protection-entry')).to_have_count(0)
+                results.append('protection-empty-is-zero/no-invented-blocks')
+                page.goto(url+'?mode=menu')
+                expect(page.get_by_role('menuitem',name='Новое окно',exact=True)).to_be_visible()
+                expect(page.get_by_role('menuitem',name='Недоступно',exact=True)).to_be_disabled()
+                assert page.locator('.nexus-popup-menu').evaluate("e=>getComputedStyle(e).backgroundColor")=='rgb(43, 44, 49)'
+                results.append('owned-popup-theme/disabled-action')
+                assert not errors,errors
+                assert not external,external
+                browser.close()
+        finally:
+            server.shutdown();server.server_close()
+    print(json.dumps({'status':'PASS','checks':results,'limits':['Mocked IPC; no native CEF/window-layering acceptance','No real site traffic or ad blocking validation']},ensure_ascii=False))
+
+
+if __name__=='__main__':
+    run()
