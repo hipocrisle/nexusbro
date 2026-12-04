@@ -233,7 +233,7 @@ class OwnerScopedPlaybackDeferral(unittest.TestCase):
  def test_soft_ui_candidate_requires_its_own_approval_and_never_claims_playback(self):
   import copy
   state=copy.deepcopy(self.state)
-  candidate=('0.2.31','118516d71613e39be036cece87f701cb5eecf592','47370687677')
+  candidate=('0.2.31','680a2704459568f543d8d201ea9eec8cfc769a00','47388861525')
   approval=state['release_policy']['public_playback_deferral']
   approval.update(version=candidate[0],source=candidate[1],build_run=candidate[2],authorized=False)
   with self.assertRaisesRegex(AssertionError,'Owner playback deferral missing'):
@@ -242,7 +242,7 @@ class OwnerScopedPlaybackDeferral(unittest.TestCase):
   receipt=self.validate(state,*candidate,['desktop/src/softDesign.css','desktop/src-tauri/src/cef_site_info.rs'],self.baseline,self.public)
   self.assertIs(receipt['new_binary_public_playback_verified'],False)
   with self.assertRaises(AssertionError):
-   self.validate(state,candidate[0],candidate[1],'47370687678',[],self.baseline,self.public)
+   self.validate(state,candidate[0],candidate[1],'47388861526',[],self.baseline,self.public)
   with self.assertRaises(AssertionError):
    self.validate(state,*candidate,['desktop/src-tauri/src/cef_youtube.rs'],self.baseline,self.public)
  def test_media_changes_or_false_acceptance_and_unapproved_policy_refused(self):

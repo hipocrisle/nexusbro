@@ -4,22 +4,22 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "final_sync_history_guard_build_and_native_acceptance_pending",
-    "source": "118516d71613e39be036cece87f701cb5eecf592",
-    "build_run": "47370687677"
+    "status": "linux_timezone_cookie_acceptance_passed_full_native_and_windows_pending",
+    "source": "680a2704459568f543d8d201ea9eec8cfc769a00",
+    "build_run": "47388861525"
   },
   "release_policy": {
     "mode": "functional",
     "performance_claim": false,
     "memory_process_changed": false,
     "playback_path": "default_compatible_same_height",
-    "reason": "Combined Soft UI and explicit per-Super timezone. Existing media implementation and memory lifecycle policy unchanged; custom timezone bootstrap requires new native acceptance. No performance claim.",
+    "reason": "Combined Soft UI, per-Super timezone and confirmed cookie-safe settings restart. Media inputs and memory hibernation/unloading policy are unchanged; native cookie, ownership and restart acceptance is mandatory. No performance claim.",
     "public_playback_deferral": {
       "authorized": true,
       "authorization_type": "owner_instruction",
       "version": "0.2.31",
-      "source": "118516d71613e39be036cece87f701cb5eecf592",
-      "build_run": "47370687677",
+      "source": "680a2704459568f543d8d201ea9eec8cfc769a00",
+      "build_run": "47388861525",
       "baseline_version": "0.2.29",
       "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
       "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
@@ -31,7 +31,7 @@
     "status": "not_repeated_for_unchanged_media_functional_candidate"
   },
   "blockers": [
-    "New full Windows/Linux native acceptance is pending, including timezone worker first scripts and background VPN recovery."
+    "Full Linux and Windows native job completion pending. Public updater must remain unchanged until both succeed."
   ],
   "superseded_candidate": {
     "status": "awaiting_final_windows_acceptance_and_publication_approval",
@@ -46,7 +46,15 @@
       "dedicated_worker",
       "shared_worker",
       "service_worker"
-    ]
+    ],
+    "linux_early_gate": {
+      "run": "47388861525",
+      "completed": true,
+      "two_normal_routes_persistent_and_session_cookies_preserved": true,
+      "private_super_resets_without_normal_data_copy": true,
+      "normal_shutdown_receipts": 2,
+      "raw_report": "timezone-native-ubuntu-24.04/result.json"
+    }
   },
   "owner_publication_authorization": {
     "authorized": true,
@@ -68,6 +76,11 @@
       "status": "combined_timezone_workers_and_vpn_recovery_acceptance_in_progress",
       "source": "84118e4188399f69d75a641289a625665ecdc76b",
       "build_run": "47368971579"
+    },
+    {
+      "status": "final_sync_history_guard_build_and_native_acceptance_pending",
+      "source": "118516d71613e39be036cece87f701cb5eecf592",
+      "build_run": "47370687677"
     }
   ],
   "vpn_recovery_acceptance": {
