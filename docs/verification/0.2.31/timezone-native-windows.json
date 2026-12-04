@@ -1,0 +1,2265 @@
+{
+  "schema": 1,
+  "completed": true,
+  "platform": "win32",
+  "stage": "complete",
+  "checks": [
+    {
+      "owner": "timezone-system",
+      "phase": "initial",
+      "zone": "UTC",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker",
+        "shared_worker",
+        "service_worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "initial_shared_service_worker_first_script_and_unregister_cleanup": true
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "zone": "UTC",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "two_super_processes_concurrent_different_timezones": true
+    },
+    {
+      "owner": "timezone-system",
+      "phase": "initial",
+      "zone": "UTC",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "Socks"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "Socks"
+    },
+    {
+      "closed_route_cookie_lifetime_control_before_timezone_edit": true
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "zone": "Asia/Tokyo",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "zone": "Asia/Tokyo",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "zone": "Asia/Tokyo",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "Socks"
+    },
+    {
+      "both_normal_contexts_persistent_and_session_cookies_preserved": true,
+      "same_socks_connection_and_profile_identity_after_timezone_edit": true
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "zone": "UTC",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "selected_super_restart_only": true,
+      "application_identity_preserved": true,
+      "normal_cookie_profile_preserved": true,
+      "session_cookie_preserved_on_super_restart": true,
+      "neighbor_generation_cookie_unchanged": true
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "zone": "Asia/Almaty",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "zone": "Asia/Tokyo",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "private_super_almaty_to_tokyo_first_scripts": true,
+      "private_super_session_and_persistent_cookies_reset": true,
+      "private_super_never_imports_normal_cookies": true,
+      "private_super_edit_preserves_normal_engine_generations": true
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "zone": "Asia/Tokyo",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "zone": "UTC",
+      "first_script_kinds": [
+        "window",
+        "iframe",
+        "cross_iframe_1",
+        "cross_iframe_2",
+        "worker"
+      ],
+      "offsets_verified": true,
+      "route": "inherited"
+    },
+    {
+      "normal_restart_restores_timezone_and_same_cookie_profiles": true
+    }
+  ],
+  "application_sha256": "330078557108f638c3ea6db8037cc5a695827660c141202bcc9cbd5c8ac7aac3",
+  "coverage": {
+    "window_first_inline": "passed",
+    "iframe_first_inline": "passed",
+    "cross_origin_iframe_level_1": "passed",
+    "cross_origin_iframe_level_2": "passed",
+    "owned_oopif_guard_sequences": "passed",
+    "private_super_timezone_edit": "passed",
+    "dedicated_worker_first_script": "passed",
+    "shared_worker": "passed_initial_almaty_only",
+    "service_worker": "passed_initial_almaty_only",
+    "physical_picker": "separate_frontend_criterion"
+  },
+  "last_known_probe": {
+    "owner": "timezone-utc",
+    "phase": "initial",
+    "zone": "UTC"
+  },
+  "oopif_trace": {
+    "source": "owned_super_cef_stderr",
+    "commands": {
+      "timezone": 2,
+      "autoattach": 2,
+      "resume": 2
+    },
+    "blocked": false,
+    "two_iframe_sequences_observed": true
+  },
+  "cookie_continuity": {
+    "route_before_timezone_edit": {
+      "persistent": true,
+      "session": true
+    },
+    "before_timezone_edit": {
+      "persistent": true,
+      "session": true
+    },
+    "after_timezone_edit": {
+      "persistent": true,
+      "session": true
+    },
+    "route_after_timezone_edit": {
+      "persistent": true,
+      "session": true
+    }
+  },
+  "super_restart_operations": [
+    {
+      "owner": "timezone-almaty",
+      "stage": "selected-super-edit",
+      "accepted": true,
+      "category": "accepted",
+      "trace": {
+        "cef": [
+          {
+            "phase": "carriers_ready",
+            "engine": 1,
+            "normal_contexts": 2
+          },
+          {
+            "phase": "carriers_loaded",
+            "engine": 1,
+            "normal_contexts": 2
+          },
+          {
+            "phase": "service_worker_ack",
+            "engine": 1,
+            "stage": "enable",
+            "success": true
+          },
+          {
+            "phase": "service_worker_ack",
+            "engine": 1,
+            "stage": "stop",
+            "success": true
+          },
+          {
+            "phase": "final_cookie_custody",
+            "engine": 1,
+            "normal_contexts": 2
+          },
+          {
+            "phase": "all_normal_jars_verified",
+            "engine": 12884901889
+          }
+        ],
+        "parent": [
+          {
+            "marker": "cookie_custody_begin",
+            "engine": 1
+          },
+          {
+            "marker": "owned_exit_and_custody_confirmed",
+            "engine": 1
+          }
+        ],
+        "sources_available": {
+          "cef": true,
+          "parent": true
+        },
+        "sampling_interval_ms": 50,
+        "raw_log_lines_retained": false
+      }
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "stage": "private-super-timezone-edit",
+      "accepted": true,
+      "category": "accepted",
+      "trace": {
+        "cef": [
+          {
+            "phase": "carriers_ready",
+            "engine": 17179869185,
+            "normal_contexts": 0
+          },
+          {
+            "phase": "carriers_loaded",
+            "engine": 17179869185,
+            "normal_contexts": 0
+          },
+          {
+            "phase": "final_cookie_custody",
+            "engine": 17179869185,
+            "normal_contexts": 0
+          },
+          {
+            "phase": "all_normal_jars_verified",
+            "engine": 21474836481
+          }
+        ],
+        "parent": [
+          {
+            "marker": "cookie_custody_begin",
+            "engine": 17179869185
+          },
+          {
+            "marker": "owned_exit_and_custody_confirmed",
+            "engine": 17179869185
+          }
+        ],
+        "sources_available": {
+          "cef": true,
+          "parent": true
+        },
+        "sampling_interval_ms": 50,
+        "raw_log_lines_retained": false
+      }
+    }
+  ],
+  "private_super_cookie_policy": {
+    "persistent_reset": true,
+    "session_reset": true,
+    "normal_cookie_copy_absent": true
+  },
+  "normal_shutdowns": [
+    {
+      "parent_normal_exit": true,
+      "native_members_observed": 21,
+      "os_identities_observed": 28,
+      "all_known_native_executions_exited": true,
+      "native_members_complete": true,
+      "tracker_seconds": 0.02,
+      "scope": "bounded_owned_fixture_not_universal_noescape_proof",
+      "harness_kill_used_for_acceptance": false,
+      "clean_shutdown_receipt_verified": true,
+      "actual_app_identity_bound": true,
+      "launcher_is_actual_app": true,
+      "actual_app_execution_exited": true,
+      "launcher_exit_zero": true
+    },
+    {
+      "parent_normal_exit": true,
+      "native_members_observed": 14,
+      "os_identities_observed": 21,
+      "all_known_native_executions_exited": true,
+      "native_members_complete": true,
+      "tracker_seconds": 0.02,
+      "scope": "bounded_owned_fixture_not_universal_noescape_proof",
+      "harness_kill_used_for_acceptance": false,
+      "clean_shutdown_receipt_verified": true,
+      "actual_app_identity_bound": true,
+      "launcher_is_actual_app": true,
+      "actual_app_execution_exited": true,
+      "launcher_exit_zero": true
+    }
+  ],
+  "os_timezone_unchanged": true,
+  "receipt_count": 102,
+  "invalid_receipt_count": 0,
+  "observations": [
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 1,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "shared_worker",
+      "family": 1,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 1,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "service_worker",
+      "family": 1,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 1,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 1,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "window",
+      "family": 2,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 2,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 2,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 2,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 2,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "window",
+      "family": 3,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "iframe",
+      "family": 3,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "worker",
+      "family": 3,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "cross_iframe_2",
+      "family": 3,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "cross_iframe_1",
+      "family": 3,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "kind": "window",
+      "family": 4,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "kind": "iframe",
+      "family": 4,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "kind": "worker",
+      "family": 4,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "kind": "cross_iframe_2",
+      "family": 4,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "kind": "cross_iframe_1",
+      "family": 4,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "window",
+      "family": 5,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "iframe",
+      "family": 5,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "worker",
+      "family": 5,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "cross_iframe_1",
+      "family": 5,
+      "lane": "Socks",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "kind": "cross_iframe_2",
+      "family": 5,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "kind": "window",
+      "family": 6,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "kind": "iframe",
+      "family": 6,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "kind": "cross_iframe_1",
+      "family": 6,
+      "lane": "Socks",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "kind": "cross_iframe_2",
+      "family": 6,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "kind": "worker",
+      "family": 6,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "window",
+      "family": 7,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "worker",
+      "family": 7,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "iframe",
+      "family": 7,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "cross_iframe_2",
+      "family": 7,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "cross_iframe_1",
+      "family": 7,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "window",
+      "family": 8,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "worker",
+      "family": 8,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "iframe",
+      "family": 8,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "cross_iframe_1",
+      "family": 8,
+      "lane": "Socks",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "kind": "cross_iframe_2",
+      "family": 8,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "kind": "window",
+      "family": 9,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "kind": "iframe",
+      "family": 9,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "kind": "cross_iframe_1",
+      "family": 9,
+      "lane": "Socks",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "kind": "worker",
+      "family": 9,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "kind": "cross_iframe_2",
+      "family": 9,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "window",
+      "family": 10,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 10,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 10,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 10,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 10,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "window",
+      "family": 11,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 11,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 11,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 11,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 11,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "window",
+      "family": 12,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "worker",
+      "family": 12,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "iframe",
+      "family": 12,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "cross_iframe_2",
+      "family": 12,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "cross_iframe_1",
+      "family": 12,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "window",
+      "family": 13,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "worker",
+      "family": 13,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "iframe",
+      "family": 13,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "cross_iframe_1",
+      "family": 13,
+      "lane": "Socks",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "kind": "cross_iframe_2",
+      "family": 13,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "kind": "window",
+      "family": 14,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "kind": "iframe",
+      "family": 14,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "kind": "worker",
+      "family": 14,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "kind": "cross_iframe_1",
+      "family": 14,
+      "lane": "Socks",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "kind": "cross_iframe_2",
+      "family": 14,
+      "lane": "Socks",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "window",
+      "family": 15,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 15,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 15,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 15,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 15,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "window",
+      "family": 16,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "iframe",
+      "family": 16,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "worker",
+      "family": 16,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "cross_iframe_2",
+      "family": 16,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "cross_iframe_1",
+      "family": 16,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Almaty",
+      "offsets": [
+        -300,
+        -300
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "window",
+      "family": 17,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "iframe",
+      "family": 17,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "worker",
+      "family": 17,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "cross_iframe_2",
+      "family": 17,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "kind": "cross_iframe_1",
+      "family": 17,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "window",
+      "family": 18,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 18,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 18,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 18,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 18,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "Asia/Tokyo",
+      "offsets": [
+        -540,
+        -540
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "window",
+      "family": 19,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "iframe",
+      "family": 19,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "worker",
+      "family": 19,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "worker_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "cross_iframe_2",
+      "family": 19,
+      "lane": "Direct",
+      "origin_host": "127.0.0.1",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "kind": "cross_iframe_1",
+      "family": 19,
+      "lane": "Direct",
+      "origin_host": "localhost",
+      "source": "document_fetch",
+      "zone": "UTC",
+      "offsets": [
+        0,
+        0
+      ]
+    }
+  ],
+  "worker_http": {
+    "get": 20,
+    "served_200": 20,
+    "rejected_400": 0,
+    "rejected_404": 0
+  },
+  "extended_worker_http": {
+    "shared_worker": {
+      "get": 1,
+      "served_200": 1,
+      "rejected_400": 0,
+      "rejected_404": 0
+    },
+    "service_worker": {
+      "get": 1,
+      "served_200": 1,
+      "rejected_400": 0,
+      "rejected_404": 0
+    }
+  },
+  "worker_events": [
+    {
+      "owner": "timezone-system",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-system",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "shared_constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "service_registered",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "shared_message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "service_unregistered",
+      "info": {}
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "private",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "new",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-prepare",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-before-edit-control",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit-prepare",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "route-after-edit",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "pvt-timezone-private",
+      "phase": "private-super",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-almaty",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "event": "constructed",
+      "info": {}
+    },
+    {
+      "owner": "timezone-utc",
+      "phase": "initial",
+      "event": "message",
+      "info": {}
+    }
+  ],
+  "cef_timezone_trace": {
+    "timezone-almaty": [
+      {
+        "stage": "autoattach",
+        "browser": 1
+      },
+      {
+        "stage": "autoattach_ack",
+        "browser": 1,
+        "success": "true"
+      },
+      {
+        "stage": "ack",
+        "browser": 1,
+        "success": "true"
+      },
+      {
+        "stage": "target_seen",
+        "browser": 1,
+        "kind": "worker",
+        "waiting": "true"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "worker_autoattach"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "worker_resume"
+      },
+      {
+        "stage": "target_seen",
+        "browser": 1,
+        "kind": "iframe",
+        "waiting": "true"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "timezone"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "autoattach"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "resume"
+      },
+      {
+        "stage": "target_seen",
+        "browser": 1,
+        "kind": "iframe",
+        "waiting": "true"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "timezone"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "autoattach"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "resume"
+      }
+    ],
+    "timezone-utc": [
+      {
+        "stage": "autoattach",
+        "browser": 1
+      },
+      {
+        "stage": "autoattach_ack",
+        "browser": 1,
+        "success": "true"
+      },
+      {
+        "stage": "ack",
+        "browser": 1,
+        "success": "true"
+      },
+      {
+        "stage": "target_seen",
+        "browser": 1,
+        "kind": "worker",
+        "waiting": "true"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "worker_autoattach"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "worker_resume"
+      },
+      {
+        "stage": "target_seen",
+        "browser": 1,
+        "kind": "iframe",
+        "waiting": "true"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "timezone"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "autoattach"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "resume"
+      },
+      {
+        "stage": "target_seen",
+        "browser": 1,
+        "kind": "iframe",
+        "waiting": "true"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "timezone"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "autoattach"
+      },
+      {
+        "stage": "target_command",
+        "browser": 1,
+        "command": "resume"
+      }
+    ],
+    "timezone-system": []
+  },
+  "wall_seconds": 84.625
+}

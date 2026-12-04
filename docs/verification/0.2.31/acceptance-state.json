@@ -4,7 +4,7 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "windows_owned_carrier_close_fix_full_native_acceptance_pending",
+    "status": "both_native_timezone_cookie_gates_passed_full_platform_acceptance_pending",
     "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
     "build_run": "47399832830"
   },
@@ -39,7 +39,7 @@
     "build_run": "47338973338"
   },
   "timezone_acceptance": {
-    "complete": false,
+    "complete": true,
     "scope": "Per-Super IANA timezone; before first script, cross-origin frames, workers, restart and independent contexts",
     "old_binary_evidence_transferable": false,
     "required_initial_workers": [
@@ -55,8 +55,26 @@
       "raw_report": "timezone-native-ubuntu-24.04/result.json",
       "sha256": "5d9f2a709c66a00a2e1905c65ddc973ad15b9efbe6facef9cd008f7253e9d621"
     },
-    "renderer_readiness": "Actual main about:blank load required before cookie capture and restore; current Windows and Linux gate pending",
-    "windows_carrier_close": "Explicit child-only deferred close prevents default CEF WM_CLOSE to Tauri; native acceptance pending"
+    "renderer_readiness": "Verified actual main about:blank load before cookie capture and restore on both platforms",
+    "windows_carrier_close": "Verified selected Super restart keeps parent app identity and both normal route cookie jars, with child-only close",
+    "linux_early_gate": {
+      "run": "47399832830",
+      "completed": true,
+      "two_normal_routes_persistent_and_session_cookies_preserved": true,
+      "private_super_resets_without_normal_data_copy": true,
+      "normal_shutdown_receipts": 2,
+      "raw_report": "timezone-native-linux.json",
+      "sha256": "bf081eb945f6ab872f97204a5e3124f2f09ada71a762808f677cc5c6de865b67"
+    },
+    "windows_early_gate": {
+      "run": "47399832830",
+      "completed": true,
+      "two_normal_routes_persistent_and_session_cookies_preserved": true,
+      "private_super_resets_without_normal_data_copy": true,
+      "normal_shutdown_receipts": 2,
+      "raw_report": "timezone-native-windows.json",
+      "sha256": "44a31defbfad1a8f1c355df561d7d7271e06c7880264cd6087009bb9cd9d2684"
+    }
   },
   "owner_publication_authorization": {
     "authorized": true,
