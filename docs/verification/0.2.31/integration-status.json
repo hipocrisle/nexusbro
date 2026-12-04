@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "app_source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
+  "producer_run": "47338973338",
+  "linux_runtime_run": "47343642392",
+  "linux_runtime_conclusion": "success",
+  "windows_runtime_run": "47347335972",
+  "windows_runtime_conclusion": "pending",
+  "ui_and_security_data": "Real product components and CEF IPC; mock fixtures are confined to tests.",
+  "limits": [
+    "No phishing reputation provider connected",
+    "No new-binary public YouTube playback accepted",
+    "No performance or resource reduction claim"
+  ]
+}

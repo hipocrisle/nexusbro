@@ -10,8 +10,8 @@ publisher-only run. Verified provenance, never invented success:
   source verification step), never from branch names or hand summaries;
 - desktop/ is byte-identical source -> evidence_head and evidence_head ->
   current HEAD; non-desktop changes since evidence are limited to
-  publication-only files (plus tests/gui/windows_physical.py for the Linux
-  evidence only);
+  publication-only files (plus Windows-only physical/memory drivers and the
+  physical driver's source-contract test for the Linux evidence only);
 - the native job recipe block in .github/workflows/build.yml is byte-equal
   between the evidence head and the current head.
 
@@ -197,7 +197,12 @@ def _change_allowed(invoke, platform, path, evidence_head, current_head):
         after = invoke(['git', 'show', f'{current_head}:{path}'])
         return windows_ast_equivalent(before, after)
     return False
-LINUX_EXTRA_IGNORE = frozenset({'tests/gui/windows_physical.py'})
+# These drivers and their companion source-contract test are Windows-only.
+# None is executed by the Linux native suites; no Linux driver is waived.
+LINUX_EXTRA_IGNORE = frozenset({
+    'tests/gui/windows_physical.py', 'tests/recovery_focus_receipt_test.py',
+    'tests/gui/memory_windows.py',
+})
 RUN_ID = re.compile(r'^[1-9][0-9]{0,19}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')
 REPO_NAME = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')

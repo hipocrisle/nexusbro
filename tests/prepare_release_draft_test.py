@@ -230,6 +230,21 @@ class OwnerScopedPlaybackDeferral(unittest.TestCase):
  def test_approval_is_not_portable_to_another_version_source_or_build(self):
   for args in ({'version':'0.2.31'},{'source':'f'*40},{'build':'47131291281'}):
    with self.subTest(args=args),self.assertRaises(AssertionError):self.check(**args)
+ def test_soft_ui_candidate_requires_its_own_approval_and_never_claims_playback(self):
+  import copy
+  state=copy.deepcopy(self.state)
+  candidate=('0.2.31','50e6171c630ce27407dfc33d00f38a4f43f6c6f2','47338973338')
+  approval=state['release_policy']['public_playback_deferral']
+  approval.update(version=candidate[0],source=candidate[1],build_run=candidate[2],authorized=False)
+  with self.assertRaisesRegex(AssertionError,'Owner playback deferral missing'):
+   self.validate(state,*candidate,[],self.baseline,self.public)
+  approval['authorized']=True
+  receipt=self.validate(state,*candidate,['desktop/src/softDesign.css','desktop/src-tauri/src/cef_site_info.rs'],self.baseline,self.public)
+  self.assertIs(receipt['new_binary_public_playback_verified'],False)
+  with self.assertRaises(AssertionError):
+   self.validate(state,candidate[0],candidate[1],'47338973339',[],self.baseline,self.public)
+  with self.assertRaises(AssertionError):
+   self.validate(state,*candidate,['desktop/src-tauri/src/cef_youtube.rs'],self.baseline,self.public)
  def test_media_changes_or_false_acceptance_and_unapproved_policy_refused(self):
   import copy
   for path in ('desktop/src-tauri/src/youtube_light_http.rs','desktop/resources/player.js','tools/package_youtube_components.py','third_party/player/data'):

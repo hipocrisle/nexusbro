@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "version": "0.2.31",
+  "published": false,
+  "machine_acceptance_complete": false,
+  "candidate": {
+    "status": "awaiting_final_windows_acceptance_and_publication_approval",
+    "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
+    "build_run": "47338973338"
+  },
+  "release_policy": {
+    "mode": "functional",
+    "performance_claim": false,
+    "memory_process_changed": false,
+    "playback_path": "default_compatible_same_height",
+    "reason": "Approved Soft UI integration; existing media implementation and memory lifecycle policy unchanged. No performance claim.",
+    "public_playback_deferral": {
+      "authorized": false,
+      "authorization_type": "owner_instruction",
+      "version": "0.2.31",
+      "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
+      "build_run": "47338973338",
+      "baseline_version": "0.2.29",
+      "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
+      "reason": "Prepared candidate-bound UI-only release policy. Publication remains on hold; historical playback is not current-binary playback."
+    }
+  },
+  "public_youtube": {
+    "playback_accepted": false,
+    "prior_diagnostics_do_not_accept_candidate": true,
+    "status": "not_repeated_for_unchanged_media_ui_candidate"
+  },
+  "blockers": [
+    "Windows runtime job 47347335972 is not yet complete",
+    "Publication was deferred by owner; do not activate updater before approval."
+  ]
+}

@@ -190,12 +190,17 @@ def release_playback_path(state):
 
 
 def validate_public_playback_deferral(state,version,source,build,changed,baseline,public):
-    """Owner-authorized exception for this one native-accepted UI release.
+    """Candidate-bound exception for a native-accepted UI release.
 
     Historical playback remains historical: this never accepts playback of
-    the new binary and cannot be carried forward to another release.
+    the new binary. Each candidate also needs its own explicit policy record;
+    a historical approval alone cannot authorize a different version or build.
     """
-    assert (version,source,str(build))==('0.2.30','2c0dc1bef7e7d1971892d34f1271d75f1b7e8159','47131291280'),'Playback deferral candidate mismatch'
+    candidates={
+        ('0.2.30','2c0dc1bef7e7d1971892d34f1271d75f1b7e8159','47131291280'),
+        ('0.2.31','50e6171c630ce27407dfc33d00f38a4f43f6c6f2','47338973338'),
+    }
+    assert (version,source,str(build)) in candidates,'Playback deferral candidate mismatch'
     assert release_gates(state)==('functional',False,False),'Playback deferral cannot waive performance or memory changes'
     approval=state['release_policy'].get('public_playback_deferral')
     assert isinstance(approval,dict) and approval.get('authorized') is True and approval.get('authorization_type')=='owner_instruction','Owner playback deferral missing'

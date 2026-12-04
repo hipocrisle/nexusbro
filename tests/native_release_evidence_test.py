@@ -188,6 +188,20 @@ class NativeEvidenceTest(unittest.TestCase):
             run(changed={'windows': 'tests/gui/windows_physical.py\n',
                          'linux': ''})
 
+    def test_windows_only_recovery_source_contract_is_platform_scoped(self):
+        path = 'tests/recovery_focus_receipt_test.py\n'
+        self.assertEqual(len(run(changed={'windows': '', 'linux': path})), 2)
+        with self.assertRaisesRegex(EvidenceRejected,
+                                    'unexpected_change_since_evidence:windows'):
+            run(changed={'windows': path, 'linux': ''})
+
+    def test_windows_memory_driver_is_not_a_linux_acceptance_surface(self):
+        path = 'tests/gui/memory_windows.py\n'
+        self.assertEqual(len(run(changed={'windows': '', 'linux': path})), 2)
+        with self.assertRaisesRegex(EvidenceRejected,
+                                    'unexpected_change_since_evidence:windows'):
+            run(changed={'windows': path, 'linux': ''})
+
     def test_publication_only_and_docs_changes_are_allowed(self):
         run(changed='tests/prepare_release_draft.py\n'
                     'docs/verification/0.2.27/acceptance-state.json\n'
