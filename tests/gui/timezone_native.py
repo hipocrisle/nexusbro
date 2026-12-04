@@ -26,7 +26,7 @@ import threading
 import time
 import urllib.parse
 
-from security_native import Device, call, js_wait, require, settings, super_record, wait_for
+from security_native import Device, NativeFailure, call, js_wait, require, settings, super_record, wait_for
 from tab_routes import WindowsDevice, rows, switch_super
 from route_socks_fixture import SocksFixture
 from download_fixture_target import fixture_target
@@ -38,6 +38,7 @@ EXPECTED = {'Asia/Almaty': [-300, -300], 'UTC': [0, 0], 'Asia/Tokyo': [-540, -54
 SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offsets:'
             + json.dumps(DATES) + '.map(date=>new Date(date).getTimezoneOffset())})')
 COOKIE = 'nb_timezone_fixture'
+SESSION_COOKIE = 'nb_timezone_session_fixture'
 KINDS = ('window', 'iframe', 'cross_iframe_1', 'cross_iframe_2', 'worker')
 EXTENDED_KINDS = ('shared_worker', 'service_worker')
 WORKER_PATHS = {'/worker.js': 'worker', '/shared-worker.js': 'shared_worker', '/service-worker.js': 'service_worker'}
@@ -67,6 +68,19 @@ def check_snapshot(observation, zone, offsets):
     require(isinstance(values, list) and len(values) == 2
             and all(type(value) is int for value in values) and values == offsets,
             'First-script Date offsets differ from the selected Super')
+
+
+def cookie_markers(family):
+    window = family.get('window', {})
+    markers = (window.get('cookie'), window.get('window_session_cookie'))
+    require(all(isinstance(value, str) and len(value) == 32 for value in markers),
+            'Actual document persistent/session cookie witnesses missing')
+    return markers
+
+
+def cookie_continuity(before, after):
+    old, new = cookie_markers(before), cookie_markers(after)
+    return {'persistent': old[0] == new[0], 'session': old[1] == new[1]}
 
 
 def matching_loaded_tab(session, *, address=None, private=None, tab_id=None,
@@ -166,7 +180,7 @@ class Fixture:
                 # Accept only this same-origin fixture; never a foreign URL.
                 return fixture_target(self.path, 'http://' + host)[0]
 
-            def send(self, body, content_type='text/html; charset=utf-8', cookie=None):
+            def send(self, body, content_type='text/html; charset=utf-8', cookie=None, session_cookie=None):
                 self.send_response(200)
                 self.send_header('Content-Type', content_type)
                 self.send_header('Content-Length', str(len(body)))
@@ -174,6 +188,8 @@ class Fixture:
                 self.send_header('Connection', 'close')
                 if cookie:
                     self.send_header('Set-Cookie', COOKIE + '=' + cookie + '; Path=/; Max-Age=86400; SameSite=Lax')
+                if session_cookie:
+                    self.send_header('Set-Cookie', SESSION_COOKIE + '=' + session_cookie + '; Path=/; SameSite=Lax')
                 self.end_headers()
                 try:
                     self.wfile.write(body)
@@ -224,6 +240,8 @@ class Fixture:
                     pass
                 token = cookies.get(COOKIE)
                 cookie = token.value if token else secrets.token_hex(16)
+                session_token = cookies.get(SESSION_COOKIE)
+                session_cookie = session_token.value if session_token else secrets.token_hex(16)
                 frame = query.get('frame', [''])[0]
                 if frame not in ('', 'same', 'cross1', 'cross2'):
                     self.send_error(404)
@@ -233,7 +251,8 @@ class Fixture:
                     if extended:
                         fixture.extended_started = True
                 body = fixture.document(owner, phase, frame, query.get('family', [''])[0], extended=extended)
-                self.send(body.encode(), cookie=None if token else cookie)
+                self.send(body.encode(), cookie=None if token else cookie,
+                          session_cookie=None if session_token or frame else session_cookie)
 
             def do_POST(self):
                 target = self.own_target()
@@ -311,8 +330,9 @@ class Fixture:
         code = ('const first=' + SNAPSHOT + ';const load=crypto.randomUUID();const family='
                 + (json.dumps(parent) if frame else 'load') + ';const common=' + params + ';'
                 'const cookie=document.cookie.split("; ").find(x=>x.startsWith(' + json.dumps(COOKIE + '=') + '))?.split("=")[1]||"";'
+                'const sessionCookie=document.cookie.split("; ").find(x=>x.startsWith(' + json.dumps(SESSION_COOKIE + '=') + '))?.split("=")[1]||"";'
                 'const report=(kind,snapshot)=>fetch("/receipt",{method:"POST",headers:{"Content-Type":"application/json"},'
-                'body:JSON.stringify({...common,kind,family,snapshot,cookie})});'
+                'body:JSON.stringify({...common,kind,family,snapshot,cookie,...(kind==="window"?{window_session_cookie:sessionCookie}:{})})});'
                 'report(' + json.dumps(kind) + ',first);')
         children = []
         if not frame:
@@ -408,8 +428,7 @@ class Fixture:
             check_snapshot(item.get('snapshot'), zone, offsets)
             if lane:
                 require(item['lane'] == lane, 'Timezone fixture did not traverse the selected real route')
-        require(isinstance(family['window'].get('cookie'), str) and len(family['window']['cookie']) == 32,
-                'Fixture cookie witness missing')
+        cookie_markers(family)
         return family
 
     def close(self):
@@ -494,6 +513,10 @@ def run(args):
             return item['pid'], item['generation']
         def cookie(family):
             return family['window']['cookie']
+        def normal_profile_identities(owner):
+            root = device.data / 'profili' / owner
+            return {path.name for path in root.iterdir() if path.is_dir()
+                    and (path.name == 'Default' or re.fullmatch(r'route-[0-9a-f]{64}', path.name))}
         def observation(owner, phase, zone, since, lane=None, extended=False):
             report['last_known_probe'] = {'owner': owner, 'phase': phase, 'zone': zone}
             family = fixture.witness(owner, phase, zone, EXPECTED.get(zone, original_system['offsets']), since,
@@ -562,6 +585,7 @@ def run(args):
         require(private.get('privatnaya') is True, 'Native command did not create an actual private tab')
         private_receipt = observation(a, 'private', 'Asia/Almaty', floor)
         require(cookie(private_receipt) != cookie(initial), 'Private tab reused normal profile cookies')
+        require(cookie_markers(private_receipt)[1] != cookie_markers(initial)[1], 'Private tab reused the normal session cookie')
         command(a, 'zakryt', id=private['id'])
         command(a, 'vybrat', id=ordinary['id'])
         ordinary = loaded(a, tab_id=ordinary['id'], address=new_url, private=False, absent_ids=(private['id'],))
@@ -580,8 +604,19 @@ def run(args):
         route_receipt = observation(a, 'route', 'Asia/Almaty', floor, 'Socks')
         require(cookie(route_receipt) != cookie(initial), 'Separate route context reused inherited cookies')
         require(any(event.get('authenticated') for event in socks.events), 'Real SOCKS route was never used')
+        route_profiles_before_edit = normal_profile_identities(a)
+        require('Default' in route_profiles_before_edit and len(route_profiles_before_edit) == 2,
+                'Expected two distinct normal profile identities before timezone edit')
         command(a, 'zakryt', id=routed['id']); command(a, 'vybrat', id=1)
         loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False, absent_ids=(routed['id'], private['id']))
+        report['stage'] = 'normal-profile-before-timezone-edit'
+        floor = fixture.count(); command(a, 'obnovit', id=1)
+        loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False,
+               evidence=(floor, 'initial', 'Asia/Almaty'))
+        before_edit = observation(a, 'initial', 'Asia/Almaty', floor)
+        report['cookie_continuity'] = {'before_timezone_edit': cookie_continuity(initial, before_edit)}
+        require(all(report['cookie_continuity']['before_timezone_edit'].values()),
+                'Private close or route operations changed normal persistent/session cookies before timezone edit')
         report['stage'] = 'selected-super-edit'
         parent_before = native_app_identity(device)
         before = lifecycle()
@@ -593,13 +628,41 @@ def run(args):
         loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False,
                evidence=(floor, 'initial', 'Asia/Tokyo'))
         edited_receipt = observation(a, 'initial', 'Asia/Tokyo', floor)
-        require(cookie(edited_receipt) == cookie(initial), 'Timezone edit replaced the normal cookie profile')
+        report['cookie_continuity']['after_timezone_edit'] = cookie_continuity(initial, edited_receipt)
+        require(all(report['cookie_continuity']['after_timezone_edit'].values()),
+                'Timezone edit replaced normal persistent/session cookies')
         after = lifecycle()
         require(identity(after[a])[1] != before_a[1] and identity(after[b]) == before_b,
                 'Timezone edit did not restart only the selected Super')
         parent_after = native_app_identity(device)
         require((parent_after['pid'], parent_after['birth']) == (parent_before['pid'], parent_before['birth']),
                 'Timezone edit restarted the whole application')
+        report['stage'] = 'closed-route-context-after-timezone-edit'
+        before_ids = {item['id'] for item in rows(client, a)['vkladki']}
+        prepare_url = fixture.url(a, 'route-after-edit-prepare')
+        floor = fixture.count(); command(a, 'novaya', adres=prepare_url)
+        extra = loaded(a, address=prepare_url, private=False, new_ids=before_ids)
+        observation(a, 'route-after-edit-prepare', 'Asia/Tokyo', floor)
+        same_route = {'kind': 'connection', 'id': 'timezone-socks'}
+        call(client, 'tab_route_set', id=a, tabId=extra['id'], route=same_route,
+             expectedGeneration=extra.get('route_generation', 0), timeout=remaining())
+        extra_routed = loaded(a, tab_id=extra['id'], address=prepare_url, private=False,
+                              route=same_route, route_generation=extra.get('route_generation', 0) + 1,
+                              replaced_browser=extra['browser_id'])
+        after_route_url = fixture.url(a, 'route-after-edit')
+        floor = fixture.count(); command(a, 'pereyti', id=extra_routed['id'], adres=after_route_url)
+        loaded(a, tab_id=extra_routed['id'], address=after_route_url, private=False,
+               browser_id=extra_routed['browser_id'], route=same_route)
+        restored_route = observation(a, 'route-after-edit', 'Asia/Tokyo', floor, 'Socks')
+        report['cookie_continuity']['route_after_timezone_edit'] = cookie_continuity(route_receipt, restored_route)
+        require(all(report['cookie_continuity']['route_after_timezone_edit'].values()),
+                'Timezone edit replaced persistent/session cookies of the closed normal SOCKS context')
+        require(normal_profile_identities(a) == route_profiles_before_edit,
+                'Returning to the same configured route changed its normal profile identity')
+        report['checks'].append({'both_normal_contexts_persistent_and_session_cookies_preserved': True,
+                                 'same_socks_connection_and_profile_identity_after_timezone_edit': True})
+        command(a, 'zakryt', id=extra_routed['id']); command(a, 'vybrat', id=1)
+        loaded(a, tab_id=1, address=fixture.url(a, 'initial'), private=False, absent_ids=(extra_routed['id'],))
         floor = fixture.count(); activate(b); command(b, 'obnovit', id=1)
         loaded(b, tab_id=1, address=fixture.url(b, 'initial'), private=False, evidence=(floor, 'initial', 'UTC'))
         unchanged = observation(b, 'initial', 'UTC', floor)
@@ -609,13 +672,16 @@ def run(args):
             require(saved[a].get('timezone') == 'Asia/Tokyo' and saved[b].get('timezone') == 'UTC'
                     and saved[system].get('timezone', '') == '', 'Per-Super timezone did not persist independently')
         report['checks'].append({'selected_super_restart_only': True, 'application_identity_preserved': True,
-                                 'normal_cookie_profile_preserved': True, 'neighbor_generation_cookie_unchanged': True})
+                                 'normal_cookie_profile_preserved': True, 'session_cookie_preserved_on_super_restart': True,
+                                 'neighbor_generation_cookie_unchanged': True})
         report['stage'] = 'normal-restart'
         shutdown = {}; close_for_privacy(client, device, shutdown); shutdowns.append(shutdown)
         device.stop_app()
         restart_floor = fixture.count(); client = device.start()
         activate(a, evidence=(restart_floor, 'initial', 'Asia/Tokyo'))
         restored = observation(a, 'initial', 'Asia/Tokyo', restart_floor)
+        # Whole-application session-cookie policy is intentionally unchanged.
+        # Only the existing persistent-cookie criterion applies across app exit.
         require(cookie(restored) == cookie(initial), 'Normal restart lost the selected profile cookies')
         activate(b, evidence=(restart_floor, 'initial', 'UTC'))
         restored_b = observation(b, 'initial', 'UTC', restart_floor)
@@ -707,11 +773,25 @@ def self_test():
             'Unacknowledged route snapshot was accepted')
     require(matching_loaded_tab({'aktivnaya': 2, 'vkladki': [routed]}, **wanted_route) == routed,
             'Acknowledged replacement route/browser was not accepted')
+    marker_family = {'window': {'cookie': 'a' * 32, 'window_session_cookie': 'b' * 32}}
+    require(all(cookie_continuity(marker_family, marker_family).values()), 'Unchanged cookie markers were not recognized')
+    for field in ('cookie', 'window_session_cookie'):
+        altered = {'window': dict(marker_family['window'], **{field: 'c' * 32})}
+        require(not all(cookie_continuity(marker_family, altered).values()), 'A replaced cookie marker was accepted')
+    try:
+        cookie_markers({'window': {'cookie': 'a' * 32}})
+        raise AssertionError('Missing actual session-cookie witness was accepted')
+    except NativeFailure:
+        pass
+    require('window_session_cookie' in fixture.document(OWNERS[0], 'pure')
+            and all('window_session_cookie' not in fixture.worker_document(kind) and SESSION_COOKIE not in fixture.worker_document(kind)
+                    for kind in ('worker', *EXTENDED_KINDS)), 'Session-cookie fixture data escaped the document-only proof')
     return {'self_test': True, 'native_execution': False, 'catalog_version': catalog['version'],
             'checks': ['fixture_zones_in_catalog', 'wrong_zone_offsets_and_boolean_rejected',
                        'owned_iframe_target_trace_and_fail_closed', 'nested_cross_origin_first_inline_construction',
                        'all_worker_kinds_own_first_snapshot_fetch_and_initial_only_extension',
-                       'old_active_private_close_and_route_snapshots_rejected_until_exact_ack']}
+                       'old_active_private_close_and_route_snapshots_rejected_until_exact_ack',
+                       'persistent_and_session_cookie_replacements_or_missing_witness_rejected']}
 
 
 if __name__ == '__main__':
