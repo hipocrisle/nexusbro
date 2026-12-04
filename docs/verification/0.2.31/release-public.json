@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "completed": true,
+  "repository": "hipocrisle/nexusbro",
+  "packages": [
+    {
+      "file": "NexusBro_0.2.31_x64-setup.exe",
+      "bytes": 213928682,
+      "sha256": "aa4bb85621b1a2949a7652dde749d1dffc8670dcfc89764228d609f28ed4e21a",
+      "ed25519_payload_and_comment_verified": true,
+      "public_download_verified": true,
+      "manifest_signature_matches": true
+    },
+    {
+      "file": "NexusBro_0.2.31_amd64.deb",
+      "bytes": 491782148,
+      "sha256": "d08a860f09dd9c5f05a3a58f04532d93b00f61a9badc20cef820d24cc9ed18e2",
+      "ed25519_payload_and_comment_verified": true,
+      "public_download_verified": true,
+      "manifest_signature_matches": true
+    },
+    {
+      "file": "NexusBro-0.2.31-1.x86_64.rpm",
+      "bytes": 491897353,
+      "sha256": "db89fe44696b79e3283a018df9416384818ba9b4daf7535220a1e82929babef1",
+      "ed25519_payload_and_comment_verified": true,
+      "public_download_verified": true,
+      "manifest_signature_matches": true
+    }
+  ],
+  "version": "0.2.31",
+  "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
+  "build_run": 47399832830,
+  "canonical_latest_verified": true,
+  "public_receipt_matches": true,
+  "actual_public_downloads_verified": 3,
+  "latest_endpoint_verified": true,
+  "public_packages_downloaded_and_crypto_verified": true,
+  "published": true,
+  "publication_receipt_matches": true,
+  "public_updater_verified": true
+}

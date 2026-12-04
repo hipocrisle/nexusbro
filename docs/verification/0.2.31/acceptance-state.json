@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.2.31",
-  "published": false,
+  "published": true,
   "machine_acceptance_complete": true,
   "candidate": {
-    "status": "accepted_for_publication",
+    "status": "published_public_updater_crypto_verified",
     "source": "6986acab3f8901a3ea3e780fad4859b393de5a6a",
     "build_run": "47399832830"
   },
@@ -117,5 +117,12 @@
     "run": "47399832830",
     "job": "145278422529",
     "proof": "vpn-recovery-windows.json"
+  },
+  "publication": {
+    "run": "47408332648",
+    "conclusion": "success",
+    "public_updater_verified": true,
+    "public_packages_downloaded_and_crypto_verified": 3,
+    "proof": "release-public.json"
   }
 }

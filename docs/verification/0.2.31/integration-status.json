@@ -18,5 +18,8 @@
   ],
   "linux_job_id": "145278422671",
   "windows_job_id": "145278422529",
-  "producer_conclusion": "success"
+  "producer_conclusion": "success",
+  "published": true,
+  "publisher_run": "47408332648",
+  "public_updater_verified": true
 }
