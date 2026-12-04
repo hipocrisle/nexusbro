@@ -4,9 +4,9 @@
   "published": false,
   "machine_acceptance_complete": false,
   "candidate": {
-    "status": "native_build_and_timezone_acceptance_in_progress",
-    "source": "26eddefb5c4080f5b19b1a8c0e071860b2b338e0",
-    "build_run": "47361063586"
+    "status": "combined_timezone_workers_and_vpn_recovery_acceptance_in_progress",
+    "source": "84118e4188399f69d75a641289a625665ecdc76b",
+    "build_run": "47368971579"
   },
   "release_policy": {
     "mode": "functional",
@@ -18,8 +18,8 @@
       "authorized": true,
       "authorization_type": "owner_instruction",
       "version": "0.2.31",
-      "source": "26eddefb5c4080f5b19b1a8c0e071860b2b338e0",
-      "build_run": "47361063586",
+      "source": "84118e4188399f69d75a641289a625665ecdc76b",
+      "build_run": "47368971579",
       "baseline_version": "0.2.29",
       "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
       "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
@@ -31,7 +31,7 @@
     "status": "not_repeated_for_unchanged_media_functional_candidate"
   },
   "blockers": [
-    "New timezone source/build and native Windows/Linux acceptance required; old 50e6171 is superseded."
+    "New full Windows/Linux native acceptance is pending, including timezone worker first scripts and background VPN recovery."
   ],
   "superseded_candidate": {
     "status": "awaiting_final_windows_acceptance_and_publication_approval",
@@ -41,11 +41,32 @@
   "timezone_acceptance": {
     "complete": false,
     "scope": "Per-Super IANA timezone; before first script, cross-origin frames, workers, restart and independent contexts",
-    "old_binary_evidence_transferable": false
+    "old_binary_evidence_transferable": false,
+    "required_initial_workers": [
+      "dedicated_worker",
+      "shared_worker",
+      "service_worker"
+    ]
   },
   "owner_publication_authorization": {
     "authorized": true,
     "condition": "Publish only combined Soft interface + complete per-Super timezone after machine acceptance",
     "date": "2026-12-04"
+  },
+  "superseded_candidates": [
+    {
+      "status": "awaiting_final_windows_acceptance_and_publication_approval",
+      "source": "50e6171c630ce27407dfc33d00f38a4f43f6c6f2",
+      "build_run": "47338973338"
+    },
+    {
+      "status": "native_build_and_timezone_acceptance_in_progress",
+      "source": "26eddefb5c4080f5b19b1a8c0e071860b2b338e0",
+      "build_run": "47361063586"
+    }
+  ],
+  "vpn_recovery_acceptance": {
+    "complete": false,
+    "scope": "Branded Windows tunnel process + real inactive VLESS tunnel recovery preserves active Super/tab/native window"
   }
 }

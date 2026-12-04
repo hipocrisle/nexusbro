@@ -198,7 +198,7 @@ def validate_public_playback_deferral(state,version,source,build,changed,baselin
     """
     candidates={
         ('0.2.30','2c0dc1bef7e7d1971892d34f1271d75f1b7e8159','47131291280'),
-        ('0.2.31','26eddefb5c4080f5b19b1a8c0e071860b2b338e0','47361063586'),
+        ('0.2.31','84118e4188399f69d75a641289a625665ecdc76b','47368971579'),
     }
     assert (version,source,str(build)) in candidates,'Playback deferral candidate mismatch'
     assert release_gates(state)==('functional',False,False),'Playback deferral cannot waive performance or memory changes'
