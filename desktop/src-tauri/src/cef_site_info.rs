@@ -63,7 +63,8 @@ pub fn snapshot(browser:&Browser,id:u64,request:&str,expected_browser:i32,expect
         value["cert_status"]=json!(cert_status);
         value["cert_error"]=json!(cert_error);
         value["content_status"]=json!(content_status);
-        value["tls_version"]=json!(protocol::tls_name(ssl.sslversion().get_raw()));
+        // cef-rs exposes the C enum as i32 on Windows and u32 on Linux.
+        value["tls_version"]=json!(protocol::tls_name(i64::from(ssl.sslversion().get_raw())));
         value["state"]=json!(if secure&&!cert_error&&content_status==0{"https"}else{"warning"});
         if let Some(cert)=ssl.x509_certificate(){value["certificate"]=certificate(cert);}
     }

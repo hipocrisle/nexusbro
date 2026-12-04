@@ -14,7 +14,7 @@ pub fn unix_ms(chromium_microseconds: i64) -> Option<i64> {
     if chromium_microseconds == 0 { return None; }
     chromium_microseconds.checked_sub(11_644_473_600_000_000).map(|v| v / 1000)
 }
-pub fn tls_name(version: u32) -> &'static str {
+pub fn tls_name(version: i64) -> &'static str {
     match version { 1 => "SSL 2", 2 => "SSL 3", 3 => "TLS 1.0", 4 => "TLS 1.1", 5 => "TLS 1.2", 6 => "TLS 1.3", 7 => "QUIC", _ => "Не определён" }
 }
 #[cfg(test)]
@@ -44,5 +44,6 @@ mod tests {
     #[test] fn unknown_tls_is_never_promoted_to_a_secure_version() {
         assert_eq!(tls_name(6),"TLS 1.3");
         assert_eq!(tls_name(999),"Не определён");
+        assert_eq!(tls_name(-1),"Не определён");
     }
 }
