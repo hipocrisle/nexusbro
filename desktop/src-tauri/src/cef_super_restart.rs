@@ -17,7 +17,40 @@ use std::{
 };
 use zeroize::Zeroizing;
 const DEADLINE: Duration = Duration::from_secs(25);
-wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>}impl LifeSpanHandler{fn on_before_close(&self,_browser:Option<&mut Browser>){self.closed.store(true,Ordering::Release);}}}
+fn owned_carrier_window(
+    identity_matches: bool,
+    nonzero: bool,
+    pid_matches: bool,
+    thread_matches: bool,
+    parent_matches: bool,
+) -> bool {
+    identity_matches && nonzero && pid_matches && thread_matches && parent_matches
+}
+#[cfg(target_os = "windows")]
+wrap_task! {struct CloseCarrier{browser:Browser,identity:i32,parent:u32}impl Task{fn execute(&self){
+ use windows::Win32::{Foundation::HWND,System::Threading::{GetCurrentProcessId,GetCurrentThreadId},UI::WindowsAndMessaging::*};
+ unsafe{
+  let raw=super::handle(&self.browser);let hwnd=HWND(raw as usize as _);let mut pid=0;let thread=GetWindowThreadProcessId(hwnd,Some(&mut pid));
+  let parent_matches=GetParent(hwnd).ok().is_some_and(|p|p.0 as usize as u32==self.parent);
+  if owned_carrier_window(self.browser.identifier()==self.identity,raw!=0,pid==GetCurrentProcessId(),thread==GetCurrentThreadId(),parent_matches){
+   if DestroyWindow(hwnd).is_err(){eprintln!("NEXUSBRO_SUPER_RESTART carrier_child_close_failed");}
+  }else{eprintln!("NEXUSBRO_SUPER_RESTART carrier_child_close_ownership_refused");}
+ }
+}}}
+wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>,parent:u32}impl LifeSpanHandler{
+ fn do_close(&self,browser:Option<&mut Browser>)->i32{
+  #[cfg(target_os="windows")]{
+   // CEF's default sends WM_CLOSE to the top-level ancestor (Tauri). Like
+   // ordinary tab closure, defer destruction of ONLY our owned child HWND
+   // until this callback has returned, preserving OnBeforeClose and ACKs.
+   if let Some(browser)=browser{if post_task(ThreadId::UI,Some(&mut CloseCarrier::new(browser.clone(),browser.identifier(),self.parent)))!=1{eprintln!("NEXUSBRO_SUPER_RESTART carrier_child_close_schedule_failed");}}
+   return 1;
+  }
+  #[cfg(not(target_os="windows"))]{let _=browser;0}
+ }
+ fn on_before_close(&self,_browser:Option<&mut Browser>){self.closed.store(true,Ordering::Release);}
+}}
+
 wrap_request_handler! {struct BlankOnly{}impl RequestHandler{fn on_before_browse(&self,_b:Option<&mut Browser>,_f:Option<&mut Frame>,r:Option<&mut Request>,_u:i32,_redirect:i32)->i32{if r.is_some_and(|r|CefString::from(&r.url()).to_string()=="about:blank"){0}else{1}}}}
 fn carrier_ready(valid_browser: bool, valid_frame: bool, main: bool, url: &str) -> bool {
     valid_browser && valid_frame && main && url == "about:blank"
@@ -28,7 +61,7 @@ wrap_load_handler! {struct CarrierLoaded{loaded:Arc<AtomicBool>}impl LoadHandler
   if let Some(frame)=f{let bound=frame.browser().is_some_and(|b|Some(b.identifier())==browser_id);let url=CefString::from(&frame.url()).to_string();if carrier_ready(bound,frame.is_valid()!=0,frame.is_main()!=0,&url){self.loaded.store(true,Ordering::Release);}}
  }
 }}
-wrap_client! {struct Carrier{closed:Arc<AtomicBool>,loaded:Arc<AtomicBool>}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone()))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}fn load_handler(&self)->Option<LoadHandler>{Some(CarrierLoaded::new(self.loaded.clone()))}}}
+wrap_client! {struct Carrier{closed:Arc<AtomicBool>,loaded:Arc<AtomicBool>,parent:u32}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone(),self.parent))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}fn load_handler(&self)->Option<LoadHandler>{Some(CarrierLoaded::new(self.loaded.clone()))}}}
 wrap_completion_callback! {struct Flushed{done:Arc<AtomicBool>}impl CompletionCallback{fn on_complete(&self){self.done.store(true,Ordering::Release);}}}
 #[derive(Debug, PartialEq, Eq)]
 enum WorkerAck {
@@ -333,7 +366,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
     );
     let browser = browser_host_create_browser_sync(
         Some(&info),
-        Some(&mut Carrier::new(closed.clone(), loaded.clone())),
+        Some(&mut Carrier::new(closed.clone(), loaded.clone(), k.okno)),
         Some(&CefString::from("about:blank")),
         Some(&BrowserSettings::default()),
         None,
@@ -539,6 +572,17 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn carrier_close_cannot_destroy_foreign_parent_process_thread_or_identity() {
+        assert!(owned_carrier_window(true, true, true, true, true));
+        for missing in 0..5 {
+            let mut fields = [true; 5];
+            fields[missing] = false;
+            assert!(!owned_carrier_window(
+                fields[0], fields[1], fields[2], fields[3], fields[4]
+            ));
+        }
+    }
     #[test]
     fn carrier_network_readiness_requires_actual_owned_main_blank_load() {
         assert!(carrier_ready(true, true, true, "about:blank"));
