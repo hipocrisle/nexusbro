@@ -1387,7 +1387,9 @@ def run(args):
         phase = 'cloud-network-error-persists-after-restart'
         a.stop_app()
         ca = a.start()
-        js_wait(ca, '!!document.querySelector(".browser-lock-screen")', 'Restarted app did not require its existing master password')
+        # The fail-closed loading screen precedes the asynchronous vault status.
+        # Wait for the actual enabled unlock input, not its loading container.
+        js_wait(ca, '!!document.querySelector(\'[aria-label="Мастер-пароль для разблокировки браузера"]:not(:disabled)\')', 'Restarted app did not present its existing master password input')
         ca.fill('[aria-label="Мастер-пароль для разблокировки браузера"]', master_a)
         ca.text_button('Разблокировать браузер')
         js_wait(ca, '!document.querySelector(".browser-lock-screen")&&!!document.querySelector(".okno")',
