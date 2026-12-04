@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from security_native import require, wait_for
+from security_native import NativeFailure, require, wait_for
 from client import Client
 from download_fixture_target import fixture_target
 from download_popup_probe import connect_popup, progress as popup_progress, close_panel, page_still_painted
@@ -173,6 +173,9 @@ WAIT_MESSAGES = {
     'Popup theme --fon2 unavailable': 'popup_theme_unavailable',
     'Popup theme --fon2 unparsable': 'popup_theme_unparsable',
     'Owned downloads popup window is not unique': 'popup_window_not_unique',
+    'Owned downloads popup window is not mapped': 'popup_window_not_mapped',
+    'Owned downloads popup search failed': 'popup_window_search_failed',
+    'Owned downloads popup geometry query failed': 'popup_geometry_query_failed',
     'Owned popup geometry invalid': 'popup_geometry_invalid',
     'Known progress mid-range sample unavailable': 'popup_bar_sample_unavailable',
     'Known progress fill is not rasterized': 'popup_bar_fill_not_rasterized',
@@ -232,22 +235,62 @@ def initial_report():
             'windows_explorer_path': 'unclosed_criterion', 'cleanup_completed': False}
 
 
-def popup_window_rect(device, identity):
+def popup_probe_failure(message, facts):
+    error = NativeFailure(message)
+    error.popup_window_probe = dict(facts)
+    raise error
+
+
+def popup_search_match(found, facts):
+    """No match is pending; ambiguous ownership and command errors are failures.
+
+    xdotool search exits 1 with empty output/stderr when no visible match exists.
+    Do not confuse that readiness observation with multiple matching windows.
+    Keep raw IDs and stderr out of the report; cardinality/return code suffice.
+    """
+    ids = found.stdout.split()
+    facts.update(search_returncode=found.returncode, matched_window_count=len(ids),
+                 search_stderr_present=bool(found.stderr.strip()))
+    counts = facts.setdefault('observed_match_counts', [])
+    if len(ids) not in counts:
+        counts.append(len(ids))
+    if len(ids) > 1:
+        popup_probe_failure('Owned downloads popup window is not unique', facts)
+    if found.returncode not in (0, 1) or found.stderr.strip() or \
+            (ids and (found.returncode != 0 or not ids[0].isdecimal())):
+        popup_probe_failure('Owned downloads popup search failed', facts)
+    return ids[0] if ids else None
+
+
+def popup_window_rect(device, identity, allow_unmapped=False, facts=None):
     """Единственное видимое popup-окно нашего PID (xdotool по own PID и
     имени «…меню»); экранные координаты private Xvfb. Чужие окна исключены
     PID-фильтром, неуникальность — отказ."""
+    if facts is None:
+        facts = {}
+    facts['search_attempts'] = facts.get('search_attempts', 0) + 1
     env = {**os.environ, 'DISPLAY': device.display}
     found = subprocess.run(['xdotool', 'search', '--all', '--onlyvisible',
                             '--pid', str(identity['pid']), '--name', 'меню$'],
                            env=env, capture_output=True, text=True, timeout=5)
-    ids = [w for w in found.stdout.split() if w.strip()]
-    require(found.returncode == 0 and len(ids) == 1,
-            'Owned downloads popup window is not unique')
-    geo = subprocess.run(['xdotool', 'getwindowgeometry', '--shell', ids[0]],
+    window = popup_search_match(found, facts)
+    if window is None:
+        if allow_unmapped:
+            return None
+        popup_probe_failure('Owned downloads popup window is not mapped', facts)
+    geo = subprocess.run(['xdotool', 'getwindowgeometry', '--shell', window],
                          env=env, capture_output=True, text=True, timeout=5)
+    facts.update(geometry_returncode=geo.returncode,
+                 geometry_stderr_present=bool(geo.stderr.strip()))
+    if geo.returncode != 0 or geo.stderr.strip():
+        popup_probe_failure('Owned downloads popup geometry query failed', facts)
     values = dict(line.split('=', 1) for line in geo.stdout.split() if '=' in line)
-    rect = tuple(int(values[k]) for k in ('X', 'Y', 'WIDTH', 'HEIGHT'))
-    require(rect[2] > 200 and rect[3] > 100, 'Owned popup geometry invalid')
+    try:
+        rect = tuple(int(values[k]) for k in ('X', 'Y', 'WIDTH', 'HEIGHT'))
+    except (KeyError, ValueError):
+        popup_probe_failure('Owned popup geometry invalid', facts)
+    if rect[2] <= 200 or rect[3] <= 100:
+        popup_probe_failure('Owned popup geometry invalid', facts)
     return rect
 
 
@@ -273,13 +316,21 @@ def popup_raster_header(popup, device, identity, timeout):
     совпадает с темой --fon2 (непрорисованная белая поверхность ~245 при
     тёмной теме ~12-36 не проходит). DOM для этого недостаточен."""
     expected = popup_fon2(popup)
+    facts = {}
     def sample():
-        x, y, w, h = popup_window_rect(device, identity)
+        rect = popup_window_rect(device, identity, allow_unmapped=True, facts=facts)
+        if rect is None:
+            return None
+        x, y, w, h = rect
         k = popup.js('devicePixelRatio||1') or 1
         got = raster_patch(device, x + w // 2, y + round(16 * k))
-        return {'header_rgb': got, 'fon2_rgb': expected} if \
+        return {'header_rgb': got, 'fon2_rgb': expected, 'window_probe': dict(facts)} if \
             max(abs(a - b) for a, b in zip(got, expected)) <= 8 else None
-    return wait_for(sample, 'Popup surface is not painted with its theme', timeout)
+    try:
+        return wait_for(sample, 'Popup surface is not painted with its theme', timeout)
+    except Exception as error:
+        error.popup_window_probe = dict(facts)
+        raise
 
 
 def popup_raster_known_bar(popup, device, identity, name):
@@ -571,6 +622,8 @@ def run(args):
             'native_assertion' if type(error).__name__ in ('NativeFailure', 'AssertionError') else 'downloads_native_unavailable')
         report['failure_type'] = type(error).__name__ if type(error).__name__ in (
             'NativeFailure', 'AssertionError', 'RuntimeError', 'OSError', 'KeyError', 'TypeError') else 'Other'
+        if isinstance(getattr(error, 'popup_window_probe', None), dict):
+            report['popup_window_probe'] = error.popup_window_probe
         # Точное место отказа без locals/source/URL — как в Windows-драйвере.
         import traceback
         report['exception_sites'] = [{'file': Path(frame.filename).name[:100],
@@ -654,12 +707,104 @@ def self_test():
     return {'self_test': True, 'source_only': True, 'native_execution': False}
 
 
+def self_test_popup_window_query():
+    """Pure query/wait regression: no desktop, X server, HTTP or native process."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    done = lambda code=0, stdout='', stderr='': subprocess.CompletedProcess([], code, stdout, stderr)
+    device = SimpleNamespace(display=':unused')
+    identity = {'pid': 12345}
+    geometry = done(stdout='X=30\nY=40\nWIDTH=420\nHEIGHT=250\n')
+    checks = []
+    for code in (0, 1):
+        facts = {}
+        with patch.object(subprocess, 'run', return_value=done(code)) as query:
+            assert popup_window_rect(device, identity, allow_unmapped=True, facts=facts) is None
+            query.assert_called_once()
+        assert facts['matched_window_count'] == 0 and facts['search_returncode'] == code
+    checks.append('zero_matches_pending_without_geometry_query')
+    for result, reason, count in (
+        (done(0, '101\n102\n'), 'Owned downloads popup window is not unique', 2),
+        (done(2, '', 'Cannot open display'), 'Owned downloads popup search failed', 0),
+        (done(1, '', 'X error'), 'Owned downloads popup search failed', 0),
+        (done(1, '101'), 'Owned downloads popup search failed', 1),
+        (done(0, 'not-a-window'), 'Owned downloads popup search failed', 1),
+    ):
+        with patch.object(subprocess, 'run', return_value=result) as query:
+            try:
+                popup_window_rect(device, identity, allow_unmapped=True)
+                raise AssertionError('Invalid discovery was accepted')
+            except NativeFailure as error:
+                assert str(error) == reason
+                assert error.popup_window_probe['matched_window_count'] == count
+            query.assert_called_once()  # No wait/retry or selection among ambiguous matches.
+    checks.append('multiple_matches_and_command_errors_fail_immediately')
+    with patch.object(subprocess, 'run', return_value=done(1)):
+        try:
+            popup_window_rect(device, identity)
+            raise AssertionError('A post-readiness probe accepted an absent window')
+        except NativeFailure as error:
+            assert str(error) == 'Owned downloads popup window is not mapped'
+    checks.append('post_readiness_geometry_probe_remains_strict')
+    for bad_geometry in (done(1, '', 'No such window'), done(stdout='X=1\n'),
+                         done(stdout='X=1\nY=2\nWIDTH=200\nHEIGHT=100')):
+        with patch.object(subprocess, 'run', side_effect=[done(stdout='101'), bad_geometry]):
+            try:
+                popup_window_rect(device, identity, allow_unmapped=True)
+                raise AssertionError('Invalid geometry was accepted')
+            except NativeFailure:
+                pass
+    checks.append('geometry_errors_and_minimum_dimensions_remain_failures')
+    popup = SimpleNamespace(js=lambda code: 'rgb(26,27,30)' if '--fon2' in code else 1)
+    def bounded_two_samples(sample, message, timeout):
+        assert timeout == 6
+        assert sample() is None
+        result = sample()
+        require(result, message)
+        return result
+    with patch.object(subprocess, 'run', side_effect=[done(1), done(stdout='101'), geometry]) as query, \
+            patch.object(sys.modules[__name__], 'raster_patch', return_value=[26, 27, 30]), \
+            patch.object(sys.modules[__name__], 'wait_for', side_effect=bounded_two_samples):
+        result = popup_raster_header(popup, device, identity, 6)
+        assert result['window_probe']['observed_match_counts'] == [0, 1]
+        assert result['window_probe']['search_attempts'] == 2
+        assert query.call_args_list[0].args[0] == [
+            'xdotool', 'search', '--all', '--onlyvisible', '--pid', '12345', '--name', 'меню$']
+    checks.append('bounded_header_wait_accepts_later_unique_owned_mapping_then_checks_raster')
+    with patch.object(subprocess, 'run', side_effect=[done(1), done(1)]), \
+            patch.object(sys.modules[__name__], 'raster_patch') as raster, \
+            patch.object(sys.modules[__name__], 'wait_for', side_effect=bounded_two_samples):
+        try:
+            popup_raster_header(popup, device, identity, 6)
+            raise AssertionError('An absent popup escaped the bounded wait')
+        except NativeFailure as error:
+            assert str(error) == 'Popup surface is not painted with its theme'
+            assert error.popup_window_probe['matched_window_count'] == 0
+            assert error.popup_window_probe['search_attempts'] == 2
+        raster.assert_not_called()
+    with patch.object(subprocess, 'run', side_effect=[done(stdout='101'), geometry] * 2), \
+            patch.object(sys.modules[__name__], 'raster_patch', return_value=[245, 245, 245]), \
+            patch.object(sys.modules[__name__], 'wait_for', side_effect=bounded_two_samples):
+        try:
+            popup_raster_header(popup, device, identity, 6)
+            raise AssertionError('An unpainted light surface passed the dark theme probe')
+        except NativeFailure as error:
+            assert str(error) == 'Popup surface is not painted with its theme'
+            assert error.popup_window_probe['matched_window_count'] == 1
+    checks.append('bounded_absence_and_wrong_raster_remain_failures_with_probe_facts')
+    return {'self_test_popup_window_query': True, 'source_only': True,
+            'native_execution': False, 'checks': checks}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('exe', 'cef', 'out'):
         parser.add_argument('--' + key)
     parser.add_argument('--self-test', action='store_true')
+    parser.add_argument('--self-test-popup-window-query', action='store_true')
     args = parser.parse_args()
+    if args.self_test_popup_window_query:
+        print(json.dumps(self_test_popup_window_query())); raise SystemExit(0)
     if args.self_test:
         print(json.dumps(self_test())); raise SystemExit(0)
     if not all(getattr(args, key) for key in ('exe', 'cef', 'out')):
