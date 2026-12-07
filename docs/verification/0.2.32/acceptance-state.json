@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.2.32",
-  "published": false,
+  "published": true,
   "machine_acceptance_complete": true,
   "candidate": {
-    "status": "accepted_for_publication",
+    "status": "published_public_updater_crypto_verified",
     "source": "e4d8b23367962dec4900b110dd14fe86222bdff9",
     "build_run": "47780036360"
   },
@@ -75,5 +75,12 @@
   "observer_reentrancy": {
     "windows_collected_native_logs": "no ObserverListReentrancyPolicy errors",
     "run": "47785322266"
+  },
+  "publication": {
+    "run": "47788427412",
+    "conclusion": "success",
+    "public_updater_verified": true,
+    "crypto_verified_packages": 3,
+    "proof": "release-public.json"
   }
 }

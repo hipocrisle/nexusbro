@@ -16,5 +16,8 @@
     "Whole-Super unspecified-session sleep/wake case proved on Linux; Windows route-restart case proved separately"
   ],
   "windows_runtime_job": "146514020989",
-  "machine_acceptance_complete": true
+  "machine_acceptance_complete": true,
+  "published": true,
+  "publisher_run": "47788427412",
+  "public_updater_verified": true
 }

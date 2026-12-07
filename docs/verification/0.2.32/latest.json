@@ -1,0 +1,23 @@
+{
+  "version": "0.2.32",
+  "notes": "NexusBro 0.2.32",
+  "pub_date": "2026-12-07T09:18:16.874017+00:00",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVNFdktCWHQ0MjNIRFovZDVRSUlSVmR1TmR5WjBqZHpSNGdPcldhdXV3WFFIRmQwN1RMQlU2WkhQeFgzbTJWQVNoQzlhMjNZMjZ1MGoybFNqYUM1cTFiLzFua0FLVXdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjMzMzk1CWZpbGU6TmV4dXNCcm9fMC4yLjMyX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjIuMzIKOU5ZakRqa1hQTVRaU0ZsU2JkdDRqdW9FemNYd0tNVHdyL0pqUFY0eWRMSDVvdHlSL0FtZG1GbnBjMG8zcW9GNXBvODZGcWVVcyt2SDZqbWprcy82QWc9PQo=",
+      "url": "https://github.com/hipocrisle/nexusbro/releases/download/v0.2.32/NexusBro_0.2.32_x64-setup.exe"
+    },
+    "linux-x86_64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVNFdktCWHQ0Mi94dnRIQjRWYm1Wd1hnZ2p1TkZxOTBPWVBrckgyd2REVllqK24wMWhGUGNrczU1bkM4RXBoTHJLVnQrVGNRQzI1eVNWMEZ1a3UvRE4wdnZpMEV3NHdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjMyNzE3CWZpbGU6TmV4dXNCcm9fMC4yLjMyX2FtZDY0LmRlYgl2ZXJzaW9uOjAuMi4zMgpCMVdSS2wydFNkVUpNbkcyY3B6c2lPNGM3VnA2S0owS3VZcGRmbHhJWGxQdmVOWTFJV0tOeTEyb0p4VVBacDNZOS9yRVRGMllKSnVjNjFNOUJhSnBDZz09Cg==",
+      "url": "https://github.com/hipocrisle/nexusbro/releases/download/v0.2.32/NexusBro_0.2.32_amd64.deb"
+    },
+    "linux-x86_64-rpm": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVNFdktCWHQ0MjdtSklKemEwWmFKUVFsUEFBTTdvMWZsSjdMQk5kWWd3Zm5seXlyWGFpa05JUzJ4YXdJbnhWQnphRllrbXZZUmdrWk1zZ3Ara0hoQ29TNXJHUW1FTWdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjMyNzE4CWZpbGU6TmV4dXNCcm8tMC4yLjMyLTEueDg2XzY0LnJwbQl2ZXJzaW9uOjAuMi4zMgpCdjM4YjBLb1NzUG1EaFI5Q1EreU1tNEZkNVllcWN4dEs1THlCZVJEZVk3ZGV3b0lWYUVLN0Y3TzA0RWFVWU1PTHBVLzlYM2RWMzJmVGpnLzQrQmpBdz09Cg==",
+      "url": "https://github.com/hipocrisle/nexusbro/releases/download/v0.2.32/NexusBro-0.2.32-1.x86_64.rpm"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVNFdktCWHQ0Mi94dnRIQjRWYm1Wd1hnZ2p1TkZxOTBPWVBrckgyd2REVllqK24wMWhGUGNrczU1bkM4RXBoTHJLVnQrVGNRQzI1eVNWMEZ1a3UvRE4wdnZpMEV3NHdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjMyNzE3CWZpbGU6TmV4dXNCcm9fMC4yLjMyX2FtZDY0LmRlYgl2ZXJzaW9uOjAuMi4zMgpCMVdSS2wydFNkVUpNbkcyY3B6c2lPNGM3VnA2S0owS3VZcGRmbHhJWGxQdmVOWTFJV0tOeTEyb0p4VVBacDNZOS9yRVRGMllKSnVjNjFNOUJhSnBDZz09Cg==",
+      "url": "https://github.com/hipocrisle/nexusbro/releases/download/v0.2.32/NexusBro_0.2.32_amd64.deb"
+    }
+  }
+}
