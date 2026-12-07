@@ -233,7 +233,7 @@ class OwnerScopedPlaybackDeferral(unittest.TestCase):
  def test_soft_ui_candidate_requires_its_own_approval_and_never_claims_playback(self):
   import copy
   state=copy.deepcopy(self.state)
-  candidate=('0.2.31','6986acab3f8901a3ea3e780fad4859b393de5a6a','47399832830')
+  candidate=('0.2.32','e4d8b23367962dec4900b110dd14fe86222bdff9','47780036360')
   approval=state['release_policy']['public_playback_deferral']
   approval.update(version=candidate[0],source=candidate[1],build_run=candidate[2],authorized=False)
   with self.assertRaisesRegex(AssertionError,'Owner playback deferral missing'):

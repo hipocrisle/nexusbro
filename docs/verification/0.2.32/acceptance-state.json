@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "version": "0.2.32",
+  "published": false,
+  "machine_acceptance_complete": false,
+  "candidate": {
+    "status": "native_build_and_recovery_acceptance_pending",
+    "source": "e4d8b23367962dec4900b110dd14fe86222bdff9",
+    "build_run": "47780036360"
+  },
+  "release_policy": {
+    "mode": "functional",
+    "performance_claim": false,
+    "memory_process_changed": false,
+    "playback_path": "default_compatible_same_height",
+    "reason": "Functional route-edit recovery hotfix. Hibernation admission criteria, media inputs and resource claims are unchanged; actual native failure recovery, conservative SameSite and normal/private cookie acceptance are mandatory.",
+    "public_playback_deferral": {
+      "authorized": true,
+      "authorization_type": "owner_instruction",
+      "version": "0.2.32",
+      "source": "e4d8b23367962dec4900b110dd14fe86222bdff9",
+      "build_run": "47780036360",
+      "baseline_version": "0.2.29",
+      "baseline_source": "cb06cf3193c8f9f60e702169c4869a1036e630de",
+      "reason": "Owner instructed not to repeat public YouTube for unchanged media, and now authorizes combined UI + complete timezone publication after machine acceptance. Current binary public playback is not claimed."
+    }
+  },
+  "public_youtube": {
+    "playback_accepted": false,
+    "status": "not_repeated_for_unchanged_media_functional_hotfix"
+  },
+  "blockers": [
+    "Windows and Linux native acceptance pending"
+  ],
+  "owner_publication_authorization": {
+    "authorized": true,
+    "condition": "Repair urgent route-edit regression and deliver verified auto-update",
+    "date": "2026-12-07"
+  },
+  "cookie_policy": "Recreated session cookies without original SameSite use explicit Lax; capture retains the original attribute omission, readback requires the stricter Lax. Persistent cookies are not recreated. Unsupported data is never silently discarded."
+}
