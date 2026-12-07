@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "app_source": "e4d8b23367962dec4900b110dd14fe86222bdff9",
+  "producer_run": "47780036360",
+  "producer_conclusion": "cancelled_after_valid_packages_and_critical_native_gates",
+  "producer_is_not_native_acceptance": true,
+  "linux_runtime_run": "47785048474",
+  "linux_runtime_conclusion": "success",
+  "linux_runtime_job": "146513075891",
+  "windows_runtime_run": "47785322266",
+  "windows_runtime_conclusion": "success",
+  "full_native_acceptance_required": true,
+  "same_site_policy": "Original session cookies lacking SameSite are recreated with explicit Lax; native readback requires Lax. Persistent cookies not recreated.",
+  "limits": [
+    "No new public YouTube playback or performance claim",
+    "Whole-Super unspecified-session sleep/wake case proved on Linux; Windows route-restart case proved separately"
+  ],
+  "windows_runtime_job": "146514020989",
+  "machine_acceptance_complete": true
+}
