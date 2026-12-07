@@ -11,6 +11,7 @@ use std::{
 struct State {
     request: Option<Request>,
     conflict: bool,
+    global: bool,
     drained: bool,
     flush: Option<Arc<AtomicU8>>,
 }
@@ -28,6 +29,29 @@ impl State {
             }
         }
     }
+    fn accept_global(&mut self, request: &Request) -> bool {
+        if self.global {
+            if !self.accept(request) {
+                return false;
+            }
+        } else {
+            *self = Self::default();
+            self.request = Some(request.clone());
+        }
+        self.global = true;
+        true
+    }
+    fn abort_matching(&mut self, request: &Request) -> bool {
+        if self.global
+            || self.request.as_ref() != Some(request)
+            || self.drained
+            || self.flush.is_some()
+        {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
 }
 thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
 fn generation() -> Option<u64> {
@@ -44,6 +68,19 @@ pub fn begin(request: &Request) -> bool {
         return false;
     }
     STATE.with(|slot| slot.borrow_mut().accept(request))
+}
+/// Explicit user quit supersedes a reversible single-Super restart.
+pub fn begin_global(request: &Request) -> bool {
+    if !request.valid() || generation() != Some(request.engine) {
+        return false;
+    }
+    STATE.with(|slot| slot.borrow_mut().accept_global(request))
+}
+pub fn is_global() -> bool {
+    STATE.with(|s| s.borrow().global)
+}
+pub fn abort_matching(request: &Request) -> bool {
+    STATE.with(|s| s.borrow_mut().abort_matching(request))
 }
 pub fn active() -> bool {
     STATE.with(|s| s.borrow().request.is_some())
@@ -119,6 +156,36 @@ mod tests {
         assert!(!state.accept(&request("cd")));
         assert!(state.conflict);
         assert_eq!(state.request.as_ref().unwrap().nonce, a.nonce);
+    }
+    #[test]
+    fn abort_only_matching_reversible_local_restart() {
+        let a = request("ab");
+        let mut state = State::default();
+        state.accept(&a);
+        assert!(!state.abort_matching(&request("cd")));
+        assert!(state.abort_matching(&a));
+        assert!(state.request.is_none());
+        state.accept(&a);
+        state.global = true;
+        assert!(!state.abort_matching(&a));
+        state.global = false;
+        state.drained = true;
+        assert!(!state.abort_matching(&a));
+        state.drained = false;
+        state.flush = Some(Arc::new(AtomicU8::new(0)));
+        assert!(!state.abort_matching(&a));
+    }
+    #[test]
+    fn explicit_quit_replaces_local_nonce_and_cannot_be_aborted() {
+        let mut state = State::default();
+        let a = request("ab");
+        let b = request("cd");
+        state.accept(&a);
+        assert!(state.accept_global(&b));
+        assert_eq!(state.request.as_ref(), Some(&b));
+        assert!(!state.abort_matching(&b));
+        assert!(state.accept_global(&b));
+        assert!(!state.accept_global(&a));
     }
     #[test]
     fn no_clean_request_before_drain_and_successful_flush() {

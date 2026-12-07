@@ -120,6 +120,15 @@ pub(crate) fn cancel_unsent(id: &str, engine: u64) -> bool {
         false
     }
 }
+/// Only an exact authenticated child receipt after live-page recovery can
+/// release the settings busy gate; custody-bearing transactions stay pinned.
+pub(crate) fn finish_aborted(id: &str, engine: u64) -> bool {
+    let Ok(mut state)=registry().lock() else{return false;};
+    let key=(id.into(),engine);
+    if state.entries.get(&key).is_some_and(|e|e.failure==Some("restart_cookie_export_aborted")&&e.snapshot.is_none()&&!e.acked&&e.restoring_generation.is_none()) {
+        state.entries.remove(&key);true
+    }else{false}
+}
 pub(crate) fn request(id: &str, engine: u64) -> Option<Request> {
     registry()
         .lock()
@@ -317,7 +326,9 @@ pub(crate) fn receive(
             if let Ok(mut state) = registry().lock() {
                 if let Some(entry) = state.entries.get_mut(&(id.into(), engine)) {
                     if request.as_ref() == Some(&entry.request) {
-                        entry.failure = Some("restart_cookie_export_refused");
+                        let aborted = data.get("reason").and_then(|v|v.as_str())==Some("cookie_capture_aborted")
+                            && entry.snapshot.is_none() && !entry.acked && entry.restoring_generation.is_none();
+                        entry.failure = Some(if aborted {"restart_cookie_export_aborted"} else {"restart_cookie_export_refused"});
                     }
                 }
             }
@@ -640,4 +651,17 @@ mod tests {
         assert!(finish(id, engine));
         assert!(request(id, engine).is_none());
     }
+    #[test]
+    fn live_recovery_receipt_releases_only_pre_custody_transaction() {
+        let id="settings-abort-recovery";let engine=88001;
+        begin(id,engine).unwrap();
+        assert!(!finish_aborted(id,engine));
+        {let mut r=registry().lock().unwrap();r.entries.get_mut(&(id.into(),engine)).unwrap().failure=Some("restart_cookie_export_aborted");}
+        assert!(finish_aborted(id,engine));assert!(request(id,engine).is_none());
+        begin(id,engine).unwrap();
+        {let mut r=registry().lock().unwrap();let e=r.entries.get_mut(&(id.into(),engine)).unwrap();e.failure=Some("restart_cookie_export_aborted");e.acked=true;}
+        assert!(!finish_aborted(id,engine));
+        registry().lock().unwrap().entries.remove(&(id.into(),engine));
+    }
+
 }

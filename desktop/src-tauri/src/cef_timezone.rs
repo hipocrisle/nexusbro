@@ -26,7 +26,7 @@ fn fail_closed(browser:&Browser,state:&TargetState,reason:&str){
  // ordinary browser, not its profile, other tabs/Supers or the native system.
  if browser.is_valid()!=0{browser.stop_load();if let Some(host)=browser.host(){host.close_browser(1);}}
 }
-fn send(browser:&Browser,timezone:&str,command:Command)->bool{
+fn send_now(browser:&Browser,timezone:&str,command:&Command)->bool{
  let(method,params)=match command.step{
   Step::Timezone=>("Emulation.setTimezoneOverride",json!({"timezoneId":timezone})),
   Step::Attach|Step::WorkerAttach=>("Target.setAutoAttach",auto_attach_params()),
@@ -38,6 +38,47 @@ fn send(browser:&Browser,timezone:&str,command:Command)->bool{
  eprintln!("NEXUSBRO_TIMEZONE stage=target_command browser={} command={}",browser.identifier(),command.step.name());
  host.send_dev_tools_message(Some(message.as_bytes()))!=0
 }
+fn command_base(command: &Command) -> Option<i32> {
+    match command.step {
+        Step::Timezone => Some(command.message),
+        Step::Attach | Step::WorkerAttach => command.message.checked_sub(1),
+        Step::Resume | Step::WorkerResume => command.message.checked_sub(2),
+        Step::WaitCreator | Step::Live => None,
+    }
+    .filter(|base| *base > 0)
+}
+fn command_admitted(state:&Targets,command:&Command)->bool{
+ command_base(command).is_some_and(|base|state.pending(&command.session,base))
+}
+wrap_task! {
+ struct TargetCommand{browser:Browser,identity:i32,timezone:String,state:TargetState,command:Command}
+ impl Task{fn execute(&self){
+  if self.browser.is_valid()==0||self.browser.identifier()!=self.identity{return;}
+  let Some(_base)=command_base(&self.command)else{fail_closed(&self.browser,&self.state,"target_command_binding");return;};
+  // Invalidate queued commands on failure/detach or session-ID reuse. In
+  // particular, a stale queued Resume must never release an unsupported target.
+  let current=self.state.lock().map(|state|command_admitted(&state,&self.command)).unwrap_or(false);
+  if !current{return;}
+  if !send_now(&self.browser,&self.timezone,&self.command){fail_closed(&self.browser,&self.state,"target_command_rejected");}
+ }}
+}
+fn send(browser: &Browser, timezone: &str, state: &TargetState, command: Command) -> bool {
+    if browser.is_valid() == 0 || command_base(&command).is_none() {
+        return false;
+    }
+    // This helper serves both observer paths and root_ready(). Queueing all of
+    // them preserves one FIFO boundary without changing state/ACK correlation.
+    post_task(
+        ThreadId::UI,
+        Some(&mut TargetCommand::new(
+            browser.clone(),
+            browser.identifier(),
+            timezone.into(),
+            state.clone(),
+            command,
+        )),
+    ) == 1
+}
 /// Called after the root timezone and bootstrap method ACKs, before real URL
 /// navigation. Workers never receive a speculative Emulation command: their
 /// renderer inherits the confirmed creator zone, then this guard releases JS.
@@ -45,7 +86,7 @@ pub fn root_ready(browser:&Browser,timezone:&str,state:&TargetState)->bool{
  if timezone.is_empty(){return true;}
  let prepared=state.lock().map(|mut s|s.approve_root()).map_err(|_|());
  let commands=match prepared{Ok(commands)=>commands,Err(())=>{fail_closed(browser,state,"target_state_unavailable");return false;}};
- for command in commands{if !send(browser,timezone,command){fail_closed(browser,state,"target_command_rejected");return false;}}
+ for command in commands{if !send(browser,timezone,state,command){fail_closed(browser,state,"target_command_rejected");return false;}}
  state.lock().map(|s|!s.failed()).unwrap_or(false)
 }
 wrap_task!{
@@ -81,7 +122,7 @@ pub fn observe(browser:&Browser,timezone:&str,state:&TargetState,message:&[u8]){
   let Some(session)=params["sessionId"].as_str()else{fail_closed(browser,state,"missing_target_session");return;};
   let Some(base)=crate::cdp::reserve(3)else{fail_closed(browser,state,"target_message_capacity");return;};
   let action=state.lock().map_err(|_|"target_state_unavailable").and_then(|mut s|if kind=="iframe"{s.attached(parent,session,params["waitingForDebugger"]==true,base)}else if kind=="worklet"{s.leaf_worker(parent,session,params["waitingForDebugger"]==true,base)}else{s.worker(parent,session,params["waitingForDebugger"]==true,base)});
-  match action{Ok(Some(command))=>{if !send(browser,timezone,command){fail_closed(browser,state,"target_command_rejected");return;}},Ok(None)=>{},Err(reason)=>{fail_closed(browser,state,reason);return;}}
+  match action{Ok(Some(command))=>{if !send(browser,timezone,state,command){fail_closed(browser,state,"target_command_rejected");return;}},Ok(None)=>{},Err(reason)=>{fail_closed(browser,state,reason);return;}}
   // Also bound workers waiting for a creator ACK; never leave an orphan paused.
   if state.lock().map(|s|s.pending(session,base)).unwrap_or(false){
    if post_delayed_task(ThreadId::UI,Some(&mut TargetDeadline::new(browser.clone(),state.clone(),session.into(),base)),8000)!=1{fail_closed(browser,state,"target_timer_rejected");}
@@ -91,8 +132,33 @@ pub fn observe(browser:&Browser,timezone:&str,state:&TargetState,message:&[u8]){
  }else if let(Some(session),Some(message))=(parent,value["id"].as_i64().and_then(|id|i32::try_from(id).ok())){
   let success=value.get("error").is_none()&&value.get("result").is_some();
   let action=state.lock().map_err(|_|"target_state_unavailable").and_then(|mut s|s.result(session,message,success));
-  match action{Ok(Some(command))=>{if !send(browser,timezone,command){fail_closed(browser,state,"target_command_rejected");return;}},Ok(None)=>{},Err(reason)=>{fail_closed(browser,state,reason);return;}}
+  match action{Ok(Some(command))=>{if !send(browser,timezone,state,command){fail_closed(browser,state,"target_command_rejected");return;}},Ok(None)=>{},Err(reason)=>{fail_closed(browser,state,reason);return;}}
   let ready=state.lock().map(|mut s|s.ready_workers()).unwrap_or_default();
-  for command in ready{if !send(browser,timezone,command){fail_closed(browser,state,"target_command_rejected");return;}}
+  for command in ready{if !send(browser,timezone,state,command){fail_closed(browser,state,"target_command_rejected");return;}}
+ }
+}
+
+#[cfg(test)]
+mod deferred_target_tests {
+ use super::*;
+ #[test]
+ fn queued_commands_are_invalidated_by_failure_detach_and_session_reuse(){
+  let mut state=Targets::default();
+  let first=state.attached(None,"owned",true,100).unwrap().unwrap();
+  assert!(command_admitted(&state,&first));
+  state.detached(None,"owned");
+  assert!(!command_admitted(&state,&first));
+  let next=state.attached(None,"owned",true,200).unwrap().unwrap();
+  assert!(!command_admitted(&state,&first));
+  assert!(command_admitted(&state,&next));
+  state.fail();
+  assert!(!command_admitted(&state,&next));
+ }
+ #[test]
+ fn each_deferred_step_retains_its_original_correlation_base(){
+  for(step,offset)in[(Step::Timezone,0),(Step::Attach,1),(Step::WorkerAttach,1),(Step::Resume,2),(Step::WorkerResume,2)]{
+   assert_eq!(command_base(&Command{session:"owned".into(),message:100+offset,step}),Some(100));
+  }
+  assert!(command_base(&Command{session:"owned".into(),message:1,step:Step::WorkerResume}).is_none());
  }
 }

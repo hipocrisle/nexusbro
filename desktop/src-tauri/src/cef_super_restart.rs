@@ -90,6 +90,14 @@ fn worker_ack(stage: u8, message: i32, enable: i32, success: bool, bound: bool) 
         WorkerAck::Fail
     }
 }
+// 0: enable pending; 4: enable acknowledged, waiting for a regular UI tick;
+// 3: stop pending; 1: complete; 2: failed. No callback sends another CDP call.
+fn record_enable_ack(state: &std::sync::atomic::AtomicU8) -> bool {
+    state.compare_exchange(0, 4, Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
+fn claim_worker_stop(state: &std::sync::atomic::AtomicU8) -> bool {
+    state.compare_exchange(4, 3, Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
 wrap_dev_tools_message_observer! {
  struct WorkerStopped{browser:i32,enable:i32,done:Arc<std::sync::atomic::AtomicU8>}
  impl DevToolsMessageObserver{
@@ -100,9 +108,10 @@ wrap_dev_tools_message_observer! {
     WorkerAck::Ignore=>{},
     WorkerAck::Fail=>{self.done.store(2,Ordering::Release);eprintln!("NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine={} stage={} success=false",generation().unwrap_or(0),if id==self.enable{"enable"}else{"stop"});},
     WorkerAck::SendStop=>{
-     if self.done.compare_exchange(0,3,Ordering::AcqRel,Ordering::Acquire).is_err(){return;}
+     // Chromium is still iterating its DevTools observer list here. Record
+     // the ACK only; sending the next CDP command here re-enters that list.
+     if !record_enable_ack(&self.done){return;}
      eprintln!("NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine={} stage=enable success=true",generation().unwrap_or(0));
-     if !b.as_deref().is_some_and(|browser|crate::cdp::send(browser,self.enable+1,"ServiceWorker.stopAllWorkers",serde_json::json!({}))){self.done.store(2,Ordering::Release);}
     },
     WorkerAck::Complete=>{self.done.store(1,Ordering::Release);eprintln!("NEXUSBRO_SUPER_RESTART phase=service_worker_ack engine={} stage=stop success=true",generation().unwrap_or(0));}
    }
@@ -113,6 +122,8 @@ wrap_dev_tools_message_observer! {
 struct StopWorkers {
     _registration: Registration,
     done: Arc<std::sync::atomic::AtomicU8>,
+    browser: i32,
+    enable: i32,
 }
 impl StopWorkers {
     fn start(browser: &Browser) -> anyhow::Result<Self> {
@@ -140,9 +151,45 @@ impl StopWorkers {
         Ok(Self {
             _registration: registration,
             done,
+            browser: browser.identifier(),
+            enable: message,
         })
     }
+    /// Call from the ordinary UI maintenance tick, after CDP observers return.
+    fn poll(&self, browser: &Browser) -> anyhow::Result<bool> {
+        anyhow::ensure!(browser.is_valid() != 0 && browser.identifier() == self.browser, "restart worker carrier changed");
+        if claim_worker_stop(&self.done) {
+            if !crate::cdp::send(browser, self.enable + 1, "ServiceWorker.stopAllWorkers", serde_json::json!({})) {
+                self.done.store(2, Ordering::Release);
+                anyhow::bail!("restart worker stop refused");
+            }
+        }
+        match self.done.load(Ordering::Acquire) {
+            0 | 3 | 4 => Ok(false),
+            1 => Ok(true),
+            _ => anyhow::bail!("restart worker stop failed"),
+        }
+    }
 }
+#[cfg(test)]
+mod worker_scheduling_tests {
+    use super::*;
+    #[test]
+    fn enable_callback_only_records_readiness_and_poll_claims_stop_once() {
+        let state = std::sync::atomic::AtomicU8::new(0);
+        assert!(!claim_worker_stop(&state));
+        assert!(record_enable_ack(&state));
+        assert_eq!(state.load(Ordering::Acquire), 4);
+        assert!(!record_enable_ack(&state));
+        // Stop cannot be acknowledged until the regular poll sends it.
+        assert_eq!(worker_ack(4, 101, 100, true, true), WorkerAck::Fail);
+        assert!(claim_worker_stop(&state));
+        assert_eq!(state.load(Ordering::Acquire), 3);
+        assert!(!claim_worker_stop(&state));
+        assert_eq!(worker_ack(3, 101, 100, true, true), WorkerAck::Complete);
+    }
+}
+
 
 // A SharedWorker with extendedLifetime may outlive its last page for minutes.
 // This CEF child is one Super; target enumeration is local to this process.
@@ -299,6 +346,7 @@ struct Anchor {
     closed: Arc<AtomicBool>,
     loaded: Arc<AtomicBool>,
     pending: Option<Pending>,
+    preflight_done: bool,
     snapshot: Option<ContextSnapshot>,
     flushed: Arc<AtomicBool>,
     workers: Option<StopWorkers>,
@@ -324,6 +372,8 @@ struct State {
     snapshot_wire: Option<Zeroizing<String>>,
     shared: SharedDrain,
     loaded_logged: bool,
+    admitted: bool,
+    global: bool,
     last_phase: &'static str,
     last_ordinal: usize,
 }
@@ -381,6 +431,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
         closed,
         loaded,
         pending: None,
+        preflight_done: false,
         snapshot: None,
         flushed: Arc::new(AtomicBool::new(false)),
         workers: None,
@@ -396,7 +447,7 @@ pub fn begin(k: &Konteyner, prepare: &Prepare) -> bool {
     }
     STATE.with(|slot|{let mut s=slot.borrow_mut();if let Some(old)=&s.prepare{if old.request!=prepare.request{return false;}if s.failed{s.shared=SharedDrain::default();for a in &mut s.anchors{if a.snapshot.is_none(){a.pending=None;a.workers=None;}else if !a.flushed.load(Ordering::Acquire){if let Some(m)=a.context.cookie_manager(None){let _=m.flush_store(Some(&mut Flushed::new(a.flushed.clone())));}}}}s.failed=false;s.started=Some(Instant::now());if let Some(wire)=&s.snapshot_wire{println!("NB-UI {}",wire.as_str());let _=std::io::stdout().flush();}return true;}
  let result=(||->anyhow::Result<Vec<Anchor>>{let contexts=k.routes.borrow().restart_contexts()?;anyhow::ensure!(contexts.len()<=wire::MAX_CONTEXTS,"restart contexts bound");contexts.into_iter().map(|(key,c)|anchor(k,key,c)).collect()})();
- match result{Ok(anchors)=>{eprintln!("NEXUSBRO_SUPER_RESTART phase=carriers_ready engine={} normal_contexts={}",prepare.request.engine,anchors.len());s.prepare=Some(prepare.clone());s.anchors=anchors;s.started=Some(Instant::now());true},Err(_)=>{let _=emit(serde_json::json!({"tip":"super-restart-refused","request":prepare.request,"reason":"cookie_carrier_unavailable"}));false}}
+ match result{Ok(anchors)=>{eprintln!("NEXUSBRO_SUPER_RESTART phase=carriers_ready engine={} normal_contexts={}",prepare.request.engine,anchors.len());s.prepare=Some(prepare.clone());s.anchors=anchors;s.started=Some(Instant::now());true},Err(_)=>{let _=emit(serde_json::json!({"tip":"super-restart-refused","request":prepare.request,"reason":"cookie_capture_aborted"}));false}}
  })
 }
 pub fn ack(request: &crate::app_shutdown_protocol::Request) {
@@ -410,11 +461,79 @@ pub fn ack(request: &crate::app_shutdown_protocol::Request) {
 pub fn active() -> bool {
     STATE.with(|s| s.borrow().prepare.is_some())
 }
+/// Read every existing normal jar BEFORE closing a real page. These are
+/// admission checks only; final custody still captures after actual page drain.
+pub fn preflight_tick() -> Option<crate::app_shutdown_protocol::Request> {
+    STATE.with(|slot| {
+        let mut s = slot.borrow_mut();
+        if s.prepare.is_none() || s.admitted || s.failed || s.global { return None; }
+        let mut stage = if s.last_phase.starts_with("preflight_") { s.last_phase } else { "preflight_anchor" };
+        let mut ordinal = s.last_ordinal;
+        let result = (|| -> anyhow::Result<bool> {
+            anyhow::ensure!(s.started.is_some_and(|t|t.elapsed()<DEADLINE), "restart preflight timeout");
+            for (index, a) in s.anchors.iter_mut().enumerate() {
+                ordinal = index + 1;
+                if a.preflight_done { continue; }
+                stage = "preflight_anchor";
+                if a.closed.load(Ordering::Acquire) { anyhow::bail!("restart carrier closed"); }
+                if !a.loaded.load(Ordering::Acquire) { continue; }
+                stage = "preflight_cookie_request";
+                if a.pending.is_none() { a.pending = Some(Pending::get(&a.browser).map_err(anyhow::Error::msg)?); }
+                stage = "preflight_cookie_reply";
+                if let Some(reply) = a.pending.as_mut().and_then(|p|p.poll()) {
+                    let clear = reply.map_err(anyhow::Error::msg)?;
+                    stage = "preflight_cookie_schema";
+                    if let Some(category) = escrow::capture_refusal_category(&clear) {
+                        eprintln!("NEXUSBRO_SUPER_RESTART phase=schema_refused engine={} category={} context_ordinal={}",generation().unwrap_or(0),category,ordinal);
+                    }
+                    let cookies=CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
+                    let _=cookies.session_params().map_err(anyhow::Error::msg)?;
+                    a.pending = None; a.preflight_done = true;
+                }
+            }
+            Ok(s.anchors.iter().all(|a|a.preflight_done))
+        })();
+        s.last_phase=stage; s.last_ordinal=ordinal;
+        match result {
+            Ok(true) => { s.admitted = true; s.started = Some(Instant::now()); let request = s.prepare.as_ref().unwrap().request.clone(); eprintln!("NEXUSBRO_SUPER_RESTART phase=preflight_accepted engine={} normal_contexts={}",request.engine,s.anchors.len()); Some(request) }
+            Ok(false) => None,
+            Err(_) => { s.failed = true; eprintln!("NEXUSBRO_SUPER_RESTART phase=capture_refused engine={} stage={} context_ordinal={}",s.prepare.as_ref().unwrap().request.engine,stage,ordinal); None }
+        }
+    })
+}
+/// Cancellation is safe only BEFORE sending cookie custody. Accepted secret
+/// custody must never be replayed over a resumed, changing live profile.
+pub fn take_abort_request() -> Option<crate::app_shutdown_protocol::Request> {
+    let old = STATE.with(|slot| {
+        let mut s = slot.borrow_mut();
+        if !s.failed || s.sent || s.acked || s.global { return None; }
+        let request = s.prepare.as_ref()?.request.clone();
+        Some((request, std::mem::take(&mut *s)))
+    });
+    // Native close tasks/callbacks must never run under STATE's RefCell borrow.
+    old.map(|(request,state)| { drop(state); request })
+}
+pub fn abort_complete(request: &crate::app_shutdown_protocol::Request, recovered: bool) {
+    eprintln!("NEXUSBRO_SUPER_RESTART phase=abort_complete engine={} recovered={}",request.engine,recovered);
+    let reason = if recovered { "cookie_capture_aborted" } else { "cookie_capture_recovery_failed" };
+    let _ = emit(serde_json::json!({"tip":"super-restart-refused","request":request,"reason":reason}));
+}
+/// An explicit whole-app close always wins over an unfinished settings edit.
+/// Normal application exit does not promise session-cookie persistence.
+pub fn global_shutdown(request: &crate::app_shutdown_protocol::Request) {
+    if !request.valid() || generation()!=Some(request.engine) { return; }
+    STATE.with(|slot| { let mut s=slot.borrow_mut(); s.global=true; s.failed=false; s.closing=false; });
+}
 /// Called after every actual ordinary/extra-window close callback, before the
 /// normal AppShutdown completion barrier. Carriers remain alive until custody ACK.
 pub fn poll(pages_closed: bool) -> bool {
     STATE.with(|slot|{
- let mut s=slot.borrow_mut();if s.prepare.is_none(){return true;}if s.failed{return false;}
+ let mut s=slot.borrow_mut();
+ if s.global {
+  if !s.closing { for a in &s.anchors { if let Some(host)=a.browser.host(){host.close_browser(1);} } s.closing=true; }
+  return s.anchors.iter().all(|a|a.closed.load(Ordering::Acquire));
+ }
+ if s.prepare.is_none(){return true;}if s.failed{return false;}if !s.admitted{return false;}
  let mut failure_phase=if s.last_phase.is_empty(){"drain"}else{s.last_phase};
  let mut ordinal=s.last_ordinal;
  let work=(||->anyhow::Result<bool>{
@@ -435,7 +554,7 @@ pub fn poll(pages_closed: bool) -> bool {
     // context service workers before the final jar read; no late writer is
     // allowed between custody capture and normal CefShutdown.
     if a.workers.is_none(){a.workers=Some(StopWorkers::start(&a.browser)?);}
-    match a.workers.as_ref().unwrap().done.load(Ordering::Acquire){0|3=>continue,1=>{},_=>anyhow::bail!("restart worker stop failed")}
+    if !a.workers.as_ref().unwrap().poll(&a.browser)?{continue;}
     failure_phase="cookie_request";
     if a.pending.is_none(){a.pending=Some(Pending::get(&a.browser).map_err(anyhow::Error::msg)?);}
     failure_phase="cookie_reply";
@@ -463,7 +582,7 @@ pub fn poll(pages_closed: bool) -> bool {
   failure_phase="carrier_close";
   if !s.closing{for a in &s.anchors{if let Some(host)=a.browser.host(){host.close_browser(1);}}s.closing=true;}
   Ok(s.anchors.iter().all(|a|a.closed.load(Ordering::Acquire)))
- })();s.last_phase=failure_phase;s.last_ordinal=ordinal;match work{Ok(done)=>{if done{s.anchors.clear();}done},Err(_)=>{s.failed=true;eprintln!("NEXUSBRO_SUPER_RESTART phase=capture_refused engine={} stage={} context_ordinal={}",s.prepare.as_ref().unwrap().request.engine,failure_phase,ordinal);let _=emit(serde_json::json!({"tip":"super-restart-refused","request":s.prepare.as_ref().unwrap().request,"reason":"cookie_custody_or_flush_failed"}));false}}
+ })();s.last_phase=failure_phase;s.last_ordinal=ordinal;match work{Ok(done)=>{if done{s.anchors.clear();}done},Err(_)=>{s.failed=true;eprintln!("NEXUSBRO_SUPER_RESTART phase=capture_refused engine={} stage={} context_ordinal={}",s.prepare.as_ref().unwrap().request.engine,failure_phase,ordinal);if s.sent { let _=emit(serde_json::json!({"tip":"super-restart-refused","request":s.prepare.as_ref().unwrap().request,"reason":"cookie_custody_or_flush_failed"})); }false}}
 })
 }
 fn pump_until(
@@ -572,6 +691,23 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_preflight_never_admits_closure_and_can_abort_without_custody() {
+        let request=crate::app_shutdown_protocol::Request{nonce:"ab".repeat(16),engine:4001};
+        STATE.with(|slot|{let mut s=slot.borrow_mut();*s=State::default();s.prepare=Some(Prepare{request:request.clone(),key:crate::super_hibernation_protocol::WireKey::new("unused-unit-key".into())});s.started=Some(Instant::now()-DEADLINE-Duration::from_secs(1));});
+        assert!(preflight_tick().is_none());
+        assert!(!STATE.with(|s|s.borrow().admitted));
+        assert_eq!(take_abort_request(),Some(request));assert!(!active());
+    }
+    #[test]
+    fn cancellation_cannot_resume_after_custody_or_override_global_close() {
+        let request=crate::app_shutdown_protocol::Request{nonce:"cd".repeat(16),engine:4002};
+        STATE.with(|slot|{let mut s=slot.borrow_mut();*s=State::default();s.prepare=Some(Prepare{request:request.clone(),key:crate::super_hibernation_protocol::WireKey::new("unused-unit-key".into())});s.failed=true;s.sent=true;});
+        assert!(take_abort_request().is_none());
+        STATE.with(|slot|{let mut s=slot.borrow_mut();s.sent=false;s.global=true;});
+        assert!(take_abort_request().is_none());
+        STATE.with(|slot|*slot.borrow_mut()=State::default());
+    }
     #[test]
     fn carrier_close_cannot_destroy_foreign_parent_process_thread_or_identity() {
         assert!(owned_carrier_window(true, true, true, true, true));

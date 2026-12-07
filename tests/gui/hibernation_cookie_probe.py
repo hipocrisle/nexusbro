@@ -88,6 +88,7 @@ class CookieFixture:
                                            'before_admission': active is None or active['cycle'] != cycle or not active['admitted'],
                                            'cookie_matches': {key: cookies.get(key) == token for key in names},
                                            'cookie_present': any(key in cookies for key in names),
+                                           'unspecified_matches': bool(token) and cookies.get('unspecified') == token,
                                            'expired_absent': 'expired_auth' not in cookies,
                                            'storage_matches': query.get('storage') == ['true'],
                                            'http_only_hidden': query.get('hidden') == ['true'],
@@ -570,10 +571,19 @@ def main():
                                     'b', 'check', expected_refusal=True)
         require(not receipts, 'wrong_context_envelope_reached_network_before_refusal')
         report['checks'].append('cross_context_sealed_envelope_refused_before_any_origin_request')
-        stage = 'unspecified-samesite-session-refusal'
-        _, receipts = launch('bad', 'seed', expected_refusal=True)
-        require(any(r['proof'] for r in receipts), 'unsupported_cookie_never_reached_native_fixture')
-        report['checks'].append('unspecified_samesite_session_cookie_refused_without_sealed_success_or_shutdown_ack')
+        stage = 'unspecified-samesite-session-conservative-roundtrip'
+        unspecified, receipts = launch('bad', 'seed')
+        require(any(r['proof'] and r['unspecified_matches'] for r in receipts), 'unspecified_cookie_seed_proof_missing')
+        _, receipts = launch('bad', 'check', unspecified)
+        # Native readback must prove explicit Lax BEFORE ADMIT; then the real
+        # server must receive the original secret token, still HttpOnly. No
+        # cookie value is copied into reports or external logs.
+        require(receipts and any(r['proof'] for r in receipts), 'unspecified_cookie_restore_proof_missing')
+        require(all(not r['before_admission'] and r['via_proxy'] and r['unspecified_matches'] for r in receipts),
+                'unspecified_cookie_lost_or_origin_requested_before_stricter_readback')
+        require(all(r['http_only_hidden'] and r['storage_matches'] for r in receipts if r['proof']),
+                'unspecified_cookie_security_or_storage_changed')
+        report['checks'].append('unspecified_samesite_session_restored_with_explicit_Lax_native_readback_and_original_server_token')
         report['native_exit_receipts'] = runner.exit_receipts
         report['coverage']['session_cookie_restore'] = 'passed'
         report['coverage']['first_party_CHIPS_session'] = 'server_header_roundtrip_required_and_passed'

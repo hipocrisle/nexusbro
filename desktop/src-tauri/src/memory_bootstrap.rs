@@ -220,17 +220,17 @@ wrap_dev_tools_message_observer! {
                 if success==0{finish(browser,&self.setup,false);return;}
                 if self.timezone!=0{
                     eprintln!("NEXUSBRO_TIMEZONE stage=autoattach browser={}",browser.identifier());
-                    if !crate::cdp::send(browser,self.attach,"Target.setAutoAttach",crate::cef_timezone::auto_attach_params()){finish(browser,&self.setup,false);}
+                    if !crate::cdp::send_deferred(browser,self.attach,"Target.setAutoAttach",crate::cef_timezone::auto_attach_params()){finish(browser,&self.setup,false);}
                 }else{
                     let params=registration_params(&self.setup);
-                    if !crate::cdp::send(browser,self.message,"Page.addScriptToEvaluateOnNewDocument",params){finish(browser,&self.setup,false);}
+                    if !crate::cdp::send_deferred(browser,self.message,"Page.addScriptToEvaluateOnNewDocument",params){finish(browser,&self.setup,false);}
                 }
                 return;
             }
             if self.attach!=0&&message_id==self.attach{
                 eprintln!("NEXUSBRO_TIMEZONE stage=autoattach_ack browser={} success={}",browser.identifier(),success!=0);
                 if success==0{finish(browser,&self.setup,false);return;}
-                if !crate::cdp::send(browser,self.timezone,"Emulation.setTimezoneOverride",serde_json::json!({"timezoneId":self.setup.timezone})){finish(browser,&self.setup,false);}
+                if !crate::cdp::send_deferred(browser,self.timezone,"Emulation.setTimezoneOverride",serde_json::json!({"timezoneId":self.setup.timezone})){finish(browser,&self.setup,false);}
                 return;
             }
             if self.timezone!=0&&message_id==self.timezone{
@@ -238,7 +238,7 @@ wrap_dev_tools_message_observer! {
                 if success==0{finish(browser,&self.setup,false);return;}
                 self.setup.timezone_approved.store(true,Ordering::Release);
                 let params=registration_params(&self.setup);
-                if !crate::cdp::send(browser,self.message,"Page.addScriptToEvaluateOnNewDocument",params){finish(browser,&self.setup,false);}
+                if !crate::cdp::send_deferred(browser,self.message,"Page.addScriptToEvaluateOnNewDocument",params){finish(browser,&self.setup,false);}
                 return;
             }
             let registered=success!=0&&result.filter(|s|s.len()<4096).and_then(|s|serde_json::from_slice::<serde_json::Value>(s).ok()).is_some_and(|v|v["identifier"].as_str().is_some_and(|s|!s.is_empty()));

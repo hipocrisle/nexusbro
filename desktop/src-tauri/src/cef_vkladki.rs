@@ -851,11 +851,52 @@ impl Rabota {
         }
         for extra in self.extras.values_mut(){extra.app_shutdown_close();}
     }
+    fn restart_restore_pages(&mut self)->bool {
+        if !self.hibernate.app_shutdown_cancel(){return false;}
+        self.closing=false;
+        let wanted:Vec<_>=self.s.vkladki.iter().filter(|v|!v.otlozhena&&!self.brauzery.contains_key(&v.id)).cloned().collect();
+        let mut recovered=true;
+        for tab in wanted {
+            // Retain the exact old route/profile. Never fall back to direct.
+            self.k.choices.borrow_mut().insert(tab.id,tab.route.clone());
+            if tab.route_pending {recovered=false;continue;}
+            match sozdat_brauzer(&self.k,tab.id,&tab.adres,&self.tx,tab.privatnaya||self.force_private){
+                Ok(Some(browser))=>{
+                    let identity=browser.identifier();self.brauzery.insert(tab.id,browser);
+                    if let Some(row)=self.s.vkladki.iter_mut().find(|v|v.id==tab.id){row.browser_id=identity;row.zagruzka=row.adres!="about:blank";}
+                },
+                _=>{recovered=false;}
+            }
+        }
+        for extra in self.extras.values_mut(){recovered=extra.restart_restore_pages()&&recovered;}
+        if self.browser_locked {
+            for browser in self.brauzery.values(){let _=sistema::pokazat(handle(browser),false);}
+        }else{pokazat(&self.s,&self.brauzery);}
+        #[cfg(target_os="windows")]
+        self.sync_native_visibility();
+        if self.route_publish().is_err(){recovered=false;}
+        recovered
+    }
+    fn restart_abort_tick(&mut self){
+        if !self.label.is_empty() || crate::cef_app_shutdown::is_global(){return;}
+        let closing=crate::cef_app_shutdown::active();
+        // Late failure only occurs after drain. Do not revive a Browser whose
+        // outstanding OnBeforeClose would still own its original session row.
+        if closing&&!self.app_shutdown_closed(){return;}
+        if let Some(request)=cef_super_restart::take_abort_request(){
+            let recovered=if closing {
+                crate::cef_app_shutdown::abort_matching(&request)&&self.restart_restore_pages()
+            }else{true};
+            eprintln!("NEXUSBRO_SUPER_RESTART phase=abort_recovery recovered={} reloaded={}",recovered,closing);
+            cef_super_restart::abort_complete(&request,recovered);
+        }
+    }
     fn app_shutdown_tick(&mut self,events:Vec<Sobytie>)->anyhow::Result<()>{
         for event in events {
             if self.hibernate.app_shutdown_event(&event,&self.k){continue;}
             match event {
             Sobytie::Komanda(Komanda::SuperRestartAck{request})=>cef_super_restart::ack(&request),
+            Sobytie::Komanda(Komanda::BrowserLocked{locked,generation})=>{self.set_browser_locked(locked,generation);},
             Sobytie::YoutubeReady(ready)=>{crate::youtube_light_jobs::finish(ready.browser,ready.operation);}
             Sobytie::YoutubeResumeFixtureReady(ready)=>crate::cef_youtube_resume_fixture::discard(ready),
             Sobytie::YoutubeFocus{..}=>crate::cef_youtube_focus::finish(),
@@ -891,6 +932,8 @@ impl Rabota {
         let closed=self.app_shutdown_closed();
         if self.label.is_empty(){
             let cookie_drained=cef_super_restart::poll(closed);
+            self.restart_abort_tick();
+            if !crate::cef_app_shutdown::active(){return Ok(());}
             crate::cef_app_shutdown::poll_drained(cookie_drained&&closed&&!crate::youtube_light_jobs::any_active()&&!(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active())&&!crate::cef_youtube_resume_fixture::any_pending());
         }
         Ok(())
@@ -1054,17 +1097,29 @@ impl Rabota {
         for event in &incoming{match event{
             Sobytie::Komanda(Komanda::SuperRestartPrepare{prepare}) if self.label.is_empty()=>{
                 if cef_super_restart::active(){let _=cef_super_restart::begin(&self.k,prepare);}
-                else if !self.hibernate.active()&&!self.closing&&cef_super_restart::begin(&self.k,prepare)&&crate::cef_app_shutdown::begin(&prepare.request){self.hibernate.app_shutdown_begin();self.app_shutdown_close();}
+                else if !self.hibernate.active()&&!self.closing{let _=cef_super_restart::begin(&self.k,prepare);}
             },
             Sobytie::Komanda(Komanda::SuperRestartAck{request}) if self.label.is_empty()=>cef_super_restart::ack(request),
             _=>{}
         }}
         for event in &incoming {if let Sobytie::Komanda(Komanda::AppShutdown{request})=event {
-            if self.label.is_empty()&&crate::cef_app_shutdown::begin(request){
+            if self.label.is_empty()&&crate::cef_app_shutdown::begin_global(request){
+                cef_super_restart::global_shutdown(request);
                 // An irreversible hibernation already owns browser closure.
                 if !self.hibernate.committed(){self.hibernate.app_shutdown_begin();self.app_shutdown_close();}
             }
         }}
+        if self.label.is_empty(){
+            self.restart_abort_tick();
+            if !crate::cef_app_shutdown::active(){
+                if let Some(request)=cef_super_restart::preflight_tick(){
+                    if crate::cef_app_shutdown::begin(&request){
+                        self.hibernate.app_shutdown_begin();self.app_shutdown_close();
+                    }
+                }
+                self.restart_abort_tick();
+            }
+        }
         if crate::cef_app_shutdown::active(){
             if self.hibernate.committed()&&!self.hibernate.stopped(){return self.hibernate_shag(incoming);}
             return self.app_shutdown_tick(incoming);

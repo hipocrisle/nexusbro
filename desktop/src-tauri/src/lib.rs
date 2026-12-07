@@ -911,7 +911,13 @@ async fn ostanovit_dlya_izmeneniya(app:&tauri::AppHandle,s:&State<'_,Sostoyanie>
     loop{
         if app_shutdown_parent::is_draining(){return Err("Браузер завершает работу; изменение отменено".into());}
         match super_restart_parent::status(id,engine){
-            Err(_)=>return Err("Не удалось подтвердить сохранение входов. Прежние настройки и профиль удерживаются; повторите изменение.".into()),
+            Err(reason)=>{
+                if reason=="restart_cookie_export_aborted"&&super_restart_parent::finish_aborted(id,engine){
+                    if let Some(v)=s.vkladki.lock().unwrap().get_mut(id).filter(|v|v.zapusk_id==engine){v.zapusk_idet=false;}
+                    return Err("Не удалось безопасно сохранить входы. Изменение отменено, супервкладка работает с прежними настройками.".into());
+                }
+                return Err("Не удалось подтвердить сохранение входов. Прежние настройки и профиль удерживаются; перезапустите супервкладку.".into());
+            },
             Ok(false)=>{},
             Ok(true)=>{
                 let a=app.clone();let owner_id=id.to_owned();

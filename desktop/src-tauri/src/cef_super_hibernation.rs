@@ -199,6 +199,12 @@ impl Engine {
         self.pages.clear();self.workers=None;self.cookies=None;
         if let Some(host)=self.anchor.as_ref().and_then(|a|a.host()){host.close_browser(1);}
     }
+    /// Reversible Super restart must never cancel an actual hibernation.
+    pub fn app_shutdown_cancel(&mut self)->bool {
+        if self.active() || self.anchor.is_some() || self.committed() { return false; }
+        self.app_closing=false;
+        true
+    }
     pub fn app_shutdown_event(&mut self,event:&Sobytie,k:&Konteyner)->bool {
         if !self.app_closing{return false;}
         #[cfg(target_os="windows")]

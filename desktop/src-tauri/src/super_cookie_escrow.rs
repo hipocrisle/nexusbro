@@ -256,6 +256,35 @@ fn enumeration(m: &Map<String, Value>, name: &str, values: &[&str], optional: bo
     }
     Ok(())
 }
+fn cookie_host_valid(host: &str) -> bool {
+    if let Some(ip) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return ip.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    !host.is_empty()
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains("..")
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+fn prefixed(value: &str, prefix: &str) -> bool {
+    value
+        .get(..prefix.len())
+        .is_some_and(|v| v.eq_ignore_ascii_case(prefix))
+}
+// CDP does not expose cookie creation time. Recreating UNSPECIFIED SameSite
+// would renew Chromium's recent-cookie Lax+POST grace. Only re-created SESSION
+// cookies conservatively become explicit Lax; capture keeps the original fact,
+// and readback must prove the stricter policy rather than silently accepting it.
+fn normalize_restored_session(cookie: &mut Value) {
+    if cookie["session"] == true && cookie.get("sameSite").is_none() {
+        cookie
+            .as_object_mut()
+            .unwrap()
+            .insert("sameSite".into(), Value::String("Lax".into()));
+    }
+}
 fn validate(cookie: &Value) -> Result<()> {
     let m = cookie.as_object().ok_or(ERROR)?;
     const FIELDS: &[&str] = &[
@@ -279,22 +308,25 @@ fn validate(cookie: &Value) -> Result<()> {
         return refusal();
     }
     let name = text(m, "name", 4096)?;
-    text(m, "value", 65536)?;
+    let value = text(m, "value", 65536)?;
     let domain = text(m, "domain", 253)?;
     let path = text(m, "path", 4096)?;
     let host = domain.strip_prefix('.').unwrap_or(domain);
-    // Deliberately narrower than Chromium's accepted host grammar. Unknown => refuse.
-    if name.is_empty()
-        || host.is_empty()
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        || host.starts_with('.')
-        || host.ends_with('.')
-        || host.contains("..")
-        || !path.starts_with('/')
-    {
+    if !cookie_host_valid(host) || !path.starts_with('/') || domain.starts_with(".[") {
         return refusal();
+    }
+    if name.is_empty() {
+        // Chromium permits nameless cookies, but refuses ambiguous '=' values
+        // and hidden security-prefix names. Do not lose or weaken those checks.
+        let token = value.trim_start_matches([' ', '\t']);
+        if value.is_empty()
+            || value.contains('=')
+            || ["__Secure-", "__Host-", "__Http-"]
+                .iter()
+                .any(|prefix| prefixed(token, prefix))
+        {
+            return refusal();
+        }
     }
     let secure = boolean(m, "secure")?;
     boolean(m, "httpOnly")?;
@@ -308,11 +340,6 @@ fn validate(cookie: &Value) -> Result<()> {
         || (!session && expires < 0.0)
         || m.get("size").and_then(Value::as_u64).is_none()
     {
-        return refusal();
-    }
-    // CDP cannot preserve creation time. Recreating unspecified SameSite would
-    // renew Chromium's Lax+POST grace period and weaken CSRF protection.
-    if session && !m.contains_key("sameSite") {
         return refusal();
     }
     enumeration(m, "sameSite", &["Strict", "Lax", "None"], true)?;
@@ -344,18 +371,19 @@ fn validate(cookie: &Value) -> Result<()> {
             .strip_prefix("https://")
             .or_else(|| site.strip_prefix("http://"))
             .ok_or(ERROR)?;
-        if host.is_empty()
-            || !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        {
+        if !cookie_host_valid(host) {
             return refusal();
         }
     }
-    if name.starts_with("__Secure-") && !secure {
+    if prefixed(name, "__Secure-") && !secure {
         return refusal();
     }
-    if name.starts_with("__Host-") && (!secure || domain.starts_with('.') || path != "/") {
+    if prefixed(name, "__Host-") && (!secure || domain.starts_with('.') || path != "/") {
+        return refusal();
+    }
+    if (prefixed(name, "__Http-") || prefixed(name, "__Host-Http-"))
+        && (!secure || !boolean(m, "httpOnly")?)
+    {
         return refusal();
     }
     Ok(())
@@ -402,6 +430,70 @@ fn canonical(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
         return refusal();
     }
     Ok(serialized)
+}
+/// Fixed, non-identifying diagnostic labels only. Never returns an attribute
+/// value, cookie name/domain/path, unknown field name or parser error text.
+/// This does not admit a cookie; callers must still use from_cdp_result.
+pub fn capture_refusal_category(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() > MAX_BYTES {
+        return Some("wire_limit");
+    }
+    let mut clear = match serde_json::from_slice::<Strict>(bytes) {
+        Ok(v) => Clear(v.0),
+        Err(_) => return Some("json_or_duplicate_field"),
+    };
+    let Some(root) = clear.0.as_object_mut() else {
+        return Some("root_schema");
+    };
+    if root.len() != 1 || !root.contains_key("cookies") {
+        return Some("root_schema");
+    }
+    let Some(cookies) = root.get("cookies").and_then(Value::as_array) else {
+        return Some("root_schema");
+    };
+    if cookies.len() > MAX_COOKIES {
+        return Some("cookie_count_limit");
+    }
+    let mut identities: Vec<Zeroizing<String>> = Vec::new();
+    for c in cookies {
+        let Some(m) = c.as_object() else {
+            return Some("cookie_schema");
+        };
+        if m.get("partitionKeyOpaque")
+            .is_some_and(|v| v.as_bool() != Some(false))
+        {
+            return Some("opaque_partition");
+        }
+        if let Some(site) = m.get("sameSite") {
+            if !site
+                .as_str()
+                .is_some_and(|v| ["Strict", "Lax", "None"].contains(&v))
+            {
+                return Some("same_site");
+            }
+        }
+        if m.get("domain").and_then(Value::as_str).is_some_and(|v| {
+            !cookie_host_valid(v.strip_prefix('.').unwrap_or(v)) || v.starts_with(".[")
+        }) {
+            return Some("domain");
+        }
+        if validate(c).is_err() {
+            return Some("cookie_attributes");
+        }
+        let key = match identity(c) {
+            Ok(v) => v,
+            Err(_) => return Some("cookie_identity"),
+        };
+        identities.push(Zeroizing::new(key));
+    }
+    identities.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    if identities
+        .windows(2)
+        .any(|p| p[0].as_str() == p[1].as_str())
+    {
+        return Some("duplicate_cookie_identity");
+    }
+    None
 }
 fn sort_objects(v: &mut Value) {
     match v {
@@ -468,6 +560,9 @@ impl CookieSnapshot {
                     p.insert(field.into(), v.clone());
                 }
             }
+            if !p.contains_key("sameSite") {
+                p.insert("sameSite".into(), Value::String("Lax".into()));
+            }
             let domain = c["domain"].as_str().ok_or(ERROR)?;
             if domain.starts_with('.') {
                 p.insert("domain".into(), Value::String(domain.into()));
@@ -518,6 +613,10 @@ impl CookieSnapshot {
             }
             !expired
         });
+        for cookie in cookies.iter_mut() {
+            normalize_restored_session(cookie);
+        }
+        sort_objects(&mut expected.0);
         let wanted = Zeroizing::new(serde_json::to_vec(&expected.0).map_err(|_| ERROR)?);
         if *wanted != *actual {
             return refusal();
@@ -543,7 +642,10 @@ impl CookieSnapshot {
             if now_unix_seconds > 9_007_199_254_740_991 {
                 return refusal();
             }
-            let expected = Clear(serde_json::from_slice(&self.canonical).map_err(|_| ERROR)?);
+            let mut expected = Clear(serde_json::from_slice(&self.canonical).map_err(|_| ERROR)?);
+            for cookie in expected.0["cookies"].as_array_mut().ok_or(ERROR)? {
+                normalize_restored_session(cookie);
+            }
             let expected = expected.0["cookies"]
                 .as_array()
                 .ok_or(ERROR)?
@@ -619,7 +721,13 @@ impl CookieSnapshot {
         report
     }
     pub fn verify_readback(&self, bytes: &[u8]) -> Result<()> {
-        if *self.canonical != *canonical(bytes)? {
+        let mut expected = Clear(serde_json::from_slice(&self.canonical).map_err(|_| ERROR)?);
+        for cookie in expected.0["cookies"].as_array_mut().ok_or(ERROR)? {
+            normalize_restored_session(cookie);
+        }
+        sort_objects(&mut expected.0);
+        let wanted = Zeroizing::new(serde_json::to_vec(&expected.0).map_err(|_| ERROR)?);
+        if *wanted != *canonical(bytes)? {
             return refusal();
         }
         Ok(())
@@ -814,10 +922,121 @@ mod tests {
         assert!(CookieSnapshot::from_cdp_result(&jar(c)).is_err());
     }
     #[test]
-    fn unspecified_samesite_session_refused_without_changing_persistent_policy() {
+    fn nameless_and_ipv6_realworld_shapes_preserve_identity_and_security() {
+        let mut nameless = cookie();
+        nameless["name"] = json!("");
+        nameless["value"] = json!("plain-token");
+        let raw = jar(nameless.clone());
+        let snapshot = CookieSnapshot::from_cdp_result(&raw).unwrap();
+        let params: Value = serde_json::from_slice(&snapshot.session_params().unwrap()).unwrap();
+        assert_eq!(params[0]["name"], "");
+        assert_eq!(params[0]["value"], "plain-token");
+        snapshot.verify_readback_at(&raw, 10).unwrap();
+        for hidden in [
+            "__Host-hidden",
+            " __secure-hidden",
+            "__Http-hidden",
+            "ambiguous=value",
+        ] {
+            let mut bad = nameless.clone();
+            bad["value"] = json!(hidden);
+            assert!(CookieSnapshot::from_cdp_result(&jar(bad)).is_err());
+        }
+        let mut ipv6 = cookie();
+        ipv6["domain"] = json!("[2001:db8::1]");
+        ipv6["partitionKey"] = json!({"topLevelSite":"https://[::1]","hasCrossSiteAncestor":true});
+        let raw = jar(ipv6.clone());
+        let snapshot = CookieSnapshot::from_cdp_result(&raw).unwrap();
+        let params: Value = serde_json::from_slice(&snapshot.session_params().unwrap()).unwrap();
+        assert_eq!(params[0]["url"], "https://[2001:db8::1]:443/");
+        assert_eq!(params[0]["partitionKey"], ipv6["partitionKey"]);
+        assert!(params[0].get("domain").is_none());
+        snapshot.verify_readback_at(&raw, 10).unwrap();
+        for domain in [".[::1]", "[not-ip]", "[::1]/path", "[fe80::1%25eth0]"] {
+            let mut bad = ipv6.clone();
+            bad["domain"] = json!(domain);
+            assert!(CookieSnapshot::from_cdp_result(&jar(bad)).is_err());
+        }
+    }
+    #[test]
+    fn fractional_expiry_and_unrestorable_metadata_keep_exact_security_policy() {
+        let mut c = cookie();
+        c["session"] = json!(false);
+        c["expires"] = json!(1000.125);
+        c.as_object_mut().unwrap().remove("sameSite");
+        let raw = jar(c.clone());
+        let snapshot = CookieSnapshot::from_cdp_result(&raw).unwrap();
+        snapshot.verify_readback_at(&raw, 1000).unwrap();
+        let captured: Value = serde_json::from_slice(&snapshot.canonical_bytes()).unwrap();
+        assert_eq!(captured["cookies"][0]["expires"], 1000.125);
+        assert!(captured["cookies"][0].get("sameSite").is_none());
+        for port in [0, -2, 65536] {
+            let mut bad = c.clone();
+            bad["sourcePort"] = json!(port);
+            assert!(CookieSnapshot::from_cdp_result(&jar(bad)).is_err());
+        }
+        let mut opaque = c.clone();
+        opaque["partitionKeyOpaque"] = json!(true);
+        assert!(CookieSnapshot::from_cdp_result(&jar(opaque)).is_err());
+        for name in ["__Http-auth", "__Host-Http-auth", "__http-auth"] {
+            let mut bad = c.clone();
+            bad["name"] = json!(name);
+            bad["httpOnly"] = json!(false);
+            assert!(CookieSnapshot::from_cdp_result(&jar(bad)).is_err());
+        }
+    }
+    #[test]
+    fn diagnostics_only_emit_fixed_categories_without_identity_or_value() {
+        let mut c = cookie();
+        c["value"] = json!("PRIVATE-CANARY");
+        c["partitionKeyOpaque"] = json!(true);
+        assert_eq!(
+            capture_refusal_category(&jar(c.clone())),
+            Some("opaque_partition")
+        );
+        c.as_object_mut().unwrap().remove("partitionKeyOpaque");
+        c["domain"] = json!("private-canary/path");
+        assert_eq!(capture_refusal_category(&jar(c.clone())), Some("domain"));
+        assert!(!format!("{:?}", capture_refusal_category(&jar(c))).contains("CANARY"));
+        assert_eq!(
+            capture_refusal_category(br#"{"cookies":[],"private-canary":true}"#),
+            Some("root_schema")
+        );
+        assert_eq!(capture_refusal_category(&jar(cookie())), None);
+        let raw = serde_json::to_vec(&json!({"cookies":[cookie(),cookie()]})).unwrap();
+        assert_eq!(
+            capture_refusal_category(&raw),
+            Some("duplicate_cookie_identity")
+        );
+    }
+    #[test]
+    fn unspecified_samesite_session_is_explicitly_stricter_without_changing_persistent_policy() {
         let mut c = cookie();
         c.as_object_mut().unwrap().remove("sameSite");
-        assert!(CookieSnapshot::from_cdp_result(&jar(c.clone())).is_err());
+        let original = jar(c.clone());
+        let snapshot = CookieSnapshot::from_cdp_result(&original).unwrap();
+        let captured: Value = serde_json::from_slice(&snapshot.canonical_bytes()).unwrap();
+        assert!(captured["cookies"][0].get("sameSite").is_none());
+        let params: Value = serde_json::from_slice(&snapshot.session_params().unwrap()).unwrap();
+        assert_eq!(params[0]["sameSite"], "Lax");
+        assert!(snapshot.verify_readback_at(&original, 10).is_err());
+        c["sameSite"] = json!("Lax");
+        snapshot.verify_readback_at(&jar(c.clone()), 10).unwrap();
+        snapshot.verify_readback(&jar(c.clone())).unwrap();
+        assert!(snapshot
+            .readback_diagnostic_at(&jar(c.clone()), 10)
+            .mismatch_fields
+            .is_empty());
+        for weaker in [None, Some("None")] {
+            let mut altered = c.clone();
+            if let Some(v) = weaker {
+                altered["sameSite"] = json!(v);
+            } else {
+                altered.as_object_mut().unwrap().remove("sameSite");
+            }
+            assert!(snapshot.verify_readback_at(&jar(altered), 10).is_err());
+        }
+        c.as_object_mut().unwrap().remove("sameSite");
         c["session"] = json!(false);
         c["expires"] = json!(1000.5);
         let snapshot = CookieSnapshot::from_cdp_result(&jar(c)).unwrap();

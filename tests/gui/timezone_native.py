@@ -110,6 +110,7 @@ def restart_failure_category(message):
         ('Прежние настройки сохранены; восстановление входов не подтверждено', 'rollback_restore_unconfirmed'),
         ('Новый выход не запустился.', 'new_engine_start_failed'),
         ('Браузер завершает работу', 'app_draining'),
+        ('Не удалось безопасно сохранить входы', 'restart_aborted_recovered'),
         ('Изменение этой супервкладки уже выполняется.', 'edit_busy'),
         ('Неизвестный часовой пояс', 'invalid_timezone'),
         ('Супервкладка не найдена', 'super_missing'),
@@ -122,7 +123,7 @@ def restart_log_events(cef_text, parent_text, owner):
     """Strict structured allowlist: never retain raw IPC frames, keys or jars."""
     require(owner in FIXTURE_OWNERS, 'Restart trace owner is not a fixture Super')
     cef = []
-    pattern = (r'^NEXUSBRO_SUPER_RESTART phase=(carriers_ready|carriers_loaded|final_cookie_custody|all_normal_jars_verified)'
+    pattern = (r'^NEXUSBRO_SUPER_RESTART phase=(carriers_ready|carriers_loaded|preflight_accepted|final_cookie_custody|all_normal_jars_verified)'
                r' engine=(\d{1,20})(?!\d)(?: normal_contexts=(\d{1,3})(?!\d))?')
     for phase, engine, contexts in re.findall(pattern, cef_text, re.M):
         if int(engine) >= 2 ** 64 or contexts and int(contexts) > 256:
@@ -136,7 +137,7 @@ def restart_log_events(cef_text, parent_text, owner):
         if int(engine) < 2 ** 64:
             cef.append({'phase': 'service_worker_ack', 'engine': int(engine), 'stage': stage, 'success': success == 'true'})
     for engine, stage, ordinal in re.findall(
-            r'^NEXUSBRO_SUPER_RESTART phase=capture_refused engine=(\d{1,20})(?!\d) stage=(drain|anchor_load|shared_workers|service_workers|cookie_request|cookie_reply|cookie_schema|cookie_seal|cookie_flush|cookie_flush_wait|snapshot_export|parent_custody_ack|carrier_close) context_ordinal=(\d{1,3})(?!\d)\s*$', cef_text, re.M):
+            r'^NEXUSBRO_SUPER_RESTART phase=capture_refused engine=(\d{1,20})(?!\d) stage=(preflight_anchor|preflight_cookie_request|preflight_cookie_reply|preflight_cookie_schema|drain|anchor_load|shared_workers|service_workers|cookie_request|cookie_reply|cookie_schema|cookie_seal|cookie_flush|cookie_flush_wait|snapshot_export|parent_custody_ack|carrier_close) context_ordinal=(\d{1,3})(?!\d)\s*$', cef_text, re.M):
         if int(engine) < 2 ** 64 and int(ordinal) <= 256:
             cef.append({'phase': 'capture_refused', 'engine': int(engine), 'stage': stage, 'context_ordinal': int(ordinal)})
     parent = []
@@ -301,7 +302,7 @@ class Fixture:
                 if cookie:
                     self.send_header('Set-Cookie', COOKIE + '=' + cookie + '; Path=/; Max-Age=86400; SameSite=Lax')
                 if session_cookie:
-                    self.send_header('Set-Cookie', SESSION_COOKIE + '=' + session_cookie + '; Path=/; SameSite=Lax')
+                    self.send_header('Set-Cookie', SESSION_COOKIE + '=' + session_cookie + '; Path=/')
                 self.end_headers()
                 try:
                     self.wfile.write(body)
@@ -597,7 +598,7 @@ def run(args):
             return min(cap, 240 - (time.monotonic() - started))
         def command(owner, action, **data):
             return call(client, 'obychnaya_komanda', id=owner, komanda={'deystvie': action, **data}, timeout=remaining())
-        def edit_super(definition):
+        def edit_super(definition, accepted=True):
             owner = definition['id']
             cef_path = device.data / 'profili' / owner / 'cef.log'
             if owner == PRIVATE_OWNER:
@@ -620,7 +621,7 @@ def run(args):
                                          'accepted' if isinstance(value, dict) and value.get('ok') is True else
                                          restart_failure_category(value.get('soobshchenie') if isinstance(value, dict) else None))
                 operation['accepted'] = operation['category'] == 'accepted'
-                require(operation['accepted'], 'Single-Super restart refused: ' + operation['category'])
+                require(operation['accepted'] is accepted, 'Single-Super restart outcome mismatch: ' + operation['category'])
             finally:
                 operation['trace'] = trace.close()
         def loaded(owner, *, evidence=None, **expected):
@@ -786,6 +787,59 @@ def run(args):
         report['cookie_continuity']['before_timezone_edit'] = cookie_continuity(initial, before_edit)
         require(all(report['cookie_continuity']['before_timezone_edit'].values()),
                 'Private close or route operations changed normal persistent/session cookies before timezone edit')
+        if sys.platform == 'win32':
+            # Close ONE owned 1x1 carrier while a real page is still visible.
+            # No test-only app hook, injected cookie response, or command retry.
+            import ctypes
+            from ctypes import wintypes
+            import psutil
+            u=ctypes.WinDLL('user32', use_last_error=True)
+            cbtype=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+            u.EnumChildWindows.argtypes=[wintypes.HWND,cbtype,wintypes.LPARAM]
+            u.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+            u.GetClassNameW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+            u.GetClientRect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+            u.IsWindowVisible.argtypes=[wintypes.HWND]
+            u.PostMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+            switch_super(client,a)
+            original_session=rows(client,a);original_lifecycle=lifecycle();pid=identity(original_lifecycle[a])[0]
+            birth=psutil.Process(pid).create_time();app_pid=native_app_identity(device)['pid']
+            from pywinauto import Desktop
+            roots=[w for w in Desktop(backend='win32').windows(process=app_pid,visible_only=True) if w.class_name()=='Tauri Window']
+            require(len(roots)==1,'Owned main window for carrier fault is ambiguous')
+            fault_root=roots[0].handle
+            require(app_pid in [p.pid for p in psutil.Process(pid).parents()], 'Carrier fault engine is not an owned child')
+            stop_fault=threading.Event();fault={'injected':False}
+            def close_owned_carrier():
+                deadline=time.monotonic()+8
+                while not stop_fault.is_set() and time.monotonic()<deadline:
+                    candidates=[];visible_pages=[]
+                    @cbtype
+                    def examine(hwnd,_):
+                        owner=wintypes.DWORD();u.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
+                        if owner.value!=pid:return True
+                        name=ctypes.create_unicode_buffer(80);u.GetClassNameW(hwnd,name,80)
+                        if name.value!='CefBrowserWindow':return True
+                        rect=wintypes.RECT();u.GetClientRect(hwnd,ctypes.byref(rect))
+                        if (rect.right,rect.bottom)==(1,1):candidates.append(hwnd)
+                        elif rect.right>32 and rect.bottom>32 and u.IsWindowVisible(hwnd):visible_pages.append(hwnd)
+                        return True
+                    u.EnumChildWindows(wintypes.HWND(fault_root),examine,0)
+                    if candidates and visible_pages:
+                        if psutil.Process(pid).create_time()!=birth:return
+                        fault['injected']=bool(u.PostMessageW(candidates[0],0x0010,0,0))
+                        fault['real_page_visible_when_carrier_closed']=True
+                        return
+                    stop_fault.wait(.002)
+            thread=threading.Thread(target=close_owned_carrier,daemon=True);thread.start()
+            report['stage']='owned-carrier-failure-before-edit'
+            try:edit_super(dict(records[0],timezone='Asia/Tokyo'),accepted=False)
+            finally:stop_fault.set();thread.join(timeout=2)
+            require(fault['injected'] and fault.get('real_page_visible_when_carrier_closed'), 'Owned carrier failure was not actually injected before page closure')
+            require(identity(lifecycle()[a])==identity(original_lifecycle[a]), 'Rejected edit changed native engine ownership')
+            after_refusal=rows(client,a)
+            require(after_refusal==original_session, 'Rejected preflight changed existing ordinary tabs or page identities')
+            report['checks'].append({'real_owned_carrier_failure_preflight_aborted':True,'existing_pages_and_engine_unchanged':True})
         report['stage'] = 'selected-super-edit'
         parent_before = native_app_identity(device)
         before = lifecycle()
