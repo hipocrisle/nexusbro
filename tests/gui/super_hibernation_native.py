@@ -67,6 +67,7 @@ class Fixture:
                     with owner.lock:
                         owner.receipts.append({'case':case,'lane':lane,'proof':True,
                             'auth':next((k for k,v in owner.tokens.items() if 'hb_session='+v in cookie and 'hb_persistent='+v in cookie),None),
+                            'unspecified_matches': bool(owner.tokens.get(lane)) and ('hb_unsupported='+owner.tokens[lane]) in cookie,
                             'storage':q.get('storage')==['true'],'scroll':float(q.get('scroll',['0'])[0]),
                             'trusted':q.get('trusted')==['true'],'resource_ready':q.get('ready')==['true'],
                             'clock':float(q.get('clock',['0'])[0])})
@@ -97,7 +98,10 @@ addEventListener('load',()=>report());addEventListener('scroll',e=>report(e.isTr
                     if seed:
                         self.send_header('Set-Cookie','hb_session='+token+'; Secure; HttpOnly; SameSite=Lax; Path=/')
                         self.send_header('Set-Cookie','hb_persistent='+token+'; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400')
-                    if case == 'unspecified': self.send_header('Set-Cookie','hb_unsupported=fixture; Secure; HttpOnly; Path=/')
+                    # Seed once only. Re-seeding on wake would hide a lost
+                    # session cookie; keep the secret token only in fixture RAM.
+                    if case == 'unspecified' and seed:
+                        self.send_header('Set-Cookie','hb_unsupported='+token+'; Secure; HttpOnly; Path=/')
                     self.send_header('Content-Type',kind); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(body))); self.end_headers()
                     try:self.wfile.write(body)
                     except (BrokenPipeError,ConnectionResetError):pass
@@ -362,7 +366,7 @@ def run(args):
                                            'ordinary_disk_profile_seeded':False,'disk_privacy_verified':False}
         refuse('pvt-hb-private');report['checks'].append('actual_private_CEF_process_and_temporary_profile_namespace_never_hibernate')
         stage='guarded-native-pages'
-        for case in ('audio','paused','draft','worker','download','unspecified'):
+        for case in ('audio','paused','draft','worker','download'):
             identifier='hb-'+case
             stage='native-refusal-'+case
             activate(identifier);assert_fresh_history(identifier)
@@ -392,6 +396,36 @@ def run(args):
             foreground(device);click_control(client,'.vkladka[data-super-id="'+identifier+'"] .krest',20)
             wait_for(lambda:identifier not in observed(),'Normal fixture close did not remove profile owner',20)
             wait_for(lambda:gone(old_owners),'Normally closed fixture engine did not exit',15)
+        stage='unspecified-session-native-sleep-wake'
+        identifier='hb-unspecified'
+        activate(identifier);assert_fresh_history(identifier)
+        wait_for(lambda:any(p.get('unspecified_matches') and p.get('auth')=='A' and p.get('storage')
+                            for p in latest_proof('unspecified')),'Unspecified session cookie seed proof absent',30)
+        before=running(identifier);owners=identities(before['pid'])
+        activate('hb-b')
+        asleep=wait_for(lambda:(lambda r:r if r['phase']=='Sleeping' else None)(observed()[identifier]),
+                        'Unspecified session cookie Super never slept',50)
+        require(asleep['generation']==before['generation'] and asleep['pid'] is None
+                and not asleep['profile_reserved'] and not asleep['lease_confirmed'],
+                'Unspecified session Sleeping retained a native owner or changed generation')
+        wait_for(lambda:gone(owners),'Unspecified session old native tree survived Sleeping',8)
+        receipts_before=len(latest_proof('unspecified'))
+        activate(identifier);after=running(identifier)
+        require(after['generation']>before['generation']
+                and (after['pid'],psutil.Process(after['pid']).create_time()) not in owners,
+                'Unspecified session wake did not replace the exited native generation')
+        proofs=wait_for(lambda:latest_proof('unspecified')[receipts_before:] or None,
+                        'Unspecified session restored page never reached origin',30)
+        # The product's actual native restore/readback admission barrier must
+        # verify explicit Lax before opening this origin. Then the server must
+        # receive the ORIGINAL session token; the response never seeds it again.
+        require(all(p['lane']=='A' and p['auth']=='A' and p['storage'] and p['unspecified_matches'] for p in proofs),
+                'Whole-engine wake lost unspecified session token or existing cookie/storage/route')
+        report['checks'].append('unspecified_samesite_session_actual_sleep_exit_wake_explicit_Lax_native_readback_original_server_token')
+        old_owners=identities(after['pid'])
+        foreground(device);click_control(client,'.vkladka[data-super-id="'+identifier+'"] .krest',20)
+        wait_for(lambda:identifier not in observed(),'Normally closed unspecified fixture retained profile owner',20)
+        wait_for(lambda:gone(old_owners),'Normally closed unspecified fixture engine did not exit',15)
         stage='pinned-native-refusal'
         activate('hb-pinned');refuse('hb-pinned');report['checks'].append('pinned_ordinary_page_protects_whole_super')
         stage='multiple-effective-context-native-refusal'
@@ -411,7 +445,7 @@ def run(args):
         require(len(fixture.records('keeper'))==before_hits,'Dead configured proxy used Direct or other origin fallback')
         require(all(r.get('lane')!='Direct' for r in fixture.receipts),'A native origin request bypassed configured route')
         report['checks'].append('real_unavailable_configured_B_proxy_never_falls_back_to_Direct_or_other_profile')
-        report['coverage']={'cookie_storage_scroll':'three_whole_native_process_replacements','rapid_wake_phase':transition['phase'],'private_media_draft_worker_download_unsupported_multicontext_extra_window':'native_refusal','atomic_overlap':'parent_lease_and_OS_exit_identity_checks_not_exhaustive_scheduler_trace'}
+        report['coverage']={'cookie_storage_scroll':'three_whole_native_process_replacements','rapid_wake_phase':transition['phase'],'private_media_draft_worker_download_multicontext_extra_window':'native_refusal','unspecified_session':'actual_sleep_exit_wake_conservative_Lax_native_readback_and_original_header_token','atomic_overlap':'parent_lease_and_OS_exit_identity_checks_not_exhaustive_scheduler_trace'}
         report['lifecycle_trace']=list(trace)
         report['completed']=True;report['product_hibernation_accepted']=True;code=0
     except Exception as error:
