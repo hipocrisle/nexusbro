@@ -327,6 +327,11 @@ pub fn before_popup(
     };
     let mut configured = info.clone();
     if kind == Surface::Tab {
+        // CEF 156 Alloy popup initialization deadlocks under browser-target
+        // debugger auto-attach (upstream cef#4308). An explicit Chrome child
+        // style is supported even with an Alloy opener; it keeps Chromium's
+        // original popup contents/request/context and has no browser toolbar.
+        configured.runtime_style = RuntimeStyle::CHROME;
         #[cfg(target_os = "windows")]
         let parent_handle = sys::HWND(parent.window as usize as *mut sys::HWND__);
         #[cfg(not(target_os = "windows"))]
