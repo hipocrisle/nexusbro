@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "diagnostic_only": true,
+  "product_acceptance": false,
+  "completed": true,
+  "platform": "linux",
+  "checks": [
+    "actual_browser_getVersion_response",
+    "actual_browser_host_runtime_style_chrome_roots",
+    "actual_DIRECT_PAGE_paused_timezone_ACK_cross_first_script_and_opener",
+    "actual_owned_process_page_target_enumerated",
+    "owned_native_tree_has_no_TCP_LISTEN_before_or_after_pipe_calls"
+  ],
+  "cleanup_forced": false,
+  "application_sha256": "b0bcf75b1988ae33681daccb5c749fac96fabf5323b7073dfecfbfa0c9f2ff1a",
+  "native_style": {
+    "initial_roots": 3,
+    "all_chrome": true,
+    "surface": "child"
+  },
+  "pause_handshake": {
+    "tab_attached": 0,
+    "page_attached": 5,
+    "new_tab_waiting": false,
+    "new_page_waiting": true,
+    "tab_recursive_ack": false,
+    "new_page_timezone_ack": true,
+    "new_page_resume_ack": true,
+    "new_tab_resume_ack": false,
+    "tab_guard_before_resume": false,
+    "timezone_queued_before_tab_resume": false,
+    "opener_bound_pages": 1,
+    "unknown_root_count": 2,
+    "mode": "early_other_queue_page_resume",
+    "initial_target_types": {
+      "tab": 3,
+      "page": 3
+    },
+    "stage": "first_script_receipt",
+    "created_type_categories": [
+      "page",
+      "page",
+      "page",
+      "page"
+    ],
+    "page_lifecycle": [
+      {
+        "initial_type": "page",
+        "current_type": "page",
+        "waiting": false,
+        "opener_present": false,
+        "parent_match": false,
+        "knownroot": true,
+        "timezone_ack": true,
+        "resumed": false
+      },
+      {
+        "initial_type": "page",
+        "current_type": "page",
+        "waiting": false,
+        "opener_present": false,
+        "parent_match": false,
+        "knownroot": true,
+        "timezone_ack": true,
+        "resumed": false
+      },
+      {
+        "initial_type": "page",
+        "current_type": "page",
+        "waiting": false,
+        "opener_present": false,
+        "parent_match": false,
+        "knownroot": true,
+        "timezone_ack": true,
+        "resumed": false
+      },
+      {
+        "initial_type": "page",
+        "current_type": "page",
+        "waiting": false,
+        "opener_present": false,
+        "parent_match": false,
+        "knownroot": true,
+        "timezone_ack": true,
+        "resumed": false
+      },
+      {
+        "initial_type": "page",
+        "current_type": "page",
+        "waiting": true,
+        "opener_present": true,
+        "parent_match": true,
+        "knownroot": false,
+        "timezone_ack": true,
+        "resumed": true
+      }
+    ],
+    "cross_site_fixture": true,
+    "observed_target_counts": {
+      "tab": 3,
+      "page": 3
+    },
+    "discovered_new_targets": [],
+    "page_timezone_queued_before_resume": true,
+    "page_timezone_acked_before_resume": false,
+    "child_channels": {
+      "browser_version": {
+        "status": "ack"
+      },
+      "frame_tree": {
+        "status": "pending"
+      },
+      "metrics": {
+        "status": "pending"
+      }
+    },
+    "trusted_input": true,
+    "returned_window_proxy_nonnull": true,
+    "first_script_zone": "Asia/Almaty",
+    "first_script_offset": -300,
+    "opener_source_origin_verified": true
+  },
+  "tcp_listener_observation": {
+    "before_count": 0,
+    "after_count": 0,
+    "observed_count": 0,
+    "owned_process_identities": 12
+  },
+  "native_exit_code": 0,
+  "owned_tree_gone": true
+}
