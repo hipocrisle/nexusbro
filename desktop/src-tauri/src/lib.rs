@@ -6,6 +6,8 @@
 
 #[cfg(target_os = "windows")]
 mod cef_events;
+mod cef_private_devtools;
+mod cef_popup_gate;
 mod popup_menu;
 mod timezone_protocol;
 mod cef_timezone;

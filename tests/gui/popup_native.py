@@ -31,7 +31,7 @@ from youtube_player_native import OwnedWindowManager, close_for_privacy, foregro
 
 OWNER = 'popup-native'
 COOKIE = 'nb_popup_fixture'
-SCENARIOS = ('blank', 'reuse', 'post', 'cross', 'offline')
+SCENARIOS = ('blank', 'reuse', 'post', 'payment', 'cross', 'offline')
 SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,'
             'offset:new Date("2026-12-01T12:00:00Z").getTimezoneOffset(),'
             'width:innerWidth,height:innerHeight,opener:!!opener})')
@@ -169,7 +169,10 @@ class Fixture:
                 + json.dumps(self.url(nonce, '/popup')) + ';'
                 'const i=document.createElement("input");i.name="proof";i.value=' + json.dumps(case['post'])
                 + ';f.append(i);document.body.append(f);f.submit();')
-        if scenario == 'post':
+        if scenario == 'payment':
+            action = ('opened=window.open("",name,features);original=opened;'
+                      'report({kind:"opened",trusted:e.isTrusted,nonnull:!!opened});')
+        elif scenario == 'post':
             # NO preliminary window.open: a new named form target exercises
             # Chromium's genuine popup POST creation, not an existing window's
             # later navigation. HTMLFormElement.submit has no WindowProxy result.
@@ -183,7 +186,9 @@ class Fixture:
                          'opened.document.open();opened.document.write(' + json.dumps(child) + ');opened.document.close();'))
         # Same named WindowProxy is reused with exactly one additional trusted
         # click. The old native handle MUST remain unchanged in the driver.
-        second = ('const again=window.open("",name,features);'
+        second = (form + 'report({kind:"payment_submitted",trusted:e.isTrusted,same:opened===original});'
+                  if scenario == 'payment' else
+                  'const again=window.open("",name,features);'
                   'report({kind:"reused",trusted:e.isTrusted,same:again===original,same_document:again?.popupIdentity===nonce});'
                   'opened=again;' if scenario == 'reuse' else
                   'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});')
@@ -224,8 +229,12 @@ class Fixture:
         snap = child['value'].get('first', {})
         require(snap.get('zone') == 'Asia/Almaty' and snap.get('offset') == -300 and snap.get('opener') is True,
                 'Popup first script lost selected timezone or opener')
-        require(300 <= snap.get('width', 0) <= 600 and 200 <= snap.get('height', 0) <= 500,
-                'Popup ignored requested compact viewport')
+        if self.cases[nonce]['scenario'] == 'post':
+            require(200 <= snap.get('width', 0) <= 1920 and 150 <= snap.get('height', 0) <= 1080,
+                    'Adopted POST tab has no actual viewport')
+        else:
+            require(abs(snap.get('width', 0) - 420) <= 32 and abs(snap.get('height', 0) - 320) <= 64,
+                    'Popup ignored requested compact viewport')
         require(message['value'].get('first') == snap, 'Popup and opener received different first-script facts')
         if cookie is not None:
             require(child['cookie'] == cookie and message['cookie'] == cookie,
@@ -277,7 +286,7 @@ def popup_window(device, baseline):
         if not added:
             return None
         key = added.pop(); geometry = current[key]
-        require(300 <= geometry['width'] <= 700 and 200 <= geometry['height'] <= 600,
+        require(388 <= geometry['width'] <= 484 and 288 <= geometry['height'] <= 416,
                 'Actual popup OS window is not compact')
         return key, geometry
     return wait_for(ready, 'No actual owned top-level CEF popup appeared', 15)
@@ -336,9 +345,37 @@ def run(args):
             before = rows(client, OWNER); baseline = native_windows(device)
             cookie = wait_for(lambda: fixture.seen(nonce, 'parent'), 'Parent HTTP cookie witness missing')[-1]['cookie']
             physical_action(device, fixture.cases[nonce]['color'])
-            handle, geometry = popup_window(device, baseline)
-            fixture.witness(nonce, lane, cookie if kind != 'cross' else None)
+            adopted = None
             if kind == 'post':
+                def actual_tab():
+                    current = rows(client, OWNER)
+                    old_ids = {t['id'] for t in before['vkladki']}
+                    added = [t for t in current['vkladki'] if t['id'] not in old_ids]
+                    require(len(added) <= 1, 'POST form created multiple ordinary rows')
+                    if not added: return None
+                    tab = added[0]
+                    if tab.get('zagruzka') or tab.get('zagolovok') != 'PopupNative:' + nonce: return None
+                    require(tab.get('browser_id', 0) > 0 and tab['browser_id'] != parent['browser_id'],
+                            'POST form did not adopt an actual distinct Chromium browser')
+                    require(bool(tab.get('privatnaya')) == private and tab.get('route', {'kind': 'inherit'}) == parent.get('route', {'kind': 'inherit'}),
+                            'Adopted POST tab lost opener route/privacy')
+                    return tab
+                adopted = wait_for(actual_tab, 'Fresh POST form target was not adopted as a real native tab', 20)
+                require(set(native_windows(device)) == set(baseline), 'Fresh POST target unexpectedly created another OS window')
+                handle = None
+                geometry = {'surface': 'adopted_native_tab', 'distinct_browser': True}
+            else:
+                handle, geometry = popup_window(device, baseline)
+            if kind == 'payment':
+                # Blank preopened WindowProxy/native window MUST survive the
+                # later form target POST, as in real payment/login flows.
+                physical_action(device, fixture.cases[nonce]['color'])
+                submitted = wait_for(lambda: fixture.seen(nonce, 'payment_submitted'), 'Trusted payment POST submission missing')[-1]
+                require(submitted['value'].get('trusted') is True and submitted['value'].get('same') is True,
+                        'Payment POST lost its preopened original WindowProxy')
+                require(set(native_windows(device)) - set(baseline) == {handle}, 'Payment POST replaced the preopened native window')
+            fixture.witness(nonce, lane, cookie if kind != 'cross' else None)
+            if kind in ('post', 'payment'):
                 request = wait_for(lambda: fixture.seen(nonce, 'request'), 'Actual popup POST request missing')[-1]
                 require(request['post_valid'] and request['cookie'] == cookie and request['lane'] == lane,
                         'Popup form target lost POST body, route or cookie context')
@@ -349,19 +386,28 @@ def run(args):
                         'Named popup did not reuse its actual original WindowProxy')
                 require(set(native_windows(device)) - set(baseline) == {handle}, 'Named popup created/replaced its native window')
             after = rows(client, OWNER)
-            require(len(after['vkladki']) == len(before['vkladki']) and after['aktivnaya'] == parent['id'],
-                    'Popup was substituted with an ordinary tab or changed the selected tab')
+            require(len(after['vkladki']) == len(before['vkladki']) + (1 if adopted else 0),
+                    'Popup changed the ordinary tab count outside its native adoption')
+            if adopted:
+                call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': parent['id']})
+                loaded(fixture.url(nonce), private)
+            else:
+                require(after['aktivnaya'] == parent['id'], 'Compact popup changed the selected ordinary tab')
             physical_action(device, fixture.cases[nonce]['color'])
-            wait_for(lambda: handle not in native_windows(device), 'window.close did not destroy the actual popup', 15)
+            if adopted:
+                wait_for(lambda: all(t['id'] != adopted['id'] for t in rows(client, OWNER)['vkladki']),
+                         'window.close did not remove the actual adopted Chromium tab', 15)
+            else:
+                wait_for(lambda: handle not in native_windows(device), 'window.close did not destroy the actual popup', 15)
             closed = rows(client, OWNER)
             require(len(closed['vkladki']) == len(before['vkladki']) and closed['aktivnaya'] == parent['id'],
                     'Popup close changed ordinary tabs or their selection')
             report['checks'].append({'scenario': kind, 'lane': lane, 'private': private,
-                                     'native_window': geometry, 'first_script_and_opener': True,
-                                     'ordinary_tab_count_unchanged': True, 'closed_by_script': True})
+                                     'native_surface': geometry, 'first_script_and_opener': True,
+                                     'ordinary_tab_count_restored': True, 'closed_by_script': True})
             return cookie
         direct_cookie = scenario('blank', nonce=first)
-        for kind in ('reuse', 'post', 'cross'):
+        for kind in ('reuse', 'post', 'payment', 'cross'):
             scenario(kind)
         report['stage'] = 'route-setup'
         active = rows(client, OWNER)['aktivnaya']; old = next(t for t in rows(client, OWNER)['vkladki'] if t['id'] == active)
@@ -468,6 +514,9 @@ def self_test():
                         'POST fixture stopped exercising a genuinely new form target')
             else:
                 require('window.open(' in parent, 'Fixture lost its actual window.open operation')
+            if scenario == 'payment':
+                require('payment_submitted' in parent and 'f.submit()' in parent,
+                        'Payment fixture lost its preopened-window POST reuse')
             require(popup.index('const first=') < popup.index('fetch('), 'Popup first-script sample moved after network work')
             require('opener.postMessage' in popup and 'window.close()' in popup, 'Fixture lost opener/close operations')
         require(fixture.lane(123) == 'Direct', 'Unknown peer mislabeled as SOCKS')

@@ -528,6 +528,9 @@ jobs:
           cargo test --release --target ${{ matrix.target }} --lib super_hibernation_parent::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib app_shutdown_protocol::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib memory_bootstrap:: -- --test-threads=1
+          cargo test --release --target ${{ matrix.target }} --lib cef_private_devtools:: -- --test-threads=1
+          cargo test --release --target ${{ matrix.target }} --lib cef_popup_gate:: -- --test-threads=1
+          cargo test --release --target ${{ matrix.target }} --lib cef_vkladki::web_popup:: -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib super_restart_parent::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib cef_vkladki::cef_super_restart::tests -- --test-threads=1
           cargo test --release --target ${{ matrix.target }} --lib app_shutdown_parent::tests -- --test-threads=1
@@ -619,6 +622,28 @@ jobs:
           # executable whose Tauri resource_dir still points at /usr/lib.
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo dpkg -i "${debs[0]}"
+      - name: Native original-request popup Window and Tab acceptance
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            BIN=.dev-check/installed/nexusbro.exe
+            CEF=.dev-check/installed
+          else
+            BIN=/usr/bin/nexusbro
+            CEF=/usr/lib/NexusBro
+          fi
+          python tests/gui/popup_native.py --self-test
+          python tests/gui/popup_native.py --exe "$BIN" --cef "$CEF" --out .dev-check/popup-native
+      - name: Preserve native popup Window and Tab evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: popup-native-${{ matrix.os }}
+          path: .dev-check/popup-native/result.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native first-script timezone isolation before long GUI acceptance
         timeout-minutes: 6
         shell: bash
@@ -1322,6 +1347,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install Pillow pyautogui pywinauto psutil websocket-client cryptography
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native Windows original-request popup gate
+        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        timeout-minutes: 7
+        shell: pwsh
+        run: |
+          python tests/gui/popup_native.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/gui/popup_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/popup-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve Windows runtime popup evidence
+        if: always() && !inputs.runtime_memory_only && !inputs.runtime_baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: popup-native-windows-reuse
+          path: .dev-check/popup-native/result.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native Windows first-script timezone gate before long runtime acceptance
         if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
         timeout-minutes: 6
@@ -1663,6 +1705,21 @@ jobs:
           mv .dev-check/cef/Resources/* .dev-check/cef/
           chmod +x .dev-check/native-binary/nexusbro .dev-check/backend-package/nexusbro-sync-server
           (cd .dev-check/backend-package && sha256sum -c SHA256SUMS)
+      - name: Native Linux original-request popup gate
+        if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          python3 tests/gui/popup_native.py --self-test
+          python3 tests/gui/popup_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/popup-native
+      - name: Preserve Linux runtime popup evidence
+        if: always() && !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed'
+        uses: actions/upload-artifact@v4
+        with:
+          name: popup-native-linux-reuse
+          path: .dev-check/popup-native/result.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native Linux first-script timezone gate before long runtime acceptance
         if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
         timeout-minutes: 6

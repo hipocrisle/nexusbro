@@ -1,3 +1,5 @@
+#[path = "cef_web_popup.rs"]
+pub(crate) mod web_popup;
 #[path = "cef_super_restart.rs"]
 mod cef_super_restart;
 #[path = "cef_super_hibernation.rs"]
@@ -11,6 +13,7 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub(crate) enum Sobytie {
+    WebPopupCreated(u64),
     #[cfg(target_os="linux")]
     NativeGotFocus{tab:u64,browser:i32,epoch:u64},
     Sluzhebnoe(serde_json::Value),
@@ -49,9 +52,10 @@ pub(crate) enum Sobytie {
 wrap_display_handler! {
     struct VidStranicy { id: u64, tx: Sender<Sobytie>, privatnaya:bool, bootstrap:std::sync::Arc<crate::memory_bootstrap::Bootstrap> }
     impl DisplayHandler {
-        fn on_fullscreen_mode_change(&self,browser:Option<&mut Browser>,fullscreen:i32){if let Some(browser)=browser{if let Some((operation,document,_))=crate::cef_youtube::media(browser){let _=self.tx.send(Sobytie::YoutubeFullscreen{browser:browser.identifier(),tab:self.id,operation,document,fullscreen:fullscreen!=0});}}}
+        fn on_fullscreen_mode_change(&self,browser:Option<&mut Browser>,fullscreen:i32){if self.bootstrap.native_popup_window(){return;}if let Some(browser)=browser{if let Some((operation,document,_))=crate::cef_youtube::media(browser){let _=self.tx.send(Sobytie::YoutubeFullscreen{browser:browser.identifier(),tab:self.id,operation,document,fullscreen:fullscreen!=0});}}}
         fn on_media_access_change(&self,browser:Option<&mut Browser>,has_video_access:i32,has_audio_access:i32){if let Some(b)=browser{crate::memory_guard::capture(b.identifier(),has_video_access!=0||has_audio_access!=0);}}
         fn on_console_message(&self,browser:Option<&mut Browser>,_level:LogSeverity,message:Option<&CefString>,source:Option<&CefString>,_line:i32)->i32{
+            if self.bootstrap.native_popup_window(){return 0;}
             if message.is_some_and(|m|m.to_string()=="__NEXUSBRO_LIGHT_FOCUS__") {
                 if let (Some(browser),Some(source))=(browser.as_ref(),source) {
                     crate::cef_youtube_focus::request(browser,self.id,&source.to_string(),&self.tx);
@@ -75,15 +79,18 @@ wrap_display_handler! {
         }
 
         fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            if self.bootstrap.native_popup_window(){return;}
             crate::cef_interfeys::ikonka(self.id, self.tx.clone(), browser, icon_urls);
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if self.bootstrap.native_popup_window(){if let(Some(ticket),Some(b))=(self.bootstrap.native_popup_ticket(),browser.as_deref()){web_popup::refresh_caption_later(ticket,b);}return;}
             if self.bootstrap.waiting_for_target(){return;}
             if let (Some(b),Some(t)) = (browser,title) { let _ = self.tx.send(Sobytie::Zagolovok(self.id, b.identifier(), t.to_string())); }
         }
         // ⛔ Без `mut` в объявлении: грамматика `wrap_*!` принимает только
         // шаблон `имя: тип`, иначе «no rules expected». Внутри берём `&mut`.
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            if self.bootstrap.native_popup_window(){if let(Some(ticket),Some(b))=(self.bootstrap.native_popup_ticket(),browser.as_deref()){web_popup::refresh_caption(ticket,b);}return;}
             if frame.as_ref().map(|f| f.is_main() != 0).unwrap_or(false) {
                 if let Some(u) = url {
                     let u = u.to_string();
@@ -104,7 +111,7 @@ wrap_load_handler! {
             if (200..600).contains(&_http_status_code)&&frame.as_ref().is_some_and(|f|f.is_main()!=0){if let Some(b)=browser.as_ref(){crate::memory_guard::load_succeeded(b.identifier());}}
             if self.bootstrap.waiting_for_target(){return;}
             if self.bootstrap.approved(){if let (Some(browser),Some(frame))=(browser.as_ref(),frame.as_ref()){crate::cef_youtube_resume_fixture::loaded(browser,frame);}}
-            if frame.as_ref().is_some_and(|f|f.is_main()!=0){if let Some(b)=browser.as_ref(){crate::password_cef::install(b,self.id,self.privatnaya,self.tx.clone());let _=self.tx.send(Sobytie::MemoryLoaded(self.id,b.identifier(),frame.as_ref().map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default()));}}
+            if frame.as_ref().is_some_and(|f|f.is_main()!=0){if let Some(b)=browser.as_ref(){if !self.bootstrap.native_popup_window(){crate::password_cef::install(b,self.id,self.privatnaya,self.tx.clone());}let _=self.tx.send(Sobytie::MemoryLoaded(self.id,b.identifier(),frame.as_ref().map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default()));}}
             if !crate::borba_s_reklamoy::vklyuchena() { return; }
             if let Some(f) = frame {
                 if f.is_main() != 0 {
@@ -150,18 +157,20 @@ wrap_load_handler! {
 wrap_life_span_handler! {
     struct ZhiznStranicy { id: u64, tx: Sender<Sobytie>, privatnaya:bool, bootstrap:std::sync::Arc<crate::memory_bootstrap::Bootstrap> }
     impl LifeSpanHandler {
-        fn on_after_created(&self,browser:Option<&mut Browser>){if let Some(b)=browser{crate::memory_bootstrap::start(b,self.bootstrap.clone());}}
-        fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
-            target_url: Option<&CefString>, _target_frame_name: Option<&CefString>, target_disposition: WindowOpenDisposition,
-            _user_gesture: i32, _popup_features: Option<&PopupFeatures>, _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
-            _extra_info: Option<&mut Option<DictionaryValue>>, _no_javascript_access: Option<&mut i32>) -> i32 {
-            if let Some(u) = target_url {
-                crate::cef_interfeys::open_link(self.id,&u.to_string(),self.privatnaya||target_disposition==WindowOpenDisposition::OFF_THE_RECORD,target_disposition==WindowOpenDisposition::NEW_BACKGROUND_TAB,&self.tx);
-            }
-            1
+        fn on_after_created(&self,browser:Option<&mut Browser>){if let Some(b)=browser{if let Some(ticket)=self.bootstrap.native_popup_ticket(){if !web_popup::after_created(ticket,b){return;}}crate::memory_bootstrap::start(b,self.bootstrap.clone());}}
+        fn on_before_popup_aborted(&self,browser:Option<&mut Browser>,popup_id:i32){if let Some(b)=browser{web_popup::before_popup_aborted(b.identifier(),popup_id);}}
+        fn on_before_popup(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,popup_id:i32,
+            target_url:Option<&CefString>,target_frame_name:Option<&CefString>,target_disposition:WindowOpenDisposition,
+            _user_gesture:i32,popup_features:Option<&PopupFeatures>,window_info:Option<&mut WindowInfo>,
+            client:Option<&mut Option<Client>>,_settings:Option<&mut BrowserSettings>,extra_info:Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access:Option<&mut i32>)->i32{
+            let (Some(browser),Some(info),Some(client),Some(extra))=(browser,window_info,client,extra_info)else{return 1;};
+            let canceled=web_popup::before_popup(browser,frame.as_deref(),popup_id,&target_url.map(|u|u.to_string()).unwrap_or_default(),&target_frame_name.map(|u|u.to_string()).unwrap_or_default(),target_disposition,popup_features,info,client,extra);
+            if canceled&&web_popup::allow_notice(browser.identifier()){let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"popup-error","id":self.id,"error":"Не удалось безопасно открыть дополнительное окно. Дождитесь загрузки страницы или закройте лишние окна и повторите."})));}
+            i32::from(canceled)
         }
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            if let(Some(ticket),Some(browser))=(self.bootstrap.native_popup_ticket(),browser.as_deref()){return web_popup::do_close(ticket,browser);}
             #[cfg(target_os = "windows")]
             {
                 // CEF по умолчанию посылает WM_CLOSE верхнему родителю — Tauri!
@@ -176,6 +185,8 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(browser)=browser{
                 let identity=browser.identifier();
+                if let Some(ticket)=self.bootstrap.native_popup_ticket(){web_popup::closed(ticket,identity);}
+                web_popup::opener_closed(identity);crate::cef_popup_gate::forget(identity);
                 crate::cef_youtube_fullscreen::leaving(identity,self.id,&self.tx);
                 crate::youtube_light_jobs::cancel(identity);
                 crate::youtube_light_aux::cancel(identity);
@@ -298,6 +309,16 @@ wrap_request_handler! {
     }
 }
 
+fn popup_lock_shortcut(event:&KeyEvent)->bool{
+ matches!(event.type_,KeyEventType::RAWKEYDOWN|KeyEventType::KEYDOWN)&&event.modifiers&(1<<2)!=0&&event.modifiers&(1<<1)!=0&&event.modifiers&((1<<3)|(1<<7))==0&&crate::cef_interfeys::shortcut_code(event)==76
+}
+wrap_keyboard_handler!{struct PopupKeyboard{id:u64,tx:Sender<Sobytie>}impl KeyboardHandler{
+ fn on_pre_key_event(&self,_browser:Option<&mut Browser>,event:Option<&KeyEvent>,_os_event:Option<&mut crate::cef_interfeys::NativeKeyEvent>,is_keyboard_shortcut:Option<&mut i32>)->i32{
+  if !event.is_some_and(popup_lock_shortcut){return 0;}
+  if let Some(shortcut)=is_keyboard_shortcut{*shortcut=1;}
+  let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"browser-lock","id":self.id})));1
+ }
+}}
 wrap_client! {
     struct KlientVkladki { id: u64, tx: Sender<Sobytie>, privatnaya:bool, bootstrap:std::sync::Arc<crate::memory_bootstrap::Bootstrap> }
     impl Client {
@@ -327,9 +348,9 @@ wrap_client! {
         fn jsdialog_handler(&self)->Option<JsdialogHandler>{Some(MemoryDialog::new(self.id,self.tx.clone()))}
         fn download_handler(&self)->Option<DownloadHandler>{Some(crate::zagruzki::handler(self.id,self.tx.clone(),self.privatnaya))}
         fn find_handler(&self) -> Option<FindHandler> { Some(crate::poisk::handler(self.id, self.tx.clone())) }
-        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(crate::cef_interfeys::klaviatura(self.id, self.tx.clone())) }
-        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::cef_interfeys::menyu(self.id, self.tx.clone(), self.privatnaya)) }
-        fn focus_handler(&self) -> Option<FocusHandler> { Some(FokusStranicy::new(self.id, self.tx.clone())) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {if self.bootstrap.native_popup_window(){Some(PopupKeyboard::new(self.id,self.tx.clone()))}else{Some(crate::cef_interfeys::klaviatura(self.id, self.tx.clone()))}}
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {if self.bootstrap.native_popup_window(){None}else{Some(crate::cef_interfeys::menyu(self.id, self.tx.clone(), self.privatnaya))}}
+        fn focus_handler(&self) -> Option<FocusHandler> {if self.bootstrap.native_popup_window(){None}else{Some(FokusStranicy::new(self.id, self.tx.clone()))}}
         fn request_handler(&self) -> Option<RequestHandler> { Some(SboyStranicy::new(self.id, self.privatnaya, self.tx.clone(),self.bootstrap.clone())) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(VidStranicy::new(self.id, self.tx.clone(), self.privatnaya,self.bootstrap.clone())) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(ZagruzkaStranicy::new(self.id, self.tx.clone(), self.privatnaya,self.bootstrap.clone())) }
@@ -512,9 +533,15 @@ fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,priv
         );
     }
     k.routes.borrow_mut().record_browser(b.identifier(),route.key.clone());
+    let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();web_popup::record_opener(k.okno,id,&b,choice,route.key.clone(),privatnaya);
     Ok(Some(b))
 }
 
+fn reserve_popup_ids(k:&Konteyner,s:&mut Sessiya,tx:&Sender<Sobytie>){
+ if web_popup::pool_len(k.okno)>=8{return;}
+ let ids=if web_popup::pool_len(k.okno)<8{let mut ids=Vec::new();for _ in 0..32{if let Some(next)=s.sleduyushchaya.checked_add(1).filter(|n|*n<u64::MAX-1024){ids.push(s.sleduyushchaya);s.sleduyushchaya=next;}else{break;}}ids}else{Vec::new()};
+ let(w,h)=k.razmer().unwrap_or((1200,700));web_popup::register_host(k.okno,Mesto{x:0,y:0,w,h},k.routes.clone(),tx.clone(),ids);
+}
 fn pokazat(s: &Sessiya, b: &HashMap<u64, Browser>) {
     for (id, b) in b {
         let _ = sistema::pokazat(handle(b), *id == s.aktivnaya && !s.vkladki.iter().any(|v|v.id==*id&&v.memory_pending));
@@ -556,6 +583,8 @@ pub fn rabotat(
         cef_super_hibernation::restore_startup(&k,&mut s,&tx,&rx)?
     }else{HashMap::new()};
     for v in &s.vkladki{k.choices.borrow_mut().insert(v.id,v.route.clone());}
+    reserve_popup_ids(&k,&mut s,&tx);
+    web_popup::set_locked(initially_locked);
     let mut brauzery = HashMap::new();
     if initially_locked{for tab in &mut s.vkladki{tab.otlozhena=true;}let _=sistema::pokazat(k.okno,false);}
     for v in &s.vkladki {
@@ -720,6 +749,7 @@ fn memory_blocked(id:u64,automatic:bool,s:&Sessiya,browsers:&HashMap<u64,Browser
 fn memory_blocked_scoped(id:u64,automatic:bool,s:&Sessiya,browsers:&HashMap<u64,Browser>,pending_tools:&HashMap<u64,std::time::Instant>,force_private:bool,allow_selected:bool)->Option<&'static str>{
     let Some(tab)=s.vkladki.iter().find(|v|v.id==id)else{return Some("Вкладка уже закрыта");};
     let Some(browser)=browsers.get(&id)else{return Some("Вкладка уже выгружена");};
+    if web_popup::protects(browser.identifier()){return Some("Вкладка связана с дополнительным окном");}
     if crate::cef_page_save::active(browser.identifier()){return Some("Вкладка сохраняет страницу");}
     if crate::youtube_light_jobs::active(browser.identifier())||crate::cef_youtube_download::active(browser.identifier()){return Some("Вкладка подготавливает или скачивает видео");}
     if allow_selected&&browser.main_frame().map(|f|CefString::from(&f.url()).to_string()).as_deref()!=Some(tab.adres.as_str()){return Some("Адрес документа ещё не подтверждён");}
@@ -832,6 +862,7 @@ impl Rabota {
     fn app_shutdown_close(&mut self){
         self.closing=true;
         if self.label.is_empty(){
+            web_popup::close_all();
             crate::youtube_light_jobs::cancel_all();crate::youtube_light_aux::cancel_all();
             crate::cef_youtube::clear_probes();
         }
@@ -897,6 +928,7 @@ impl Rabota {
             match event {
             Sobytie::Komanda(Komanda::SuperRestartAck{request})=>cef_super_restart::ack(&request),
             Sobytie::Komanda(Komanda::BrowserLocked{locked,generation})=>{self.set_browser_locked(locked,generation);},
+            Sobytie::WebPopupCreated(ticket)=>{web_popup::bootstrap_ready(ticket,false);}
             Sobytie::YoutubeReady(ready)=>{crate::youtube_light_jobs::finish(ready.browser,ready.operation);}
             Sobytie::YoutubeResumeFixtureReady(ready)=>crate::cef_youtube_resume_fixture::discard(ready),
             Sobytie::YoutubeFocus{..}=>crate::cef_youtube_focus::finish(),
@@ -939,11 +971,11 @@ impl Rabota {
         Ok(())
     }
     fn app_shutdown_closed(&self)->bool{
-        self.brauzery.is_empty()&&self.devtools.is_empty()&&self.devtools_pending.is_empty()
+        ( !self.label.is_empty()||web_popup::drained())&&self.brauzery.is_empty()&&self.devtools.is_empty()&&self.devtools_pending.is_empty()
             &&self.hibernate.app_shutdown_drained()&&self.extras.values().all(|extra|extra.app_shutdown_closed())
     }
     fn hibernate_safe(&self)->bool{
-        self.label.is_empty()&&self.extras.is_empty()&&!self.force_private&&!self.browser_locked&&!self.closing
+        !web_popup::has_live()&&self.label.is_empty()&&self.extras.is_empty()&&!self.force_private&&!self.browser_locked&&!self.closing
         &&self.route_attempts.is_empty()&&self.sleep_requests.is_empty()&&self.pending_downloads.is_empty()&&self.devtools.is_empty()&&self.devtools_pending.is_empty()&&self.perevody.is_empty()&&self.data_requests.is_empty()&&self.deferred_actions.is_empty()
         &&self.s.vkladki.iter().all(|v|!v.privatnaya&&!v.route_pending&&v.route_error.is_none())
         &&!(crate::youtube_light_jobs::any_active()||(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active()))
@@ -985,6 +1017,7 @@ impl Rabota {
                                 // Alias change to exactly the same effective route: no reload.
                                 self.k.choices.borrow_mut().insert(id,attempt.route.clone());
                                 self.k.routes.borrow_mut().bind(attempt.route.clone(),prepared.clone());
+                                if let Some(browser)=self.brauzery.get(&id){web_popup::record_opener(self.k.okno,id,browser,attempt.route.clone(),prepared.key.clone(),tab.privatnaya||self.force_private);}
                                 if let Some(tab)=self.s.vkladki.iter_mut().find(|v|v.id==id){tab.route=attempt.route.clone();tab.route_pending=false;tab.route_error=None;}
                                 route_result(&self.tx,id,attempt.generation,attempt.expected,None);changed=true;continue;
                             }
@@ -1088,6 +1121,8 @@ impl Rabota {
         self.sync_native_visibility();
     }
     fn shag(&mut self) -> anyhow::Result<()> {
+        reserve_popup_ids(&self.k,&mut self.s,&self.tx);
+        if self.label.is_empty(){crate::cef_popup_gate::poll();web_popup::poll();}
         crate::cef_youtube_resume_fixture::poll();
         crate::cef_youtube::poll_probes();
         crate::cef_youtube_resume::maintenance(&self.brauzery);
@@ -1096,6 +1131,7 @@ impl Rabota {
         let incoming=self.rx.try_iter().take(128).collect::<Vec<_>>();
         for event in &incoming{match event{
             Sobytie::Komanda(Komanda::SuperRestartPrepare{prepare}) if self.label.is_empty()=>{
+                if web_popup::has_live(){let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"super-restart-refused","request":prepare.request,"reason":"native_popup_protected"})));continue;}
                 if cef_super_restart::active(){let _=cef_super_restart::begin(&self.k,prepare);}
                 else if !self.hibernate.active()&&!self.closing{let _=cef_super_restart::begin(&self.k,prepare);}
             },
@@ -1150,10 +1186,10 @@ impl Rabota {
             }
         }
         let closed:Vec<_>=self.extras.iter().filter(|(_,e)|e.closing&&e.brauzery.is_empty()).map(|(label,_)|label.clone()).collect();
-        for label in closed{self.extras.remove(&label);println!("NB-UI {}",serde_json::json!({"tip":"okno-closed","label":label}));std::io::stdout().flush()?;}
+        for label in closed{if let Some(extra)=self.extras.remove(&label){web_popup::unregister_host(extra.k.okno);}println!("NB-UI {}",serde_json::json!({"tip":"okno-closed","label":label}));std::io::stdout().flush()?;}
 
         if self.label.is_empty() && !self.s.vkladki.iter().chain(self.extras.values().flat_map(|e|e.s.vkladki.iter())).any(|v|v.privatnaya)
-            && self.k.routes.borrow().has_private(){
+            && !web_popup::has_private()&&self.k.routes.borrow().has_private(){
             crate::zagruzki::zakryt_privatnye();self.k.routes.borrow_mut().clear_private();PRIVATE_IDS.with(|ids|ids.borrow_mut().clear());
             let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"private-ended"})));
         }
@@ -1184,7 +1220,7 @@ impl Rabota {
             if hibernate.active(){
                 if let Sobytie::Komanda(Komanda::BrowserLocked{locked,generation})=&sobytie{if *generation>=*browser_lock_generation{*browser_locked=*locked;*browser_lock_generation=*generation;}else{continue;}}
                 if matches!(&sobytie,Sobytie::Komanda(Komanda::GlavnoePokazat|Komanda::OknoNovoe{..})){hibernate.invalidate(brauzery);}
-                if let Sobytie::Komanda(command)=&sobytie{let safe=!(crate::youtube_light_jobs::any_active()||(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active()))&&!*browser_locked&&!*closing&&extras.is_empty()&&brauzery.keys().all(|id|memory_blocked_scoped(*id,true,s,brauzery,devtools_pending,*force_private,true).is_none());hibernate.command(command,k,brauzery,safe)?;}
+                if let Sobytie::Komanda(command)=&sobytie{let safe=!(crate::youtube_light_jobs::any_active()||(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active()))&&!*browser_locked&&!*closing&&extras.is_empty()&&!web_popup::has_live()&&brauzery.keys().all(|id|memory_blocked_scoped(*id,true,s,brauzery,devtools_pending,*force_private,true).is_none());hibernate.command(command,k,brauzery,safe)?;}
                 let safe=!(crate::youtube_light_jobs::any_active()||(crate::cef_youtube_download::any_active()||crate::cef_page_save::any_active()))&&!*browser_locked&&!*closing&&extras.is_empty();
                 if hibernate.event(&sobytie,k,s,brauzery,safe){continue;}
                 // Normal address/loading/UI updates are not committed after freeze.
@@ -1260,6 +1296,21 @@ impl Rabota {
             let private_command=matches!(&sobytie,Sobytie::Komanda(Komanda::NovayaPrivatnaya{..}));
             let memory_automatic=matches!(&sobytie,Sobytie::Komanda(Komanda::MemoryAuto{..}));
             match sobytie {
+                Sobytie::WebPopupCreated(ticket)=>{
+                    if *closing||*browser_locked{web_popup::bootstrap_ready(ticket,false);continue;}
+                    if web_popup::window_surface(ticket){web_popup::adopted(ticket);continue;}
+                    let Some(popup)=web_popup::take_tab(ticket)else{continue;};
+                    if s.vkladki.len()>=4096||s.vkladki.iter().any(|r|r.id==popup.tab_id){web_popup::bootstrap_ready(ticket,false);continue;}
+                    let active=s.aktivnaya;
+                    let mut row=Sessiya::novaya(&popup.initial_url).vkladki.remove(0);
+                    row.id=popup.tab_id;row.route=popup.route.clone();row.privatnaya=popup.private;row.browser_id=popup.browser.identifier();row.otlozhena=false;
+                    let actual=popup.browser.main_frame().map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default();if !actual.is_empty(){row.adres=actual;}
+                    s.vkladki.push(row);k.choices.borrow_mut().insert(popup.tab_id,popup.route);brauzery.insert(popup.tab_id,popup.browser);
+                    if popup.private{PRIVATE_IDS.with(|ids|{ids.borrow_mut().insert(popup.tab_id);});}
+                    if !popup.background{s.aktivnaya=popup.tab_id;fokus=true;}else{s.aktivnaya=active;}
+                    web_popup::adopted(ticket);izmeneno=true;layout_dirty=true;
+                }
+
                 // Admitted shutdowns use the dedicated drain above. Invalid or
                 // secondary-window requests never become ordinary UI actions.
                 Sobytie::Komanda(Komanda::AppShutdown{..})=>{continue;}
@@ -1498,6 +1549,7 @@ impl Rabota {
                     let active=child_s.vkladki.iter().position(|v|v.id==child_s.aktivnaya).unwrap_or(0);
                     for (i,v) in child_s.vkladki.iter_mut().enumerate(){v.id=base+i as u64;v.privatnaya|=privatnaya||crate::privatnost::process_privatnyj();v.zagruzka=false;v.memory_pending=false;v.otlozhena=restoring&&i!=active;}
                     child_s.aktivnaya=child_s.vkladki[active].id;child_s.sleduyushchaya=base+child_s.vkladki.len() as u64;
+                    reserve_popup_ids(&child_k,&mut child_s,&child_tx);
                     let mut child_b=HashMap::new();
                     for tab in &child_s.vkladki{child_k.choices.borrow_mut().insert(tab.id,tab.route.clone());}
                     let tab=&child_s.vkladki[active];
@@ -1948,6 +2000,7 @@ impl Rabota {
                 }
                 Sobytie::Komanda(Komanda::FonKonteynera{rgb})=>{k.fon(rgb&0xffffff);}
                 Sobytie::Komanda(Komanda::BrowserLocked{locked,generation})=>{
+                    web_popup::set_locked(locked);
                     if generation<*browser_lock_generation{continue;}
                     *browser_lock_generation=generation;
                     let was_locked=*browser_locked;
@@ -2235,6 +2288,7 @@ impl Rabota {
             }
         }
         let novyj = k.razmer();
+        if let Some((w,h))=novyj{web_popup::update_host(k.okno,Mesto{x:0,y:0,w,h},Vec::new());}
         let pending_ids:Vec<_>=devtools_pending.keys().copied().collect();
         for id in pending_ids{
             let elapsed=devtools_pending.get(&id).unwrap().elapsed();
@@ -2295,3 +2349,7 @@ impl Rabota {
 fn origin(url:&str)->Option<String>{reqwest::Url::parse(url).ok().filter(|u|matches!(u.scheme(),"http"|"https")).map(|u|u.origin().ascii_serialization())}
 fn avto_dlya(modes:&HashMap<u64,String>,id:u64,url:&str)->bool{origin(url).is_some_and(|value|modes.get(&id)==Some(&value))}
 fn bez_fragmenta(url:&str)->&str{url.split('#').next().unwrap_or(url)}
+
+#[cfg(test)]mod native_popup_shortcuts{use super::*;
+ #[test]fn payment_window_only_intercepts_global_lock(){let mut event=KeyEvent{type_:KeyEventType::RAWKEYDOWN,windows_key_code:76,modifiers:(1<<2)|(1<<1),..Default::default()};assert!(popup_lock_shortcut(&event));for forbidden in [1<<3,1<<7]{event.modifiers=(1<<2)|(1<<1)|forbidden;assert!(!popup_lock_shortcut(&event));}event.modifiers=(1<<2)|(1<<1);event.windows_key_code=67;assert!(!popup_lock_shortcut(&event));event.windows_key_code=76;event.type_=KeyEventType::CHAR;assert!(!popup_lock_shortcut(&event));}
+}

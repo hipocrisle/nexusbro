@@ -24,13 +24,24 @@ pub struct Bootstrap {
     timezone: String,
     timezone_approved: AtomicBool,
     timezone_targets: crate::cef_timezone::TargetState,
+    native_popup_ticket: Option<u64>,
+    native_popup_window: bool,
 }
 impl Bootstrap {
     pub fn new(target: &str) -> anyhow::Result<Arc<Self>> {
         let timezone=crate::cef_timezone::desired().map_err(|reason|anyhow::anyhow!("Не удалось применить часовой пояс супервкладки: {reason}"))?;
         Self::with_timezone(target,timezone)
     }
+    pub fn new_native_popup(target:&str,timezone:&str,ticket:u64,window_surface:bool)->anyhow::Result<Arc<Self>>{
+        Self::with_mode(target,timezone,Some(ticket),window_surface)
+    }
+    pub fn native_popup_ticket(&self)->Option<u64>{self.native_popup_ticket}
+    pub fn native_popup_window(&self)->bool{self.native_popup_window}
+    fn may_replace_initial_document(&self)->bool{self.native_popup_ticket.is_none()}
     fn with_timezone(target:&str,timezone:&str)->anyhow::Result<Arc<Self>>{
+        Self::with_mode(target,timezone,None,false)
+    }
+    fn with_mode(target:&str,timezone:&str,native_popup_ticket:Option<u64>,native_popup_window:bool)->anyhow::Result<Arc<Self>>{
         if !crate::timezone_protocol::valid_id(timezone){anyhow::bail!("Недопустимый часовой пояс супервкладки");}
         let mut bytes = [0u8; 32];
         OsRng
@@ -50,6 +61,8 @@ impl Bootstrap {
             timezone: timezone.into(),
             timezone_approved: AtomicBool::new(timezone.is_empty()),
             timezone_targets:Arc::new(Mutex::new(crate::timezone_targets::Targets::default())),
+            native_popup_ticket,
+            native_popup_window,
         }))
     }
     pub fn extra(&self) -> anyhow::Result<DictionaryValue> {
@@ -65,7 +78,7 @@ impl Bootstrap {
         );
         Ok(value)
     }
-    fn timezone_ready(&self)->bool{
+    pub fn timezone_ready(&self)->bool{
         crate::timezone_protocol::navigation_allowed(&self.timezone,self.timezone_approved.load(Ordering::Acquire))
             &&self.timezone_targets.lock().map(|s|!s.failed()).unwrap_or(false)
     }
@@ -77,12 +90,12 @@ impl Bootstrap {
     /// Only the explicitly requested initial owned blank may lack a URL/method
     /// in CEF's first callbacks. This never identifies an HTTP bootstrap blank.
     pub fn owned_blank_navigation(&self,url:&str)->bool{
-        self.approved()&&!self.seen_real.load(Ordering::Acquire)
+        self.may_replace_initial_document()&&self.approved()&&!self.seen_real.load(Ordering::Acquire)
             &&self.target.lock().unwrap().as_str()=="about:blank"
             &&(url.is_empty()||url=="about:blank")
     }
     pub fn rejects_initial_document(&self, url: &str) -> bool {
-        (url.is_empty() || url == "about:blank")
+        self.may_replace_initial_document()&&(url.is_empty() || url == "about:blank")
             && self.target.lock().unwrap().as_str() != "about:blank"
     }
     /// Permit only the browser's first internal blank navigation. It starts the
@@ -91,6 +104,9 @@ impl Bootstrap {
         url == "about:blank" && self.initial_blank_pending.swap(false, Ordering::AcqRel)
     }
     pub fn defer(&self, url: &str) -> bool {
+        // A Chromium-created popup owns its original request, including POST,
+        // inherited empty documents and the opener's synchronous document.write.
+        if !self.may_replace_initial_document(){return false;}
         if (self.pending.load(Ordering::Acquire)||!self.timezone_ready()) && !url.is_empty() {
             *self.target.lock().unwrap() = url.into();
             true
@@ -129,15 +145,27 @@ impl Bootstrap {
         });
     }
 }
-fn finish(browser: &Browser, setup: &Bootstrap, approved: bool) {
-    if setup.closed.load(Ordering::Acquire) || !setup.pending.swap(false, Ordering::AcqRel) {
+fn finish(browser: &Browser, setup: &Arc<Bootstrap>, approved: bool) {
+    if setup.closed.load(Ordering::Acquire) || !setup.pending.load(Ordering::Acquire) {
         return;
     }
     // Existing memory-only failure may keep pages live. A requested timezone
     // is different: never expose the real page with the host's fallback zone.
     if !setup.timezone_ready(){
+        if !setup.pending.swap(false,Ordering::AcqRel){return;}
         setup.approved.store(false,Ordering::Release);
         eprintln!("NEXUSBRO_TIMEZONE stage=blocked browser={} reason=ack_missing_or_failed",browser.identifier());
+        if let Some(ticket)=setup.native_popup_ticket(){
+            // Never replace a popup's document or turn a failed timezone guard
+            // into a navigable host-zone page. Close only this owned browser.
+            crate::cef_vkladki::web_popup::bootstrap_ready(ticket,false);
+            if post_task(ThreadId::UI,Some(&mut NativePopupBootstrapClose::new(browser.clone())))!=1 {
+                // A failed task queue cannot turn the failed guard into a
+                // live host-zone popup. close_browser sends no nested CDP.
+                if let Some(host)=browser.host(){host.close_browser(1);}
+            }
+            return;
+        }
         // Static application error on our initial blank only. No real URL,
         // page code, Date shim or untrusted timezone value is evaluated.
         if browser.is_valid()!=0&&!setup.seen_real.load(Ordering::Acquire){
@@ -151,12 +179,18 @@ fn finish(browser: &Browser, setup: &Bootstrap, approved: bool) {
         return;
     }
     if !crate::cef_timezone::root_ready(browser,&setup.timezone,&setup.timezone_targets){return;}
+    if !crate::cef_popup_gate::ensure(browser,setup.clone(),approved){return;}
+    if !setup.pending.swap(false,Ordering::AcqRel){return;}
     setup.approved.store(approved, Ordering::Release);
     eprintln!(
         "NEXUSBRO_MEMORY_BOOTSTRAP browser={} registered={approved} safety={}",
         browser.identifier(),
         if approved { "early" } else { "keep" }
     );
+    if let Some(ticket)=setup.native_popup_ticket(){
+        crate::cef_vkladki::web_popup::bootstrap_ready(ticket,setup.timezone_ready());
+        return; // No load_url, location.replace, or owned-blank recreation EVER.
+    }
     if browser.is_valid() == 0 {
         return;
     }
@@ -194,8 +228,17 @@ fn finish(browser: &Browser, setup: &Bootstrap, approved: bool) {
         }
     }
 }
+/// Gate callback already executes on the CEF UI queue. Re-entering finish
+/// requires the same retained Bootstrap and cannot replay a consumed finish.
+pub fn popup_gate_finished(browser:&Browser,setup:Arc<Bootstrap>,approved:bool){
+    finish(browser,&setup,approved);
+}
+wrap_task! {
+    struct NativePopupBootstrapClose{browser:Browser}
+    impl Task{fn execute(&self){if let Some(host)=self.browser.host(){host.close_browser(1);}}}
+}
 fn registration_params(setup:&Bootstrap)->serde_json::Value{
-    let owned_blank={setup.target.lock().unwrap().as_str()=="about:blank"};
+    let owned_blank={setup.may_replace_initial_document()&&setup.target.lock().unwrap().as_str()=="about:blank"};
     serde_json::json!({
         "source":crate::cef_memory_renderer::new_document_script(&setup.name,&setup.nonce,owned_blank),
         // finish() performs a fresh history-neutral navigation AFTER this ACK.
@@ -368,6 +411,35 @@ mod owned_blank_tests {
         crate::memory_guard::closed(browser);
     }
 
+    #[test]
+    fn native_popup_never_defers_or_claims_replaceable_initial_document(){
+        for target in ["about:blank","", "https://site.test/post"]{
+            for surface in [false,true]{
+                let setup=Bootstrap::new_native_popup(target,"Asia/Almaty",19,surface).unwrap();
+                assert_eq!(setup.native_popup_ticket(),Some(19));
+                assert_eq!(setup.native_popup_window(),surface);
+                assert!(!setup.may_replace_initial_document());
+                for url in ["", "about:blank", "https://site.test/redirect"]{
+                    assert!(!setup.defer(url));
+                    assert!(!setup.rejects_initial_document(url));
+                    assert!(!setup.owned_blank_navigation(url));
+                }
+                assert_eq!(setup.target.lock().unwrap().as_str(),target);
+                setup.pending.store(false,Ordering::Release);
+                setup.approved.store(true,Ordering::Release);
+                setup.timezone_approved.store(true,Ordering::Release);
+                assert!(!setup.owned_blank_navigation("about:blank"));
+                assert!(!setup.defer("https://other.test/"));
+                assert_eq!(setup.target.lock().unwrap().as_str(),target);
+                let params=registration_params(&setup);
+                assert_eq!(params["runImmediately"],false);
+                assert!(params["source"].as_str().unwrap().contains("const nativeOwnedBlank=false;"));
+            }
+        }
+        let normal=Bootstrap::with_timezone("about:blank","").unwrap();
+        assert_eq!(normal.native_popup_ticket(),None);assert!(!normal.native_popup_window());
+        assert!(normal.may_replace_initial_document());
+    }
     #[test]
     fn timezone_failure_keeps_all_later_real_navigation_deferred(){
         let setup=Bootstrap::with_timezone("https://site.test/","Asia/Almaty").unwrap();

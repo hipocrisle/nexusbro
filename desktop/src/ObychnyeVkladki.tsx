@@ -286,6 +286,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       if(e.payload.data.tip==="panel-zakladok"){onToggleBookmarks();return;}
       if(e.payload.data.tip==="zakladka"){void toggleBookmark();return;}
       if(e.payload.data.tip==="perevod"){const d=e.payload.data;setTranslation(d.original&&!d.auto?null:{done:d.done??0,total:d.total??0,auto:!!d.auto,error:d.error});return;}
+      if(e.payload.data.tip==="popup-error"){setOshibka(e.payload.data.error||"Не удалось безопасно открыть окно сайта. Повторите действие.");return;}
       if(e.payload.data.tip==="devtools-error"){setOshibka(e.payload.data.error||"Не удалось открыть инструменты разработчика");return;}
       if(e.payload.data.tip==="devtools"){setToolsOpen(!!e.payload.data.open);return;}
       if(e.payload.data.tip!=="poisk")return;

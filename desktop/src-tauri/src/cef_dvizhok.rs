@@ -64,6 +64,7 @@ wrap_app! {
             // or networking switches in a subprocess.
             if _tip_processa.is_some_and(|p| !p.to_string().is_empty()) { return; }
             if let Some(ks) = komandnaya_stroka {
+                crate::cef_private_devtools::apply_command_line(ks);
                 // ⛔ GPU-процесс падал в цикле на машине user'а (12.11.2026):
                 // программный рендер — медленнее, но стабилен везде.
                 if !std::env::args().any(|a| a == "--nb-gpu") {
@@ -177,6 +178,14 @@ fn process_supertab(main_args: &MainArgs, _komandnaya_stroka: &CommandLine) -> i
     // Журнал CEF глобален для процесса, а в нём могут быть приватные вкладки.
     // Наш журнал жизненного цикла не включает содержимое приватных страниц.
     nastrojki.log_severity=LogSeverity::DISABLE;
+    if crate::cef_timezone::desired().is_ok_and(|zone| !zone.is_empty()) {
+        // Created here, not in Tauri and not inherited by renderer processes.
+        // Failure leaves native-popup capability unavailable; its gate refuses
+        // admission. No TCP/debug-port fallback is ever enabled.
+        if crate::cef_private_devtools::prepare().is_err() {
+            eprintln!("NEXUSBRO_POPUP private_controller_unavailable");
+        }
+    }
     eprintln!("cef: initialize…");
     let mut prilozhenie = DvizhokApp::new();
     if initialize(

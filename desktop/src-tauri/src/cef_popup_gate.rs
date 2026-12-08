@@ -1,0 +1,418 @@
+//! Browser-target auto-attachment is a private capability. Arm each opener
+//! before admitting its first real document; release renderer-created children
+//! only after native context adoption and their normal timezone bootstrap ACK.
+use crate::{
+    cef_private_devtools::{self, Ticket},
+    memory_bootstrap::{self, Bootstrap},
+};
+use cef::*;
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+const DEADLINE: Duration = Duration::from_secs(12);
+const MAX_ENTRIES: usize = 4096;
+const MAX_QUARANTINED: usize = 64;
+struct Entry {
+    browser: Browser,
+    setup: Arc<Bootstrap>,
+    approved: bool,
+    result: Arc<Mutex<Option<Option<Value>>>>,
+    registration: Option<Registration>,
+    target: Option<String>,
+    related: Option<Ticket>,
+    done: bool,
+    protected: bool,
+    resume_requested: bool,
+    resumed: bool,
+    resume_started: Option<Instant>,
+    close_issued: bool,
+    started: Instant,
+}
+struct Attached {
+    target: String,
+    waiting: bool,
+    resume: Option<Ticket>,
+    close: Option<Ticket>,
+    closing: bool,
+    started: Instant,
+}
+#[derive(Default)]
+struct State {
+    entries: HashMap<i32, Entry>,
+    sessions: HashMap<String, Attached>,
+    failed: bool,
+}
+thread_local! { static STATE:RefCell<State> = RefCell::new(State::default()); }
+fn custom() -> bool {
+    crate::cef_timezone::desired().is_ok_and(|s| !s.is_empty())
+}
+wrap_dev_tools_message_observer! {
+    struct InfoObserver { browser:i32, id:i32, result:Arc<Mutex<Option<Option<Value>>>> }
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(&self,browser:Option<&mut Browser>,message_id:i32,success:i32,result:Option<&[u8]>){
+            if message_id!=self.id{return;}
+            if !browser.is_some_and(|browser|browser.is_valid()!=0&&browser.identifier()==self.browser){if let Ok(mut slot)=self.result.lock(){*slot=Some(None);}return;}
+            let info=if success!=0 { result.filter(|s|s.len()<=65536).and_then(|s|serde_json::from_slice::<Value>(s).ok()).and_then(|v|v.get("targetInfo").cloned()) }else{None};
+            if let Ok(mut slot)=self.result.lock(){*slot=Some(info);}
+        }
+    }
+}
+wrap_task! {
+    struct Begin { browser:Browser, setup:Arc<Bootstrap>, approved:bool }
+    impl Task {fn execute(&self){begin(&self.browser,self.setup.clone(),self.approved);}}
+}
+wrap_task! {
+ struct CloseNative{browser:Browser,identity:i32}
+ impl Task{fn execute(&self){if self.browser.is_valid()!=0&&self.browser.identifier()==self.identity{if let Some(host)=self.browser.host(){host.close_browser(1);}}}}
+}
+fn close_native(browser: &Browser) {
+    if post_task(
+        ThreadId::UI,
+        Some(&mut CloseNative::new(browser.clone(), browser.identifier())),
+    ) != 1
+    {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+}
+fn ensure_result(done: bool, protected: bool, native: bool) -> bool {
+    done && (!native || protected)
+}
+fn resume_timed_out(
+    requested: bool,
+    resumed: bool,
+    started: Option<Instant>,
+    now: Instant,
+) -> bool {
+    requested
+        && !resumed
+        && started.is_some_and(|started| now.saturating_duration_since(started) > DEADLINE)
+}
+fn begin(browser: &Browser, setup: Arc<Bootstrap>, approved: bool) {
+    let id = browser.identifier();
+    let reserved = STATE.with(|s| {
+        s.borrow()
+            .entries
+            .get(&id)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.setup, &setup) && !entry.done)
+    });
+    if !reserved || browser.is_valid() == 0 {
+        return;
+    }
+    let Some(message) = crate::cdp::reserve(1) else {
+        STATE.with(|s| {
+            if let Some(entry) = s.borrow_mut().entries.get_mut(&id) {
+                if let Ok(mut result) = entry.result.lock() {
+                    *result = Some(None);
+                }
+            }
+        });
+        return;
+    };
+    let result = Arc::new(Mutex::new(None));
+    let mut observer = InfoObserver::new(id, message, result.clone());
+    let registration = browser
+        .host()
+        .and_then(|host| host.add_dev_tools_message_observer(Some(&mut observer)));
+    let registered = registration.is_some();
+    let old = STATE.with(|s| {
+        let mut state = s.borrow_mut();
+        let Some(entry) = state
+            .entries
+            .get_mut(&id)
+            .filter(|entry| Arc::ptr_eq(&entry.setup, &setup) && !entry.done)
+        else {
+            return registration;
+        };
+        entry.approved = approved;
+        entry.result = result.clone();
+        std::mem::replace(&mut entry.registration, registration)
+    });
+    drop(old);
+    if !registered || !crate::cdp::send(browser, message, "Target.getTargetInfo", json!({})) {
+        if let Ok(mut result) = result.lock() {
+            *result = Some(None);
+        }
+    }
+}
+/// Called from a CDP observer: only enqueue work, never send nested CDP.
+pub fn ensure(browser: &Browser, setup: Arc<Bootstrap>, approved: bool) -> bool {
+    if !custom() && setup.native_popup_ticket().is_none() {
+        return true;
+    }
+    let existing = STATE.with(|s| {
+        let s = s.borrow();
+        s.entries
+            .get(&browser.identifier())
+            .map(|e| ensure_result(e.done, e.protected, setup.native_popup_ticket().is_some()))
+    });
+    if let Some(done) = existing {
+        return done;
+    }
+    // Reserve identity before posting, including a failure tombstone. Otherwise
+    // two observer completions could enqueue duplicate native registrations.
+    let admitted = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.entries.len() >= MAX_ENTRIES || s.failed {
+            return false;
+        }
+        s.entries.insert(
+            browser.identifier(),
+            Entry {
+                browser: browser.clone(),
+                setup: setup.clone(),
+                approved,
+                result: Arc::new(Mutex::new(None)),
+                registration: None,
+                target: None,
+                related: None,
+                done: false,
+                protected: false,
+                resume_requested: false,
+                resumed: false,
+                resume_started: None,
+                close_issued: false,
+                started: Instant::now(),
+            },
+        );
+        true
+    });
+    if !admitted {
+        if setup.native_popup_ticket().is_some() {
+            close_native(browser);
+            return false;
+        }
+        return true; // Confirmed ordinary timezone remains usable without popup capability.
+    }
+    if admitted {
+        if post_task(
+            ThreadId::UI,
+            Some(&mut Begin::new(browser.clone(), setup, approved)),
+        ) != 1
+        {
+            STATE.with(|s| {
+                if let Some(entry) = s.borrow_mut().entries.get_mut(&browser.identifier()) {
+                    if let Ok(mut result) = entry.result.lock() {
+                        *result = Some(None);
+                    }
+                }
+            });
+        }
+    }
+    false
+}
+pub fn opener_ready(browser: i32) -> bool {
+    if !custom() {
+        return true;
+    }
+    cef_private_devtools::controller().is_some_and(|c| c.alive())
+        && STATE.with(|s| {
+            let state = s.borrow();
+            !state.failed
+                && state
+                    .entries
+                    .get(&browser)
+                    .is_some_and(|e| e.done && e.protected)
+        })
+}
+/// The registry calls this only after actual native adoption and bootstrap.
+/// Event delivery can lag the CEF callback; remember intent until its session
+/// arrives. A missing/failed session is never silently resumed.
+pub fn resume_popup(browser: i32) -> bool {
+    if !custom() {
+        return true;
+    }
+    let alive = cef_private_devtools::controller().is_some_and(|c| c.alive());
+    let (ready, close) = STATE.with(|s| {
+        let mut state = s.borrow_mut();
+        let failed = state.failed || !alive;
+        let Some(entry) = state.entries.get_mut(&browser) else {
+            return (false, None);
+        };
+        if failed || !entry.done || !entry.protected {
+            if entry.setup.native_popup_ticket().is_some() && !entry.close_issued {
+                entry.close_issued = true;
+                entry.protected = false;
+                return (false, Some(entry.browser.clone()));
+            }
+            return (false, None);
+        }
+        if !entry.resume_requested {
+            entry.resume_requested = true;
+            entry.resume_started = Some(Instant::now());
+        }
+        (true, None)
+    });
+    if let Some(browser) = close {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+    ready
+}
+pub fn forget(browser: i32) {
+    // Drop CEF Registration outside RefCell to avoid destructor reentrancy.
+    let old = STATE.with(|s| {
+        let mut state = s.borrow_mut();
+        let old = state.entries.remove(&browser);
+        if let Some(target) = old.as_ref().and_then(|entry| entry.target.as_ref()) {
+            state
+                .sessions
+                .retain(|_, session| &session.target != target);
+        }
+        old
+    });
+    drop(old);
+}
+fn token(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 128
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+        .map(str::to_owned)
+}
+pub fn poll() {
+    let controller = cef_private_devtools::controller();
+    let alive = controller.as_ref().is_some_and(|c| c.alive());
+    let events = controller
+        .as_ref()
+        .map(|c| c.take_events(64))
+        .unwrap_or_default();
+    let mut completed = Vec::new();
+    let mut relations = Vec::new();
+    let mut close = Vec::new();
+    let mut removed = Vec::new();
+    STATE.with(|slot|{
+        let mut state=slot.borrow_mut();
+        for event in events {
+            let params=&event["params"];
+            match event["method"].as_str(){
+                Some("Target.attachedToTarget") if params["targetInfo"]["type"]=="page"=>{
+                    let (Some(session),Some(target))=(token(params,"sessionId"),token(&params["targetInfo"],"targetId"))else{state.failed=true;continue;};
+                    let waiting=params["waitingForDebugger"].as_bool()==Some(true);
+                    if let Some(existing)=state.sessions.get(&session){if existing.target!=target{state.failed=true;}continue;}
+                    if state.sessions.len()>=MAX_ENTRIES {
+                        state.failed=true;
+                        // Bound a final event-burst quarantine. Never resume it;
+                        // keep its close ticket just like any other paused target.
+                        if waiting&&state.sessions.len()<MAX_ENTRIES+MAX_QUARANTINED{state.sessions.insert(session,Attached{target,waiting,resume:None,close:None,closing:true,started:Instant::now()});}
+                        continue;
+                    }
+                    state.sessions.insert(session,Attached{target,waiting,resume:None,close:None,closing:false,started:Instant::now()});
+                },
+                Some("Target.attachedToTarget") if params["waitingForDebugger"]==true=>{state.failed=true;},
+                Some("Target.detachedFromTarget")=>{if let Some(session)=token(params,"sessionId"){state.sessions.remove(&session);}},
+                Some("Target.targetDestroyed")=>{if let Some(target)=token(params,"targetId"){state.sessions.retain(|_,session|session.target!=target);}},
+                _=>{}
+            }
+        }
+        let transport_failed=state.failed||custom()&&!alive;
+        for (&id,entry) in state.entries.iter_mut(){
+            let native=entry.setup.native_popup_ticket().is_some();
+            if transport_failed&&entry.done&&native{entry.protected=false;}
+            if !entry.done {
+                let info=entry.result.lock().ok().and_then(|mut slot|slot.take());
+                let failed=if let Some(info)=info{
+                    if let Some(info)=info{
+                        entry.target=token(&info,"targetId");
+                        if let Some(ticket)=entry.setup.native_popup_ticket(){relations.push((ticket,info["openerId"].as_str().is_some_and(|s|!s.is_empty())));}
+                        if custom(){
+                            // Chromium 156 TargetHandler::AutoAttachRelated sets
+                            // flatten_auto_attach_=true itself; no flatten param.
+                            entry.related=entry.target.as_ref().and_then(|target|controller.as_ref().and_then(|c|c.send("Target.autoAttachRelated",json!({"targetId":target,"waitForDebuggerOnStart":true,"filter":[{"type":"page"},{"exclude":true}]}),None).ok()));
+                            entry.related.is_none()
+                        }else{entry.done=true;entry.protected=entry.target.is_some();!entry.protected}
+                    }else{true}
+                }else{false};
+                if let Some(reply)=entry.related.as_ref().and_then(|ticket|ticket.poll()){entry.protected=reply.is_ok();entry.done=true;entry.related=None;}
+                if failed||entry.started.elapsed()>DEADLINE||transport_failed{entry.done=true;entry.protected=false;}
+                if entry.done {
+                    if entry.protected||!native{completed.push((entry.browser.clone(),entry.setup.clone(),entry.approved));}
+                    if let Some(registration)=entry.registration.take(){removed.push(registration);}
+                    eprintln!("NEXUSBRO_POPUP_GATE browser={id} ready={}",entry.protected);
+                }
+            }
+            // A missing attachedToTarget event is not success. Retain the
+            // linked resume intent only for one bounded deadline.
+            if native&&resume_timed_out(entry.resume_requested,entry.resumed,entry.resume_started,Instant::now()){entry.protected=false;}
+            if native&&entry.done&&!entry.protected&&!entry.close_issued{entry.close_issued=true;close.push(entry.browser.clone());}
+        }
+        let requests:Vec<String>=state.entries.values().filter(|entry|entry.resume_requested&&entry.done&&entry.protected&&!entry.close_issued).filter_map(|entry|entry.target.clone()).collect();
+        let mut resumed=Vec::new();let mut failed_targets=Vec::new();
+        for (session_id,session) in state.sessions.iter_mut(){
+            if !session.waiting&&!session.closing{continue;}
+            if !session.closing&&session.resume.is_none()&&requests.contains(&session.target){
+                session.resume=controller.as_ref().filter(|c|c.alive()).and_then(|c|c.send("Runtime.runIfWaitingForDebugger",json!({}),Some(session_id)).ok());
+                if session.resume.is_none(){session.closing=true;failed_targets.push(session.target.clone());}
+            }
+            if let Some(reply)=session.resume.as_ref().and_then(|ticket|ticket.poll()){
+                session.resume=None;
+                if reply.is_ok(){session.waiting=false;resumed.push(session.target.clone());eprintln!("NEXUSBRO_POPUP_GATE stage=renderer_resumed");}
+                else{session.closing=true;failed_targets.push(session.target.clone());}
+            }
+            if session.waiting&&(session.started.elapsed()>DEADLINE||transport_failed){session.closing=true;failed_targets.push(session.target.clone());}
+            if session.closing&&session.close.is_none(){
+                // Keep the close ticket until its ACK (unlike a fire-and-forget
+                // dropped ticket). Known native surfaces also close by HWND.
+                session.close=controller.as_ref().filter(|c|c.alive()).and_then(|c|c.send("Target.closeTarget",json!({"targetId":session.target}),None).ok());
+            }
+            if let Some(reply)=session.close.as_ref().and_then(|ticket|ticket.poll()){
+                if !reply.is_ok_and(|value|value.get("success").and_then(Value::as_bool)!=Some(false)){failed_targets.push(session.target.clone());}
+                // Do not call it resumed or silently remove its ownership:
+                // actual detached/targetDestroyed events retire the session.
+                session.waiting=false;session.closing=false;
+            }
+        }
+        for entry in state.entries.values_mut(){
+            if entry.target.as_ref().is_some_and(|target|resumed.contains(target)){entry.resumed=true;}
+            if entry.target.as_ref().is_some_and(|target|failed_targets.contains(target))&&entry.setup.native_popup_ticket().is_some(){
+                entry.protected=false;if !entry.close_issued{entry.close_issued=true;close.push(entry.browser.clone());}
+            }
+        }
+    });
+    drop(removed);
+    for (ticket, related) in relations {
+        crate::cef_vkladki::web_popup::set_related(ticket, related);
+    }
+    for browser in close {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
+    for (browser, setup, approved) in completed {
+        memory_bootstrap::popup_gate_finished(&browser, setup, approved);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_native_failure_never_reenters_successful_bootstrap_finish() {
+        assert!(!ensure_result(false, true, true));
+        assert!(!ensure_result(true, false, true));
+        assert!(ensure_result(true, true, true));
+        // Ordinary pages already have their timezone ACK: unavailable popup pipe
+        // disables future popups, without breaking normal browsing.
+        assert!(ensure_result(true, false, false));
+    }
+    #[test]
+    fn a_missing_attach_event_does_not_leave_resume_intent_unbounded() {
+        let start = Instant::now();
+        let late = start + DEADLINE + Duration::from_millis(1);
+        assert!(resume_timed_out(true, false, Some(start), late));
+        assert!(!resume_timed_out(true, true, Some(start), late));
+        assert!(!resume_timed_out(false, false, Some(start), late));
+        assert!(!resume_timed_out(true, false, Some(start), start));
+    }
+}
