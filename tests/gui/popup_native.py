@@ -157,7 +157,9 @@ class Fixture:
                   'body:JSON.stringify({case:nonce,kind:"child",first})});'
                   'if(opener)opener.postMessage({case:nonce,kind:"popup-first",first},'
                   + json.dumps('http://127.0.0.1:' + str(self.port)) + ');'
-                  'addEventListener("message",e=>{if(e.source===opener&&e.data?.close===nonce)window.close()});')
+                  'addEventListener("message",e=>{if(e.source===opener&&e.data?.close===nonce){'
+                  'fetch(' + json.dumps(receipt) + ',{method:"POST",headers:{"Content-Type":"application/json"},'
+                  'body:JSON.stringify({case:nonce,kind:"closing",source_matches:true})}).then(()=>window.close());}});')
         return '<!doctype html><title>PopupNative:' + nonce + '</title><script>' + script + '</script><p>Owned popup fixture</p>'
 
     def parent(self, nonce):
@@ -189,7 +191,8 @@ class Fixture:
         second = (form + 'report({kind:"payment_submitted",trusted:e.isTrusted,same:opened===original});'
                   if scenario == 'payment' else
                   'const again=window.open("",name,features);'
-                  'report({kind:"reused",trusted:e.isTrusted,same:again===original,same_document:again?.popupIdentity===nonce});'
+                  'report({kind:"reused",trusted:e.isTrusted,same:again===original,same_document:again?.popupIdentity===nonce,'
+                  'original_closed:!!original?.closed,again_nonnull:!!again,again_closed:!!again?.closed,again_named:again?.name===name,original_named:original?.name===name});'
                   'opened=again;' if scenario == 'reuse' else
                   'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});')
         third = 'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});'
@@ -393,7 +396,12 @@ def run(args):
                 loaded(fixture.url(nonce), private)
             else:
                 require(after['aktivnaya'] == parent['id'], 'Compact popup changed the selected ordinary tab')
+            if not adopted:
+                require(handle in native_windows(device), 'Popup disappeared before its trusted close action')
             physical_action(device, fixture.cases[nonce]['color'])
+            closing = wait_for(lambda: fixture.seen(nonce, 'closing'), 'Original popup did not receive its close message from opener')[-1]
+            require(closing['value'].get('source_matches') is True and closing['lane'] == lane,
+                    'Popup close did not originate from its original opener and route')
             if adopted:
                 wait_for(lambda: all(t['id'] != adopted['id'] for t in rows(client, OWNER)['vkladki']),
                          'window.close did not remove the actual adopted Chromium tab', 15)
@@ -470,9 +478,9 @@ def run(args):
                     {'scenario': fixture.cases.get(event.get('case'), {}).get('scenario'),
                      'kind': event.get('kind'),
                      'value': {key: event.get('value', {}).get(key)
-                               for key in ('trusted', 'nonnull', 'same', 'same_document', 'source_matches', 'origin_matches')}}
+                               for key in ('trusted', 'nonnull', 'same', 'same_document', 'source_matches', 'origin_matches', 'original_closed', 'again_nonnull', 'again_closed', 'again_named', 'original_named')}}
                     for event in fixture.events
-                    if event.get('kind') in ('opened', 'reused', 'payment_submitted', 'opener_message')][-40:]
+                    if event.get('kind') in ('opened', 'reused', 'payment_submitted', 'opener_message', 'closing')][-40:]
         if device:
             report['native_lifecycle'] = [
                 {'profile': log.parent.name,
