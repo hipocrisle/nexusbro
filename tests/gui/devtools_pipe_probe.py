@@ -243,13 +243,27 @@ def self_test():
     fake.ack();hs.tick()
     fake.ack();hs.tick()
     require(facts['opener_bound_pages']==1 and facts['timezone_queued_before_tab_resume'] and facts['new_page_timezone_ack'] and facts['new_tab_resume_ack'],'popup_correlation_or_guard_receipt')
+    fake=FakePipe();direct_facts=dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0)
+    hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',direct_facts,direct_page=True)
+    attached('page','popup-direct','pd',waiting=True,opener='anchor')
+    hs.tick()
+    require(fake.sent==[('Emulation.setTimezoneOverride','pd')],'direct_page_resumed_before_timezone_ack')
+    fake.ack();hs.tick()
+    require(fake.sent[-1]==('Runtime.runIfWaitingForDebugger','pd'),'direct_page_resume_missing')
+    fake.ack();hs.tick()
+    require(direct_facts['new_page_waiting'] and direct_facts['new_page_timezone_ack'] and direct_facts['new_page_resume_ack'],'direct_page_guard_receipt')
+    fake=FakePipe();hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0),direct_page=True)
+    attached('page','unsafe-popup','unsafe',waiting=False,opener='anchor')
+    try:hs.tick()
+    except AssertionError:pass
+    else:raise AssertionError('direct_page_unpaused_popup_accepted')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
 class PopupAttachHandshake:
     """Record-only event handling; no synchronous RPC while window.open is held."""
-    def __init__(self, pipe, parent_target, zone, facts):
-        self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts
+    def __init__(self, pipe, parent_target, zone, facts, direct_page=False):
+        self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts;self.direct_page=direct_page
         self.tabs={};self.pages={};self.jobs={};self.popup=None;self.parent_tabs=set()
     def send(self, method, params, session, kind, state):
         identifier=self.pipe.submit(method,params,session)
@@ -260,7 +274,7 @@ class PopupAttachHandshake:
             params=event.get('params',{});info=params.get('targetInfo',{});session=params.get('sessionId')
             require(isinstance(session,str) and len(session)<=128,'attach_session_bound')
             waiting=params.get('waitingForDebugger') is True
-            if info.get('type')=='tab' and session not in self.tabs:
+            if info.get('type')=='tab' and not self.direct_page and session not in self.tabs:
                 state={'session':session,'waiting':waiting,'resumed':False,'recursive':False}
                 self.tabs[session]=state;self.facts['tab_attached']+=1
                 self.send('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page'},{'exclude':True}]},session,'recursive',state)
@@ -271,9 +285,10 @@ class PopupAttachHandshake:
                 state={'session':session,'waiting':waiting,'tab':tab,'popup':popup,'target':info.get('targetId'),'timezone':False}
                 self.pages[session]=state;self.facts['page_attached']+=1
                 if popup:
-                    require(tab and tab['waiting'] and not tab['resumed'],'popup_without_held_parent_tab')
+                    if self.direct_page:require(waiting,'direct_popup_not_observed_paused')
+                    else:require(tab and tab['waiting'] and not tab['resumed'],'popup_without_held_parent_tab')
                     self.popup=state;self.facts['opener_bound_pages']+=1
-                    self.facts['new_tab_waiting']=tab['waiting'];self.facts['new_page_waiting']=waiting
+                    self.facts['new_tab_waiting']=bool(tab and tab['waiting']);self.facts['new_page_waiting']=waiting
                 elif info.get('targetId')!=self.parent_target:self.facts['unknown_root_count']+=1
                 self.send('Emulation.setTimezoneOverride',{'timezoneId':self.zone},session,'timezone',state)
                 state['timezone_queued']=True
@@ -303,6 +318,7 @@ class PopupAttachHandshake:
         for state in list(self.pages.values()):
             if (state['timezone'] or (state['popup'] and state.get('timezone_queued'))) and (not state['waiting'] or state.get('page_resumed')):self.release_tab(state)
     def release_tab(self,page):
+        if self.direct_page:return
         tab=page['tab']
         if not tab or not tab['waiting'] or tab['resumed'] or not tab['recursive'] or tab.get('resume_sent'):return
         require(page.get('timezone_queued'),'tab_release_without_queued_timezone')
@@ -313,11 +329,12 @@ class PopupAttachHandshake:
         self.send('Runtime.runIfWaitingForDebugger',{},tab['session'],'tab_resume',tab)
 
 
-def popup_pause_probe(pipe, report, fixture_url):
+def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
     zone='Asia/Almaty'
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
            'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False,
            'new_tab_resume_ack':False,'tab_guard_before_resume':False,'timezone_queued_before_tab_resume':False,'opener_bound_pages':0,'unknown_root_count':0}
+    facts['mode']='direct_page' if direct_page else 'tab_page'
     report['pause_handshake']=facts
     page=None;targets=[];discovery_deadline=time.monotonic()+8
     while time.monotonic()<discovery_deadline:
@@ -337,9 +354,9 @@ def popup_pause_probe(pipe, report, fixture_url):
         require(time.monotonic()<ready_deadline,'owned_root_first_chunk_not_ready');time.sleep(.02)
     pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=parent_session)
     pipe.call('Target.setDiscoverTargets',{'discover':True,'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)
-    facts['stage']='browser_tab_autoattach'
-    pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'tab'},{'exclude':True}]},timeout=3)
-    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts)
+    facts['stage']='browser_direct_page_autoattach' if direct_page else 'browser_tab_autoattach'
+    pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page' if direct_page else 'tab'},{'exclude':True}]},timeout=3)
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page)
     settle=time.monotonic()+4
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
@@ -362,9 +379,12 @@ def popup_pause_probe(pipe, report, fixture_url):
             require('error' not in item,'discovery_rejected')
             visible=item.get('result',{}).get('targetInfos',[]);require(len(visible)<=256,'target_discovery_bound')
             facts['observed_target_counts']={kind:sum(t.get('type')==kind for t in visible) for kind in ('tab','page')}
-        if facts['new_tab_resume_ack'] and facts['new_page_timezone_ack']:break
-    require(facts['opener_bound_pages']>0 and facts['new_tab_waiting'],'requested_popup_not_observed_paused')
-    require(facts['timezone_queued_before_tab_resume'] and facts['new_tab_resume_ack'],'tab_queue_or_resume_missing')
+        if facts['new_page_timezone_ack'] and (facts['new_page_resume_ack'] if direct_page else facts['new_tab_resume_ack']):break
+    require(facts['opener_bound_pages']>0,'requested_popup_not_opener_bound')
+    if direct_page:require(facts['new_page_waiting'] and facts['new_page_resume_ack'],'direct_page_pause_or_resume_missing')
+    else:
+        require(facts['new_tab_waiting'],'requested_popup_not_observed_paused')
+        require(facts['timezone_queued_before_tab_resume'] and facts['new_tab_resume_ack'],'tab_queue_or_resume_missing')
     require(facts['new_page_timezone_ack'] and (not facts['new_page_waiting'] or facts['new_page_resume_ack']),'new_page_guard_or_resume_missing')
     pipe.wait(evaluate,timeout=2)
     facts['stage']='first_script_receipt';proof=None
@@ -377,7 +397,7 @@ def popup_pause_probe(pipe, report, fixture_url):
     require(proof.get('zone')==zone and proof.get('offset')==-300 and proof.get('opener') and proof.get('source') and proof.get('origin'),'popup_first_script_timezone_or_opener_mismatch')
     facts['first_script_zone']=proof['zone'];facts['first_script_offset']=proof['offset'];facts['opener_source_origin_verified']=True
     if handshake.popup:pipe.call('Target.closeTarget',{'targetId':handshake.popup['target']},timeout=3)
-    report['checks'].append('actual_TAB_PAGE_pause_timezone_ACK_first_script_and_opener')
+    report['checks'].append('actual_'+('DIRECT_PAGE' if direct_page else 'TAB_PAGE')+'_pause_timezone_ACK_first_script_and_opener')
 
 
 def _valid_fd(fd):
@@ -390,6 +410,7 @@ def main():
     parser.add_argument('--exe'); parser.add_argument('--cef'); parser.add_argument('--out')
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--popup-pause', action='store_true')
+    parser.add_argument('--direct-page',action='store_true',help='Diagnostic: discover first, global PAGE-only pause')
     args = parser.parse_args()
     if args.self_test: self_test(); return 0
     require(os.environ.get('GITHUB_ACTIONS') == 'true', 'disposable_runner_required')
@@ -474,7 +495,7 @@ def main():
         version = pipe.call('Browser.getVersion')
         require(isinstance(version.get('product'), str) and isinstance(version.get('protocolVersion'), str), 'browser_version_schema')
         report['checks'].append('actual_browser_getVersion_response')
-        if args.popup_pause:popup_pause_probe(pipe,report,url)
+        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page)
         deadline = time.monotonic() + 10; target = None
         while time.monotonic() < deadline:
             observed_listeners.update(listen_sample(process, identities))
