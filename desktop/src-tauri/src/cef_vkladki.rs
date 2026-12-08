@@ -491,9 +491,13 @@ fn sozdat_brauzer(
 ) -> anyhow::Result<Option<Browser>> {
     let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();
     let Some(route)=k.routes.borrow().descriptor(&choice)else{return Ok(None);};
-    sozdat_brauzer_routed(k,id,adres,tx,privatnaya,&route,&choice)
+    sozdat_brauzer_routed_choice(k,id,adres,tx,privatnaya,&route,&choice)
 }
-fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute,choice:&crate::tab_routes::RouteChoice)->anyhow::Result<Option<Browser>>{
+fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute)->anyhow::Result<Option<Browser>>{
+    let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();
+    sozdat_brauzer_routed_choice(k,id,adres,tx,privatnaya,route,&choice)
+}
+fn sozdat_brauzer_routed_choice(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute,choice:&crate::tab_routes::RouteChoice)->anyhow::Result<Option<Browser>>{
     let privatnaya=privatnaya||crate::privatnost::process_privatnyj();
     let (w, h) = k.razmer().unwrap_or((1200, 700));
     #[cfg(target_os = "windows")]
@@ -1047,7 +1051,7 @@ impl Rabota {
                                 }
                             }
                             if attempt.closed{
-                                match sozdat_brauzer_routed(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,prepared,&attempt.route){
+                                match sozdat_brauzer_routed_choice(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,prepared,&attempt.route){
                                     Ok(Some(browser))=>{
                                         let identity=browser.identifier();self.brauzery.insert(id,browser);
                                         self.k.choices.borrow_mut().insert(id,attempt.route.clone());self.k.routes.borrow_mut().bind(attempt.route.clone(),prepared.clone());

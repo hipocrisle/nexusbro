@@ -791,6 +791,7 @@ fn native_close_event(
 fn wait_cookie(mut pending: Pending) -> anyhow::Result<Zeroizing<Vec<u8>>> {
     loop {
         do_message_loop_work();
+        crate::cef_popup_gate::poll();
         if let Some(result) = pending.poll() {
             return result.map_err(anyhow::Error::msg);
         }
@@ -873,6 +874,7 @@ pub fn restore_startup(
             }
             anyhow::ensure!(since.elapsed() < DEADLINE, "restore context deadline");
             do_message_loop_work();
+            crate::cef_popup_gate::poll();
             std::thread::sleep(Duration::from_millis(2));
         }
         let (context_key, context) = k
@@ -888,6 +890,7 @@ pub fn restore_startup(
         let start = Instant::now();
         loop {
             do_message_loop_work();
+            crate::cef_popup_gate::poll();
             match workers.workers() {
                 Some(true) => break,
                 Some(false) => anyhow::bail!("restore workers"),
@@ -914,6 +917,7 @@ pub fn restore_startup(
         while !done.lock().map(|v| *v).unwrap_or(false) {
             anyhow::ensure!(start.elapsed() < DEADLINE, "restore flush timeout");
             do_message_loop_work();
+            crate::cef_popup_gate::poll();
             std::thread::sleep(Duration::from_millis(2));
         }
         let mut scroll = HashMap::new();
@@ -942,6 +946,7 @@ pub fn restore_startup(
         let start = Instant::now();
         loop {
             do_message_loop_work();
+            crate::cef_popup_gate::poll();
             let mut closed = false;
             for event in rx.try_iter() {
                 native_close_event(&event, k, &HashMap::new(), Some(&anchor));
