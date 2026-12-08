@@ -293,6 +293,15 @@ def physical_action(device, color):
     device.client.mouse(*point)
 
 
+def normal_parent_after_private_close(session, private_id, normal_id, browser_id):
+    """Readonly barrier: commands are delivered once, then observe their result."""
+    tabs=session['vkladki']
+    if any(tab['id']==private_id for tab in tabs) or session['aktivnaya']!=normal_id:
+        return None
+    return next((tab for tab in tabs if tab['id']==normal_id and not tab.get('privatnaya')
+                 and tab.get('browser_id')==browser_id),None)
+
+
 def run(args):
     require(os.environ.get('GITHUB_ACTIONS') == 'true', 'Native popup acceptance requires disposable GitHub runner')
     out = pathlib.Path(args.out).resolve(); out.mkdir(parents=True, exist_ok=False)
@@ -428,6 +437,8 @@ def run(args):
                  'Real per-tab SOCKS route did not apply', 30)
         route_cookie = scenario('blank', lane='Socks')
         require(route_cookie != direct_cookie, 'Separate route unexpectedly copied the direct profile cookie')
+        normal_before_private=next(t for t in rows(client,OWNER)['vkladki'] if t['id']==active)
+        require(normal_before_private.get('browser_id',0)>0,'Normal parent native browser identity missing before private case')
         private = fixture.new('blank')
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'novaya_privatnaya', 'adres': fixture.url(private)})
         loaded(fixture.url(private), True)
@@ -440,6 +451,10 @@ def run(args):
         require(private_cookie not in (direct_cookie, route_cookie), 'Private popup leaked an existing normal profile cookie')
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'zakryt', 'id': priv['id']})
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': active})
+        report['stage']='restore-normal-parent-after-private-close'
+        wait_for(lambda:normal_parent_after_private_close(rows(client,OWNER),priv['id'],active,normal_before_private['browser_id']),
+                 'Private close and original normal parent selection did not settle',20)
+        report['stage']='offline-parent-navigation'
         offline = fixture.new('offline'); offline_parent = navigate(offline)
         baseline = native_windows(device); before = rows(client, OWNER)
         socks.close(); socks = None
@@ -542,6 +557,15 @@ def fixture_http_probe(fixture):
 
 
 def self_test():
+    import copy
+    normal={'id':1,'browser_id':71,'privatnaya':False}
+    settled={'aktivnaya':1,'vkladki':[normal]}
+    require(normal_parent_after_private_close(settled,2,1,71)==normal,'Settled original normal parent not recognized')
+    stale_private=copy.deepcopy(settled);stale_private['vkladki'].append({'id':2,'browser_id':72,'privatnaya':True})
+    stale_active=copy.deepcopy(settled);stale_active['aktivnaya']=2
+    changed_browser=copy.deepcopy(settled);changed_browser['vkladki'][0]['browser_id']=73
+    for state in (stale_private,stale_active,changed_browser):
+        require(normal_parent_after_private_close(state,2,1,71) is None,'Private close barrier accepted stale or replaced normal state')
     fixture = Fixture()
     try:
         for scenario in SCENARIOS:
