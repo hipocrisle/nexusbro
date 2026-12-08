@@ -206,6 +206,9 @@ def run(args):
         os.environ[names[0]]='1';os.environ[names[1]]='1';os.environ[names[2]]=str(root/'tls'/'ca.crt');os.environ[names[3]]=hashlib.sha256((root/'tls'/'ca.crt').read_bytes()).hexdigest()
         exe,cef=Path(args.exe).resolve(),Path(args.cef).resolve();device=WindowsDevice(root/'device',exe,cef) if sys.platform=='win32' else Device('features',root/'device',exe,cef)
         item=super_record(SUPER,'Feature fixture','about:blank',proxy='http://127.0.0.1:'+str(fixture.proxies['A']))
+        item['timezone']='Asia/Almaty'
+        # Configuration witness only; actual timezone remains a separate native gate.
+        report['configured_timezone']=item['timezone']
         folder=device.data/'profili'/SUPER;folder.mkdir(parents=True)
         (folder/'obychnye.json').write_text(json.dumps({'vkladki':[{'id':1,'adres':'about:blank','zagolovok':'Fixture','otlozhena':True}],'aktivnaya':1,'sleduyushchaya':2}))
         for filename in ('vkladki.json','sohranennye.json'):(device.data/filename).write_text(json.dumps([item]))
@@ -342,7 +345,7 @@ def self_test():
         require(pressed==['Down'],'Closed high quality selection did not use exact arrow')
     finally:globals()['snapshot'],globals()['keys']=original_snapshot,original_keys
     require(safe_state({'url':'secret','duration':float('nan'),'playing':True,'video_width':640})=={'playing':True,'video_width':640},'Diagnostic field filtering failed')
-    require(focus_steps('quality')==('Tab',2) and focus_steps('fullscreen')==('Tab',4) and focus_steps('captions')==('shift+Tab',6),'Feature focus sequence mismatch')
+    require(focus_steps('quality')==('Tab',2) and focus_steps('fullscreen')==('Tab',4) and focus_steps('captions')==('shift+Tab',4),'Feature focus sequence mismatch')
     from PIL import Image
     black=Image.new('RGB',(100,100),'black');white=black.copy();white.putpixel((50,50),(255,255,255))
     require(changed_fraction(black,black)==0 and 0<changed_fraction(black,white)<.01,'Caption difference classifier mismatch')

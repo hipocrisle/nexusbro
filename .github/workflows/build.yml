@@ -1455,6 +1455,23 @@ jobs:
           path: .dev-check/youtube-player/result.json
           retention-days: 7
 
+      - name: Native Windows custom-timezone quality subtitles and real fullscreen acceptance
+        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          NEXUSBRO_TEST_COLD_CEF: '1'
+        run: |
+          python tests/gui/youtube_features_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm --video-high-webm .dev-check/youtube-media-fixture/video-high.webm --out .dev-check/youtube-features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve Windows custom-timezone fullscreen evidence
+        if: always() && !inputs.runtime_memory_only && !inputs.runtime_baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-features-windows-reuse
+          path: .dev-check/youtube-features/result.json
+          retention-days: 7
+
       - name: Native Windows saved-download open and folder actions
         if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
         timeout-minutes: 6
@@ -1510,6 +1527,20 @@ jobs:
             .dev-check/native-routes/device/*.log
             .dev-check/native-routes/device/data/profili/*/cef*.log
           retention-days: 14
+      - name: Actual whole-Super sleep, guarded media, isolated profiles and wake (Windows reuse)
+        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          python tests/gui/super_hibernation_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/super-hibernation --tls-cert .dev-check/routes-ca/server.crt --tls-key .dev-check/routes-ca/server.key
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve Windows whole-Super reuse evidence
+        if: always() && !inputs.runtime_memory_only && !inputs.runtime_baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: super-hibernation-windows-reuse
+          path: .dev-check/super-hibernation/results.json
+          retention-days: 7
       - name: Verify real background lifecycle of the exact measured installer
         if: ${{ !inputs.runtime_memory_only }}
         timeout-minutes: 6
@@ -1790,6 +1821,25 @@ jobs:
         with:
           name: youtube-native-player-linux-reuse
           path: .dev-check/youtube-player/result.json
+          retention-days: 7
+      - name: Native Linux custom-timezone quality subtitles and real fullscreen acceptance
+        if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
+        timeout-minutes: 10
+        env:
+          NEXUSBRO_TEST_COLD_CEF: '1'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = "true"
+          OLD_PORT_START=$(sysctl -n net.ipv4.ip_unprivileged_port_start)
+          trap 'sudo sysctl -w net.ipv4.ip_unprivileged_port_start="$OLD_PORT_START" >/dev/null' EXIT
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0 >/dev/null
+          python3 tests/gui/youtube_features_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm --video-high-webm .dev-check/youtube-media-fixture/video-high.webm --out .dev-check/youtube-features
+      - name: Preserve Linux custom-timezone fullscreen evidence
+        if: always() && !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed'
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-features-linux-reuse
+          path: .dev-check/youtube-features/result.json
           retention-days: 7
       - name: Verify ordinary download status and saved-file actions
         if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}

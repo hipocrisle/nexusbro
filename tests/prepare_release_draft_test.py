@@ -38,6 +38,33 @@ class Evidence(unittest.TestCase):
       elif outcome=='in_progress':step.update(status='in_progress',conclusion=None)
       else:step['conclusion']=outcome
       with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(bad,allow_producer=producer)
+ def test_windows_reuse_requires_actual_whole_super_sleep_and_media(self):
+  import copy
+  title='Actual whole-Super sleep, guarded media, isolated profiles and wake (Windows reuse)'
+  self.assertIn(title,NATIVE_REQUIRED['runtime'])
+  jobs=[dict(name=name,status='completed',conclusion='success',steps=[dict(name=t,status='completed',conclusion='success') for t in titles]) for name,titles in NATIVE_REQUIRED.items()]
+  validate_native_jobs(jobs)
+  for outcome in ('missing','skipped','failure','in_progress'):
+   with self.subTest(outcome=outcome):
+    bad=copy.deepcopy(jobs);steps=next(j['steps'] for j in bad if j['name']=='runtime');step=next(s for s in steps if s['name']==title)
+    if outcome=='missing':steps.remove(step)
+    elif outcome=='in_progress':step.update(status='in_progress',conclusion=None)
+    else:step['conclusion']=outcome
+    with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(bad)
+ def test_reuse_custom_chrome_fullscreen_gates_are_mandatory_on_both_platforms(self):
+  import copy
+  titles={'runtime':'Native Windows custom-timezone quality subtitles and real fullscreen acceptance','Native Linux from existing matching binary':'Native Linux custom-timezone quality subtitles and real fullscreen acceptance'}
+  jobs=[dict(name=name,status='completed',conclusion='success',steps=[dict(name=t,status='completed',conclusion='success') for t in required]) for name,required in NATIVE_REQUIRED.items()]
+  validate_native_jobs(jobs)
+  for name,title in titles.items():
+   self.assertIn(title,NATIVE_REQUIRED[name])
+   for outcome in ('missing','skipped','failure','in_progress'):
+    with self.subTest(job=name,outcome=outcome):
+     bad=copy.deepcopy(jobs);steps=next(j['steps'] for j in bad if j['name']==name);step=next(s for s in steps if s['name']==title)
+     if outcome=='missing':steps.remove(step)
+     elif outcome=='in_progress':step.update(status='in_progress',conclusion=None)
+     else:step['conclusion']=outcome
+     with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(bad)
  def functional_fixture(self):
   state={'position':0.25,'duration':1343.6,'decoded':10,'dropped':0,'video_width':1280,'video_height':720,'playing':True}
   last={'position':120.6,'duration':1343.6,'decoded':3627,'dropped':0,'video_width':1280,'video_height':720,'playing':True}

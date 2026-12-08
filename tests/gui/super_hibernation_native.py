@@ -30,6 +30,22 @@ from tab_routes import WindowsDevice, click_control, switch_super, rows, painted
 from route_fixture import Fixture as Routes
 
 
+FIRST_TIMEZONE = ('const firstTimezone=Object.freeze({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,'
+                  'offset:new Date("2026-12-01T12:00:00Z").getTimezoneOffset()});')
+
+
+def timezone_for_super(identifier):
+    return '' if identifier == 'hb-b' else 'Asia/Almaty'
+
+
+def validate_first_timezone(proofs, case):
+    if case == 'keeper':
+        return
+    for proof in proofs:
+        require(proof.get('zone') == 'Asia/Almaty' and proof.get('timezone_offset') == -300,
+                'Actual first-script custom timezone missing or wrong')
+
+
 class Fixture:
     def __init__(self, cert, key):
         self.routes = Routes(cert, key)
@@ -70,7 +86,8 @@ class Fixture:
                             'unspecified_matches': bool(owner.tokens.get(lane)) and ('hb_unsupported='+owner.tokens[lane]) in cookie,
                             'storage':q.get('storage')==['true'],'scroll':float(q.get('scroll',['0'])[0]),
                             'trusted':q.get('trusted')==['true'],'resource_ready':q.get('ready')==['true'],
-                            'clock':float(q.get('clock',['0'])[0])})
+                            'clock':float(q.get('clock',['0'])[0]),'zone':q.get('zone',[''])[0],
+                            'timezone_offset':int(q.get('timezone_offset',['9999'])[0])})
                     body, kind = b'ok', 'text/plain'
                 elif path.path == '/page' and re.fullmatch(r'[a-z0-9-]{1,40}',case):
                     token = owner.tokens.get(lane, '')
@@ -78,8 +95,8 @@ class Fixture:
                     if seed: owner.seeded.add((lane,case))
                     with owner.lock: owner.receipts.append({'case':case,'lane':lane,'page':True})
                     storage = 'localStorage.setItem("hb",'+json.dumps(token)+');' if seed else ''
-                    script = storage + '''const fixtureCase=CASE,expected=TOKEN;
-function report(trusted=false,ready=false,clock=0){fetch('/proof?'+new URLSearchParams({case:fixtureCase,storage:localStorage.getItem('hb')===expected,scroll:scrollY,trusted,ready,clock}),{cache:'no-store'}).catch(()=>{});}
+                    script = FIRST_TIMEZONE + storage + '''const fixtureCase=CASE,expected=TOKEN;
+function report(trusted=false,ready=false,clock=0){fetch('/proof?'+new URLSearchParams({case:fixtureCase,storage:localStorage.getItem('hb')===expected,scroll:scrollY,trusted,ready,clock,zone:firstTimezone.zone,timezone_offset:firstTimezone.offset}),{cache:'no-store'}).catch(()=>{});}
 addEventListener('load',()=>report());addEventListener('scroll',e=>report(e.isTrusted));
 '''.replace('CASE',json.dumps(case)).replace('TOKEN',json.dumps(token))
                     if case in ('audio','paused'):
@@ -214,9 +231,10 @@ def run(args):
         specs=[('hb-a','roundtrip','A',False),('hb-b','keeper','B',False),
                ('pvt-hb-private','private','A',True),('hb-multi','multi-a','A',False),('hb-pinned','pinned','A',False)]
         specs += [('hb-'+case,case,'A',False) for case in ('audio','paused','draft','worker','download','unspecified')]
+        case_by_id={identifier:case for identifier,case,_,_ in specs}
         definitions=[]
         for index,(identifier,case,lane,private) in enumerate(specs):
-            item=super_record(identifier,'Hibernate '+identifier,fixture.url(case,True),proxy='http://127.0.0.1:'+str(fixture.routes.proxies[lane]),private=private);item['poryadok']=index;definitions.append(item)
+            item=super_record(identifier,'Hibernate '+identifier,fixture.url(case,True),proxy='http://127.0.0.1:'+str(fixture.routes.proxies[lane]),private=private);item['poryadok']=index;item['timezone']=timezone_for_super(identifier);definitions.append(item)
             if private:
                 # Runtime resolves pvt-* into its temporary private namespace;
                 # never seed an ordinary disk profile for a private fixture.
@@ -270,7 +288,12 @@ def run(args):
             if client.js('!![...document.querySelectorAll(".pusto button")].find(e=>e.textContent.trim()==="Загрузить вкладку")'):
                 click_control(client,selector,20)
             wait_for(lambda:observed().get(identifier,{}).get('phase')=='Running','Native engine did not reach Running',40)
-        def latest_proof(case):return [r for r in fixture.records(case) if r.get('proof')]
+            if timezone_for_super(identifier):
+                wait_for(lambda:latest_proof(case_by_id[identifier]),'Custom timezone first-script HTTP proof absent',30)
+        def latest_proof(case):
+            proofs=[r for r in fixture.records(case) if r.get('proof')]
+            validate_first_timezone(proofs,case)
+            return proofs
         def running(identifier):
             r=observed()[identifier]
             require(r['phase']=='Running' and r['pid'] is not None and r['profile_reserved'] and r['lease_confirmed'],'Native Running lease missing')
@@ -430,7 +453,7 @@ def run(args):
         activate('hb-pinned');refuse('hb-pinned');report['checks'].append('pinned_ordinary_page_protects_whole_super')
         stage='multiple-effective-context-native-refusal'
         activate('hb-multi');foreground(device);click_control(client,'.obychnaya[data-id="2"]',20)
-        wait_for(lambda:any(r.get('lane')=='B' for r in fixture.records('multi-b')),'Second effective route never reached B proxy',30)
+        wait_for(lambda:any(r.get('lane')=='B' for r in latest_proof('multi-b')),'Second effective route never reached B proxy',30)
         refuse('hb-multi');report['checks'].append('multiple_effective_route_contexts_refuse_whole_engine_sleep')
         stage='secondary-native-window-reference-refusal'
         activate('hb-a');call(client,'novoe_okno',id='hb-a',privatnaya=False)
@@ -446,11 +469,15 @@ def run(args):
         require(all(r.get('lane')!='Direct' for r in fixture.receipts),'A native origin request bypassed configured route')
         report['checks'].append('real_unavailable_configured_B_proxy_never_falls_back_to_Direct_or_other_profile')
         report['coverage']={'cookie_storage_scroll':'three_whole_native_process_replacements','rapid_wake_phase':transition['phase'],'private_media_draft_worker_download_multicontext_extra_window':'native_refusal','unspecified_session':'actual_sleep_exit_wake_conservative_Lax_native_readback_and_original_header_token','atomic_overlap':'parent_lease_and_OS_exit_identity_checks_not_exhaustive_scheduler_trace'}
+        for proof_case in {r['case'] for r in fixture.receipts if r.get('proof')}:
+            validate_first_timezone(latest_proof(proof_case),proof_case)
         report['lifecycle_trace']=list(trace)
         report['completed']=True;report['product_hibernation_accepted']=True;code=0
     except Exception as error:
         report.update(failure_stage=stage,failure_class=type(error).__name__)
         fixed_errors={
+            'Actual first-script custom timezone missing or wrong':'first_script_timezone_mismatch',
+            'Custom timezone first-script HTTP proof absent':'first_script_timezone_absent',
             'Preparing/stopping interval finished before observation':'transition_missed',
             'No actual preparing/stopping interval observed':'transition_not_observed',
             'Rapid wake started replacement before old tree exit':'replacement_before_old_exit',
@@ -477,6 +504,9 @@ def run(args):
             try:device.close()
             except Exception as error:report['cleanup_failure_class']=type(error).__name__;report['completed']=False;report['product_hibernation_accepted']=False;code=1
         if fixture:
+            with fixture.lock:
+                report['first_script_timezones']=[{'case':r['case'],'lane':r['lane'],'zone':r.get('zone'),'offset':r.get('timezone_offset')} for r in fixture.receipts if r.get('proof')]
+            report['timezone_runtime_coverage']={'custom_chrome':'Asia/Almaty','system_alloy_keeper':'hb-b','fixed_utc_date':'2026-12-01T12:00:00Z'}
             try:fixture.close()
             except Exception as error:report['fixture_cleanup_failure_class']=type(error).__name__;report['completed']=False;report['product_hibernation_accepted']=False;code=1
         (out/'results.json').write_text(json.dumps(report,indent=2)+'\n')
@@ -486,5 +516,21 @@ def run(args):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    for name in ('exe','cef','out','tls-cert','tls-key'):parser.add_argument('--'+name,required=True)
-    sys.exit(run(parser.parse_args()))
+    parser.add_argument('--self-test',action='store_true')
+    for name in ('exe','cef','out','tls-cert','tls-key'):parser.add_argument('--'+name)
+    args=parser.parse_args()
+    if args.self_test:
+        assert timezone_for_super('hb-b')==''
+        for owner in ('hb-a','pvt-hb-private','hb-multi','hb-audio','hb-paused','hb-draft','hb-worker','hb-download','hb-unspecified'):
+            assert timezone_for_super(owner)=='Asia/Almaty'
+        validate_first_timezone([{'zone':'Asia/Almaty','timezone_offset':-300}],'audio')
+        for bad in ({},{'zone':'UTC','timezone_offset':0},{'zone':'Asia/Almaty','timezone_offset':0}):
+            try:validate_first_timezone([bad],'roundtrip')
+            except Exception:pass
+            else:raise AssertionError('Invalid native first-script timezone accepted')
+        validate_first_timezone([{'zone':'UTC','timezone_offset':0}],'keeper')
+        assert FIRST_TIMEZONE.startswith('const firstTimezone=') and 'Object.freeze' in FIRST_TIMEZONE
+        print('Custom Chrome / system Alloy first-script proof contracts PASS (no native claim)')
+    else:
+        if not all(getattr(args,name.replace('-','_')) for name in ('exe','cef','out','tls-cert','tls-key')):parser.error('Native paths and TLS fixture are required')
+        sys.exit(run(args))
