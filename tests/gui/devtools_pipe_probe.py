@@ -93,6 +93,8 @@ class Pipe:
         self.messages = queue.Queue(maxsize=256)
         self.next_id = 1
         self.failure = None
+        self.pending = {}
+        self.events = []
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
 
@@ -108,30 +110,46 @@ class Pipe:
         except BaseException as error:
             self.failure = type(error).__name__
 
-    def call(self, method, params=None, timeout=18):
-        identifier = self.next_id; self.next_id += 1
-        wire = json.dumps({'id': identifier, 'method': method, 'params': params or {}}, separators=(',', ':')).encode() + b'\0'
-        require(len(wire) <= MAX_FRAME, 'pipe_request_bound')
-        view = memoryview(wire)
+    def submit(self, method, params=None, session=None):
+        require(len(self.pending)<128,'pipe_pending_bound')
+        identifier=self.next_id;self.next_id+=1
+        packet={'id':identifier,'method':method,'params':params or {}}
+        if session is not None:packet['sessionId']=session
+        wire=json.dumps(packet,separators=(',',':')).encode()+b'\0'
+        require(len(wire)<=MAX_FRAME,'pipe_request_bound')
+        self.pending[identifier]={'session':session,'response':None}
+        view=memoryview(wire)
         while view:
-            size = os.write(self.write_fd, view)
-            require(size > 0, 'pipe_write_failed')
-            view = view[size:]
-        deadline = time.monotonic() + timeout
-        events = 0
-        while time.monotonic() < deadline:
-            try:
-                item = self.messages.get(timeout=.05)
-            except queue.Empty:
-                require(self.failure is None, 'pipe_reader_failed')
-                continue
-            if item.get('id') == identifier:
-                require('error' not in item and isinstance(item.get('result'), dict), 'pipe_rpc_rejected')
+            count=os.write(self.write_fd,view);require(count>0,'pipe_write_failed');view=view[count:]
+        return identifier
+
+    def pump(self, timeout=.05):
+        try:item=self.messages.get(timeout=timeout)
+        except queue.Empty:
+            require(self.failure is None,'pipe_reader_failed');return
+        if 'id' in item:
+            entry=self.pending.get(item['id']);require(entry is not None,'pipe_unexpected_response')
+            require(item.get('sessionId')==entry['session'],'pipe_response_session_mismatch')
+            require(entry['response'] is None,'pipe_duplicate_response');entry['response']=item
+        else:
+            require(len(self.events)<256,'pipe_event_bound');self.events.append(item)
+
+    def take_events(self):
+        events=self.events;self.events=[];return events
+
+    def wait(self, identifier, timeout=4):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            entry=self.pending[identifier]
+            if entry['response'] is not None:
+                item=self.pending.pop(identifier)['response']
+                require('error' not in item and isinstance(item.get('result'),dict),'pipe_rpc_rejected')
                 return item['result']
-            require('id' not in item, 'pipe_unexpected_response')
-            events += 1
-            require(events <= 256, 'pipe_event_bound')
+            self.pump()
         raise AssertionError('pipe_rpc_timeout')
+
+    def call(self, method, params=None, timeout=18, session=None):
+        return self.wait(self.submit(method,params,session),timeout)
 
     def close(self):
         for fd in (self.write_fd, self.read_fd):
@@ -188,7 +206,90 @@ def self_test():
         for fd, stat in before.items():
             current = os.fstat(fd)
             require((stat.st_dev, stat.st_ino) == (current.st_dev, current.st_ino), 'parent_fd_changed')
-    print('Private pipe framing/bounds/child-only FD mapping self-test PASS')
+    mux=object.__new__(Pipe);mux.messages=queue.Queue();mux.failure=None;mux.events=[]
+    mux.pending={1:{'session':None,'response':None},2:{'session':'owned-child','response':None}}
+    mux.messages.put({'method':'Target.attachedToTarget','params':{'waitingForDebugger':True}})
+    mux.messages.put({'id':2,'sessionId':'owned-child','result':{'second':True}})
+    mux.messages.put({'id':1,'result':{'first':True}})
+    require(mux.wait(1,1)=={'first':True},'mux_first_response')
+    require(mux.wait(2,1)=={'second':True},'mux_retained_other_response')
+    require(len(mux.take_events())==1,'mux_retained_attach_event')
+    print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
+
+
+def popup_pause_probe(pipe, report):
+    """Browser TAB -> nested PAGE pause handshake on the existing binary.
+    No account, external origin, credentials, production data or URL rewriting.
+    """
+    zone='Asia/Almaty';started=time.monotonic()
+    facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
+           'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False}
+    report['pause_handshake']=facts
+    targets=pipe.call('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)['targetInfos']
+    original={target['targetId'] for target in targets}
+    page=next((target for target in targets if target.get('type')=='page' and target.get('url')=='about:blank'),None)
+    require(page is not None,'owned_blank_page_missing')
+    parent_session=pipe.call('Target.attachToTarget',{'targetId':page['targetId'],'flatten':True},timeout=3)['sessionId']
+    pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=parent_session)
+    pipe.call('Target.setDiscoverTargets',{'discover':True,'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)
+    facts['stage']='browser_tab_autoattach'
+    pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'tab'},{'exclude':True}]},timeout=3)
+    tabs=set();pages=set();new_page=None
+    def drain():
+        nonlocal new_page
+        for event in pipe.take_events():
+            if event.get('method')!='Target.attachedToTarget':continue
+            params=event.get('params',{});info=params.get('targetInfo',{});session=params.get('sessionId')
+            require(isinstance(session,str) and len(session)<=128,'attach_session_bound')
+            fresh=info.get('targetId') not in original;waiting=params.get('waitingForDebugger') is True
+            if info.get('type')=='tab' and session not in tabs:
+                tabs.add(session);facts['tab_attached']+=1
+                if fresh:facts['new_tab_waiting']=waiting
+                facts['stage']='tab_recursive_page_autoattach'
+                pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page'},{'exclude':True}]},timeout=3,session=session)
+                facts['tab_recursive_ack']=True
+                if waiting:
+                    facts['stage']='tab_resume'
+                    pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=session)
+            elif info.get('type')=='page' and session not in pages:
+                pages.add(session);facts['page_attached']+=1
+                if fresh:facts['new_page_waiting']=waiting;new_page=info.get('targetId')
+                facts['stage']='page_timezone_override'
+                pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=session)
+                if fresh:facts['new_page_timezone_ack']=True
+                if waiting:
+                    facts['stage']='page_resume'
+                    pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=session)
+                    if fresh:facts['new_page_resume_ack']=True
+    # Settle existing root TAB->PAGE attachments before asking for a new popup.
+    for _ in range(8):pipe.pump(.02);drain()
+    expression="""(()=>{window.__ownedPipeResults=[];addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===location.origin})});setTimeout(()=>{const p=window.open('about:blank','owned-private-pipe-popup','popup,width=460,height=420');window.__ownedPipePopup=p;if(p)p.document.write('<script>opener.postMessage({ownedPipeProbe:true,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:new Date(2026,0,1).getTimezoneOffset(),opener:!!opener},"*")</script>')},0);return 'scheduled'})()"""
+    evaluate=pipe.submit('Runtime.evaluate',{'expression':expression,'returnByValue':True,'userGesture':True},parent_session)
+    next_discovery=0
+    while time.monotonic()-started<13:
+        if time.monotonic()>=next_discovery:
+            visible=pipe.call('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=2)['targetInfos']
+            require(len(visible)<=256,'target_discovery_bound')
+            facts['fresh_target_counts']={kind:sum(t.get('type')==kind and t.get('targetId') not in original for t in visible) for kind in ('tab','page')}
+            next_discovery=time.monotonic()+.2
+        pipe.pump(.03);drain()
+        if facts['new_page_resume_ack']:break
+    require(facts['new_tab_waiting'],'new_tab_not_observed_paused')
+    require(facts['new_page_waiting'],'new_page_not_observed_paused')
+    require(facts['new_page_timezone_ack'] and facts['new_page_resume_ack'],'new_page_guard_or_resume_missing')
+    pipe.wait(evaluate,timeout=2)
+    facts['stage']='first_script_receipt'
+    proof=None
+    for _ in range(20):
+        response=pipe.call('Runtime.evaluate',{'expression':'window.__ownedPipeResults','returnByValue':True},timeout=2,session=parent_session)
+        values=response.get('result',{}).get('value',[])
+        if values:proof=values[0];break
+        time.sleep(.02)
+    require(isinstance(proof,dict),'popup_first_script_receipt_missing')
+    require(proof.get('zone')==zone and proof.get('offset')==-300 and proof.get('opener') and proof.get('source') and proof.get('origin'),'popup_first_script_timezone_or_opener_mismatch')
+    facts['first_script_zone']=proof['zone'];facts['first_script_offset']=proof['offset'];facts['opener_source_origin_verified']=True
+    if new_page:pipe.call('Target.closeTarget',{'targetId':new_page},timeout=3)
+    report['checks'].append('actual_TAB_PAGE_pause_timezone_ACK_first_script_and_opener')
 
 
 def _valid_fd(fd):
@@ -200,6 +301,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe'); parser.add_argument('--cef'); parser.add_argument('--out')
     parser.add_argument('--self-test', action='store_true')
+    parser.add_argument('--popup-pause', action='store_true')
     args = parser.parse_args()
     if args.self_test: self_test(); return 0
     require(os.environ.get('GITHUB_ACTIONS') == 'true', 'disposable_runner_required')
@@ -218,7 +320,7 @@ def main():
         class Origin(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_): pass
             def do_GET(self):
-                release.wait(timeout=12)
+                release.wait(timeout=20)
                 body = b'<!doctype html><title>Owned private pipe diagnostic</title>'
                 self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers()
                 try: self.wfile.write(body)
@@ -269,6 +371,7 @@ def main():
         version = pipe.call('Browser.getVersion')
         require(isinstance(version.get('product'), str) and isinstance(version.get('protocolVersion'), str), 'browser_version_schema')
         report['checks'].append('actual_browser_getVersion_response')
+        if args.popup_pause:popup_pause_probe(pipe,report)
         deadline = time.monotonic() + 10; target = None
         while time.monotonic() < deadline:
             observed_listeners.update(listen_sample(process, identities))
@@ -280,8 +383,9 @@ def main():
             time.sleep(.05)
         require(target is not None and isinstance(target.get('targetId'), str) and len(target['targetId']) <= 128, 'owned_probe_target_missing')
         report['checks'].append('actual_owned_process_page_target_enumerated')
-        pipe.call('Target.autoAttachRelated', {'targetId': target['targetId'], 'waitForDebuggerOnStart': False})
-        report['checks'].append('browser_only_Target_autoAttachRelated_ack')
+        if not args.popup_pause:
+            pipe.call('Target.autoAttachRelated', {'targetId': target['targetId'], 'waitForDebuggerOnStart': False})
+            report['checks'].append('browser_only_Target_autoAttachRelated_ack')
         after = listen_sample(process, identities); observed_listeners.update(after)
         report['tcp_listener_observation'] = {'before_count': len(before), 'after_count': len(after), 'observed_count': len(observed_listeners), 'owned_process_identities': len(identities)}
         require(not observed_listeners, 'owned_native_tcp_listener_present')

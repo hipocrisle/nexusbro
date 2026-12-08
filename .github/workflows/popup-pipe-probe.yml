@@ -5,7 +5,7 @@ on:
       build:
         description: Existing producer with Windows package and Linux ELF
         type: string
-        default: '47780036360'
+        default: '48068040935'
 permissions:
   contents: read
   actions: read
@@ -40,7 +40,7 @@ jobs:
           if ($installers.Count -ne 1) { throw 'Expected one installer' }
           7z x -y $installers[0].FullName '-o.dev-check/installed'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/gui/devtools_pipe_probe.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe
+          python tests/gui/devtools_pipe_probe.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe --popup-pause
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch existing Linux ELF
         if: runner.os == 'Linux'
@@ -66,7 +66,7 @@ jobs:
           mv .dev-check/cef/Release/* .dev-check/cef/
           mv .dev-check/cef/Resources/* .dev-check/cef/
           chmod +x .dev-check/native-binary/nexusbro
-          python3 tests/gui/devtools_pipe_probe.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe
+          python3 tests/gui/devtools_pipe_probe.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe --popup-pause
       - name: Preserve diagnostic facts only
         if: always()
         uses: actions/upload-artifact@v4
