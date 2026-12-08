@@ -238,11 +238,11 @@ def self_test():
     require(('Runtime.runIfWaitingForDebugger','t3') not in fake.sent,'tab_released_before_page')
     attached('page','popup3','p3','t3',opener='anchor')
     hs.tick()
-    require(('Runtime.runIfWaitingForDebugger','t3') not in fake.sent,'tab_released_before_timezone_ack')
+    require(fake.sent[-2:]==[('Emulation.setTimezoneOverride','p3'),('Runtime.runIfWaitingForDebugger','t3')],'timezone_not_queued_before_tab_resume')
+    require(not hs.popup['timezone'],'test_requires_outstanding_timezone_ack')
     fake.ack();hs.tick()
-    require(fake.sent[-1]==('Runtime.runIfWaitingForDebugger','t3'),'guarded_tab_not_resumed')
     fake.ack();hs.tick()
-    require(facts['opener_bound_pages']==1 and facts['tab_guard_before_resume'] and facts['new_tab_resume_ack'],'popup_correlation_or_guard_receipt')
+    require(facts['opener_bound_pages']==1 and facts['timezone_queued_before_tab_resume'] and facts['new_page_timezone_ack'] and facts['new_tab_resume_ack'],'popup_correlation_or_guard_receipt')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
@@ -276,6 +276,8 @@ class PopupAttachHandshake:
                     self.facts['new_tab_waiting']=tab['waiting'];self.facts['new_page_waiting']=waiting
                 elif info.get('targetId')!=self.parent_target:self.facts['unknown_root_count']+=1
                 self.send('Emulation.setTimezoneOverride',{'timezoneId':self.zone},session,'timezone',state)
+                state['timezone_queued']=True
+                if popup and not waiting:self.release_tab(state)
     def tick(self):
         self.events()
         for identifier,(kind,state,deadline) in list(self.jobs.items()):
@@ -299,13 +301,15 @@ class PopupAttachHandshake:
                 if self.popup and self.popup['tab'] is state:self.facts['new_tab_resume_ack']=True
         # Recursive ACK can arrive after PAGE timezone ACK.
         for state in list(self.pages.values()):
-            if state['timezone'] and (not state['waiting'] or state.get('page_resumed')):self.release_tab(state)
+            if (state['timezone'] or (state['popup'] and state.get('timezone_queued'))) and (not state['waiting'] or state.get('page_resumed')):self.release_tab(state)
     def release_tab(self,page):
         tab=page['tab']
         if not tab or not tab['waiting'] or tab['resumed'] or not tab['recursive'] or tab.get('resume_sent'):return
-        require(page['timezone'],'tab_release_without_timezone')
+        require(page.get('timezone_queued'),'tab_release_without_queued_timezone')
         tab['resume_sent']=True
-        if page['popup']:self.facts['tab_guard_before_resume']=True
+        if page['popup']:
+            self.facts['timezone_queued_before_tab_resume']=True
+            self.facts['tab_guard_before_resume']=page['timezone']
         self.send('Runtime.runIfWaitingForDebugger',{},tab['session'],'tab_resume',tab)
 
 
@@ -313,7 +317,7 @@ def popup_pause_probe(pipe, report, fixture_url):
     zone='Asia/Almaty'
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
            'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False,
-           'new_tab_resume_ack':False,'tab_guard_before_resume':False,'opener_bound_pages':0,'unknown_root_count':0}
+           'new_tab_resume_ack':False,'tab_guard_before_resume':False,'timezone_queued_before_tab_resume':False,'opener_bound_pages':0,'unknown_root_count':0}
     report['pause_handshake']=facts
     page=None;targets=[];discovery_deadline=time.monotonic()+8
     while time.monotonic()<discovery_deadline:
@@ -324,8 +328,13 @@ def popup_pause_probe(pipe, report, fixture_url):
         time.sleep(.05)
     facts['initial_target_types']={kind:sum(t.get('type')==kind for t in targets) for kind in ('tab','page')}
     require(page is not None and fixture is not None,'owned_two_root_pages_missing')
-    parent_target=page['targetId']
+    parent_target=fixture['targetId']
     parent_session=pipe.call('Target.attachToTarget',{'targetId':parent_target,'flatten':True},timeout=3)['sessionId']
+    ready_deadline=time.monotonic()+3
+    while True:
+        ready=pipe.call('Runtime.evaluate',{'expression':'window.__ownedRootReady===true','returnByValue':True},timeout=2,session=parent_session)
+        if ready.get('result',{}).get('value') is True:break
+        require(time.monotonic()<ready_deadline,'owned_root_first_chunk_not_ready');time.sleep(.02)
     pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=parent_session)
     pipe.call('Target.setDiscoverTargets',{'discover':True,'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)
     facts['stage']='browser_tab_autoattach'
@@ -335,9 +344,12 @@ def popup_pause_probe(pipe, report, fixture_url):
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
         seen={state['target'] for state in handshake.pages.values()}
-        if parent_target in seen and fixture['targetId'] in seen and not handshake.jobs:break
-    require(not handshake.jobs and parent_target in seen and fixture['targetId'] in seen,'root_attachments_not_settled')
-    expression="""(()=>{window.__ownedPipeResults=[];addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===location.origin})});setTimeout(()=>{const p=window.open('about:blank','owned-private-pipe-popup','popup,width=460,height=420');window.__ownedPipePopup=p;if(p)p.document.write('<script>opener.postMessage({ownedPipeProbe:true,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:new Date(2026,0,1).getTimezoneOffset(),opener:!!opener},"*")</script>')},0);return 'scheduled'})()"""
+        if parent_target in seen and page['targetId'] in seen and not handshake.jobs:break
+    require(not handshake.jobs and parent_target in seen and page['targetId'] in seen,'root_attachments_not_settled')
+    child_origin='http://localhost:'+str(urllib.parse.urlsplit(fixture_url).port)
+    child_url=child_origin+'/owned-popup-cross'
+    expression="""(()=>{window.__ownedPipeResults=[];addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===CHILDORIGIN})});setTimeout(()=>{window.__ownedPipePopup=window.open(CHILDURL,'owned-private-pipe-popup','popup,width=460,height=420')},0);return 'scheduled'})()""".replace('CHILDORIGIN',json.dumps(child_origin)).replace('CHILDURL',json.dumps(child_url))
+    facts['cross_site_fixture']=True
     evaluate=pipe.submit('Runtime.evaluate',{'expression':expression,'returnByValue':True,'userGesture':True},parent_session)
     deadline=time.monotonic()+13;next_discovery=0;discovery=None
     while time.monotonic()<deadline:
@@ -350,9 +362,9 @@ def popup_pause_probe(pipe, report, fixture_url):
             require('error' not in item,'discovery_rejected')
             visible=item.get('result',{}).get('targetInfos',[]);require(len(visible)<=256,'target_discovery_bound')
             facts['observed_target_counts']={kind:sum(t.get('type')==kind for t in visible) for kind in ('tab','page')}
-        if facts['new_tab_resume_ack']:break
+        if facts['new_tab_resume_ack'] and facts['new_page_timezone_ack']:break
     require(facts['opener_bound_pages']>0 and facts['new_tab_waiting'],'requested_popup_not_observed_paused')
-    require(facts['tab_guard_before_resume'] and facts['new_tab_resume_ack'],'tab_guard_or_resume_missing')
+    require(facts['timezone_queued_before_tab_resume'] and facts['new_tab_resume_ack'],'tab_queue_or_resume_missing')
     require(facts['new_page_timezone_ack'] and (not facts['new_page_waiting'] or facts['new_page_resume_ack']),'new_page_guard_or_resume_missing')
     pipe.wait(evaluate,timeout=2)
     facts['stage']='first_script_receipt';proof=None
@@ -396,11 +408,21 @@ def main():
         class Origin(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_): pass
             def do_GET(self):
-                release.wait(timeout=20)
-                body = b'<!doctype html><title>Owned private pipe diagnostic</title>'
-                self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers()
-                try: self.wfile.write(body)
-                except (BrokenPipeError, ConnectionResetError): pass
+                if self.path=='/owned-popup-cross':
+                    body=b'<!doctype html><script>opener.postMessage({ownedPipeProbe:true,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:new Date(2026,0,1).getTimezoneOffset(),opener:!!opener},"*")</script>'
+                    self.send_response(200);self.send_header('Content-Type','text/html');self.send_header('Content-Length',str(len(body)));self.end_headers()
+                    try:self.wfile.write(body);self.wfile.flush()
+                    except (BrokenPipeError,ConnectionResetError):pass
+                    return
+                if self.path!='/owned-pipe-probe':self.send_error(404);return
+                first=b'<!doctype html><script>window.__ownedRootReady=true</script>'
+                first+=b' '*(4096-len(first));tail=b' '*4096
+                self.send_response(200);self.send_header('Content-Type','text/html');self.send_header('Content-Length',str(len(first)+len(tail)));self.end_headers()
+                try:
+                    self.wfile.write(first);self.wfile.flush()
+                    release.wait(timeout=20)
+                    self.wfile.write(tail);self.wfile.flush()
+                except (BrokenPipeError,ConnectionResetError):pass
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Origin); server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = 'http://127.0.0.1:' + str(server.server_port) + '/owned-pipe-probe'
@@ -409,14 +431,19 @@ def main():
             def log_message(self, *_): pass
             def do_GET(self):
                 target = urllib.parse.urlsplit(self.path)
-                if target.scheme != 'http' or target.hostname != '127.0.0.1' or target.port != origin_port:
+                if target.scheme != 'http' or target.hostname not in ('127.0.0.1','localhost') or target.port != origin_port:
                     self.send_error(403); return
                 upstream = http.client.HTTPConnection('127.0.0.1', origin_port, timeout=16)
                 try:
                     upstream.request('GET', target.path or '/')
-                    response = upstream.getresponse(); body = response.read(MAX_FRAME)
-                    self.send_response(response.status); self.send_header('Content-Length', str(len(body))); self.end_headers()
-                    self.wfile.write(body)
+                    response = upstream.getresponse()
+                    length=int(response.getheader('Content-Length','0'));require(0<length<=MAX_FRAME,'owned_proxy_body_bound')
+                    self.send_response(response.status);self.send_header('Content-Length',str(length));self.send_header('Content-Type','text/html');self.end_headers()
+                    remaining=length
+                    while remaining:
+                        chunk=response.read1(min(4096,remaining))
+                        if not chunk:break
+                        self.wfile.write(chunk);self.wfile.flush();remaining-=len(chunk)
                 except (OSError, http.client.HTTPException): pass
                 finally: upstream.close()
         proxy = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Proxy); proxy.daemon_threads = True
