@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""CI-only, real Alloy popup acceptance; no external login/payment endpoints.
+
+The shell inspector performs ordinary navigation and reads state. It NEVER
+opens a popup, dispatches DOM input, inspects CEF JS, or fabricates receipts.
+A physical desktop click invokes window.open / document.write / form POST.
+First inline popup JS and its real opener independently report to owned HTTP.
+Native top-level PID/handle/geometry proves this is not an ordinary blank tab.
+HTTP suffices for opener/POST/context semantics; TLS/certificate policy remains
+covered by the existing independent native routes/security gates.
+"""
+import argparse
+import http.cookies
+import http.server
+import json
+import os
+import pathlib
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+import psutil
+from security_native import Device, call, js_wait, require, settings, super_record, wait_for
+from tab_routes import WindowsDevice, rows, switch_super, painted_interaction_point
+from route_socks_fixture import SocksFixture
+from youtube_player_native import OwnedWindowManager, close_for_privacy, foreground
+
+OWNER = 'popup-native'
+COOKIE = 'nb_popup_fixture'
+SCENARIOS = ('blank', 'reuse', 'post', 'cross', 'offline')
+SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,'
+            'offset:new Date("2026-12-01T12:00:00Z").getTimezoneOffset(),'
+            'width:innerWidth,height:innerHeight,opener:!!opener})')
+
+
+class Fixture:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.tokens = {}
+        self.peers = {}
+        self.events = []
+        self.cases = {}
+        fixture = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.serve(False)
+
+            def do_POST(self):
+                self.serve(True)
+
+            def serve(self, post):
+                parsed = urllib.parse.urlsplit(self.path)
+                query = urllib.parse.parse_qs(parsed.query)
+                nonce = query.get('case', [''])[0]
+                with fixture.lock:
+                    case = fixture.cases.get(nonce)
+                if case is None:
+                    self.send_error(404)
+                    return
+                lane = fixture.lane(self.client_address[1])
+                host = self.headers.get('Host', '').split(':')[0]
+                if host not in ('127.0.0.1', 'localhost'):
+                    self.send_error(400)
+                    return
+                length = int(self.headers.get('Content-Length', '0'))
+                if length > 16384:
+                    self.send_error(413)
+                    return
+                body = self.rfile.read(length) if length else b''
+                jar = http.cookies.SimpleCookie()
+                jar.load(self.headers.get('Cookie', ''))
+                cookie = jar[COOKIE].value if COOKIE in jar else None
+                if parsed.path == '/receipt' and post:
+                    try:
+                        observation = json.loads(body)
+                    except (ValueError, UnicodeDecodeError):
+                        self.send_error(400)
+                        return
+                    if not isinstance(observation, dict) or observation.get('case') != nonce:
+                        self.send_error(400)
+                        return
+                    with fixture.lock:
+                        fixture.events.append({'case': nonce, 'kind': observation.get('kind'),
+                                               'lane': lane, 'cookie': cookie, 'value': observation,
+                                               'host': host})
+                    self.reply(b'{}', 'application/json')
+                    return
+                if parsed.path == '/popup':
+                    fields = urllib.parse.parse_qs(body.decode('ascii')) if post else {}
+                    with fixture.lock:
+                        fixture.events.append({'case': nonce, 'kind': 'request', 'lane': lane,
+                                               'cookie': cookie, 'host': host,
+                                               'post_valid': post and fields == {'proof': [case['post']]}})
+                    self.reply(fixture.popup(nonce).encode(), 'text/html')
+                    return
+                if parsed.path == '/parent' and not post:
+                    marker = cookie or secrets.token_hex(16)
+                    with fixture.lock:
+                        fixture.events.append({'case': nonce, 'kind': 'parent', 'lane': lane,
+                                               'cookie': marker, 'host': host})
+                    self.reply(fixture.parent(nonce).encode(), 'text/html',
+                               COOKIE + '=' + marker + '; Path=/; SameSite=Lax')
+                    return
+                self.send_error(404)
+
+            def reply(self, body, mime, cookie=None):
+                self.send_response(200)
+                self.send_header('Content-Type', mime + '; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                if cookie:
+                    self.send_header('Set-Cookie', cookie)
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.ports = (self.port,)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def lane(self, peer):
+        with self.lock:
+            entry = self.peers.get(peer)
+            # SocksFixture registers (label, token); the token remains private.
+            if isinstance(entry, tuple):
+                return entry[0]
+            return entry or 'Direct'
+
+    def new(self, scenario):
+        require(scenario in SCENARIOS, 'Unknown owned popup fixture scenario')
+        nonce = secrets.token_hex(16)
+        with self.lock:
+            self.cases[nonce] = {'scenario': scenario, 'post': secrets.token_hex(16),
+                                 'color': tuple(30 + int(nonce[i:i + 2], 16) % 200 for i in (0, 2, 4))}
+        return nonce
+
+    def url(self, nonce, path='/parent', cross=False):
+        return 'http://' + ('localhost' if cross else '127.0.0.1') + ':' + str(self.port) + path + '?case=' + nonce
+
+    def popup(self, nonce):
+        # SNAPSHOT MUST precede all other JS, including fetch/listener setup.
+        receipt = self.url(nonce, '/receipt', cross=self.cases[nonce]['scenario'] == 'cross')
+        script = ('const first=' + SNAPSHOT + ';const nonce=' + json.dumps(nonce) + ';'
+                  'window.popupIdentity=nonce;fetch(' + json.dumps(receipt) + ',{method:"POST",headers:{"Content-Type":"application/json"},'
+                  'body:JSON.stringify({case:nonce,kind:"child",first})});'
+                  'if(opener)opener.postMessage({case:nonce,kind:"popup-first",first},'
+                  + json.dumps('http://127.0.0.1:' + str(self.port)) + ');'
+                  'addEventListener("message",e=>{if(e.source===opener&&e.data?.close===nonce)window.close()});')
+        return '<!doctype html><title>PopupNative:' + nonce + '</title><script>' + script + '</script><p>Owned popup fixture</p>'
+
+    def parent(self, nonce):
+        case = self.cases[nonce]
+        scenario = case['scenario']
+        child = self.popup(nonce)
+        receipt = json.dumps(self.url(nonce, '/receipt'))
+        form = ('const f=document.createElement("form");f.method="POST";f.target=name;f.action='
+                + json.dumps(self.url(nonce, '/popup')) + ';'
+                'const i=document.createElement("input");i.name="proof";i.value=' + json.dumps(case['post'])
+                + ';f.append(i);document.body.append(f);f.submit();')
+        if scenario == 'post':
+            # NO preliminary window.open: a new named form target exercises
+            # Chromium's genuine popup POST creation, not an existing window's
+            # later navigation. HTMLFormElement.submit has no WindowProxy result.
+            action = 'trustedForm=e.isTrusted;' + form
+        else:
+            action = ('opened=window.open("",name,features);'
+                      'report({kind:"opened",trusted:e.isTrusted,nonnull:!!opened});'
+                      'if(!opened)return;original=opened;'
+                      + ('opened.location=' + json.dumps(self.url(nonce, '/popup', cross=True)) + ';'
+                         if scenario == 'cross' else
+                         'opened.document.open();opened.document.write(' + json.dumps(child) + ');opened.document.close();'))
+        # Same named WindowProxy is reused with exactly one additional trusted
+        # click. The old native handle MUST remain unchanged in the driver.
+        second = ('const again=window.open("",name,features);'
+                  'report({kind:"reused",trusted:e.isTrusted,same:again===original,same_document:again?.popupIdentity===nonce});'
+                  'opened=again;' if scenario == 'reuse' else
+                  'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});')
+        third = 'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});'
+        script = ('const nonce=' + json.dumps(nonce) + ',name="nb-popup-"+nonce,features="popup,width=420,height=320,left=330,top=180";'
+                  'let opened=null,original=null,clicks=0,trustedForm=false;'
+                  'const report=value=>fetch(' + receipt + ',{method:"POST",headers:{"Content-Type":"application/json"},'
+                  'body:JSON.stringify({case:nonce,...value})});'
+                  'addEventListener("message",e=>{if(e.data?.case!==nonce||e.data.kind!=="popup-first")return;'
+                  + ('if(!original){original=e.source;opened=e.source;report({kind:"opened",trusted:trustedForm,nonnull:!!opened,form_target:true});}'
+                     if scenario == 'post' else '') +
+                  'report({kind:"opener_message",source_matches:e.source===original,origin_matches:e.origin==='
+                  + json.dumps('http://' + ('localhost' if scenario == 'cross' else '127.0.0.1') + ':' + str(self.port))
+                  + ',first:e.data.first})});'
+                  'document.querySelector("button").addEventListener("click",e=>{clicks++;'
+                  'if(clicks===1){' + action + '}else if(clicks===2){' + second + '}else{' + third + '}});')
+        # 200,160 in CEF content hits a large button, matching security_native's
+        # established trusted physical content click (not a shell DOM button).
+        return ('<!doctype html><title>PopupNativeParent</title><style>body{margin:0}button{position:absolute;'
+                'left:40px;top:80px;width:340px;height:180px;background:rgb(' + ','.join(map(str, case['color'])) + ');border:0}</style><button>Owned popup action</button><script>'
+                + script.replace('</script', '<\\/script') + '</script>')
+
+    def seen(self, nonce, kind=None):
+        with self.lock:
+            return [e.copy() for e in self.events if e['case'] == nonce and (kind is None or e['kind'] == kind)]
+
+    def witness(self, nonce, lane, cookie=None):
+        def ready():
+            children, messages, opened = (self.seen(nonce, kind) for kind in ('child', 'opener_message', 'opened'))
+            return (children[-1], messages[-1], opened[-1]) if children and messages and opened else None
+        child, message, opened = wait_for(ready, 'Actual popup first-script/opener witnesses missing', 20)
+        require(opened['value'].get('trusted') is True and opened['value'].get('nonnull') is True,
+                'Popup was not opened by real trusted input')
+        require(message['value'].get('source_matches') is True and message['value'].get('origin_matches') is True,
+                'Popup lost its actual original opener/WindowProxy/origin')
+        for item in (child, message, opened):
+            require(item['lane'] == lane, 'Popup/opener bypassed the selected real route')
+        snap = child['value'].get('first', {})
+        require(snap.get('zone') == 'Asia/Almaty' and snap.get('offset') == -300 and snap.get('opener') is True,
+                'Popup first script lost selected timezone or opener')
+        require(300 <= snap.get('width', 0) <= 600 and 200 <= snap.get('height', 0) <= 500,
+                'Popup ignored requested compact viewport')
+        require(message['value'].get('first') == snap, 'Popup and opener received different first-script facts')
+        if cookie is not None:
+            require(child['cookie'] == cookie and message['cookie'] == cookie,
+                    'Same-origin popup lost its actual cookie profile')
+        return child
+
+    def close(self):
+        self.server.shutdown(); self.server.server_close(); self.thread.join(timeout=3)
+
+
+def native_windows(device):
+    """Enumerate ONLY visible top-level windows owned by launched descendants."""
+    owned = {device.app.pid} | {p.pid for p in psutil.Process(device.app.pid).children(recursive=True)}
+    require(len(owned) <= 128, 'Owned popup process family outside bounds')
+    result = {}
+    if sys.platform == 'win32':
+        from pywinauto import Desktop
+        for window in Desktop(backend='win32').windows():
+            if window.process_id() not in owned or not window.is_visible():
+                continue
+            rect = window.rectangle()
+            result[str(window.handle)] = {'pid': window.process_id(), 'width': rect.width(), 'height': rect.height()}
+    else:
+        env = {**os.environ, 'DISPLAY': device.display}
+        listing = subprocess.run(['xprop', '-root', '_NET_CLIENT_LIST'], env=env,
+                                 capture_output=True, text=True, timeout=3, check=True)
+        for xid in re.findall(r'0x[0-9a-fA-F]+', listing.stdout):
+            pid = subprocess.run(['xdotool', 'getwindowpid', xid], env=env,
+                                 capture_output=True, text=True, timeout=3)
+            require(pid.returncode == 0 and pid.stdout.strip().isdigit(), 'Native popup PID lookup failed')
+            if int(pid.stdout.strip()) not in owned:
+                continue
+            mapped = subprocess.run(['xwininfo', '-id', xid, '-stats'], env=env,
+                                    capture_output=True, text=True, timeout=3, check=True)
+            if not re.search(r'Map State:\s+IsViewable', mapped.stdout):
+                continue
+            geometry = subprocess.run(['xdotool', 'getwindowgeometry', '--shell', xid], env=env,
+                                     capture_output=True, text=True, timeout=3, check=True)
+            fields = dict(line.split('=', 1) for line in geometry.stdout.splitlines() if '=' in line)
+            result[xid] = {'pid': int(pid.stdout.strip()), 'width': int(fields['WIDTH']), 'height': int(fields['HEIGHT'])}
+    return result
+
+
+def popup_window(device, baseline):
+    def ready():
+        current = native_windows(device)
+        added = set(current) - set(baseline)
+        require(len(added) <= 1, 'More than one actual owned popup window')
+        if not added:
+            return None
+        key = added.pop(); geometry = current[key]
+        require(300 <= geometry['width'] <= 700 and 200 <= geometry['height'] <= 600,
+                'Actual popup OS window is not compact')
+        return key, geometry
+    return wait_for(ready, 'No actual owned top-level CEF popup appeared', 15)
+
+
+def physical_action(device, color):
+    call(device.client, 'pokazat_dvizhki', vidno=True)
+    foreground(device)
+    point = painted_interaction_point(device.client, offset=(200, 160), color=color)
+    device.client.mouse(*point)
+
+
+def run(args):
+    require(os.environ.get('GITHUB_ACTIONS') == 'true', 'Native popup acceptance requires disposable GitHub runner')
+    out = pathlib.Path(args.out).resolve(); out.mkdir(parents=True, exist_ok=False)
+    report = {'schema': 1, 'completed': False, 'stage': 'setup', 'checks': []}
+    fixture = socks = device = wm = None
+    try:
+        fixture = Fixture(); socks = SocksFixture(fixture)
+        exe, cef = pathlib.Path(args.exe).resolve(), pathlib.Path(args.cef).resolve()
+        device = WindowsDevice(out / 'device', exe, cef) if sys.platform == 'win32' else Device('popup', out / 'device', exe, cef)
+        first = fixture.new('blank')
+        config = settings('temnaya', 'unused-popup'); config.update(memory_saver=False,
+            vyhody=[{'id': 'popup-socks', 'nazvanie': 'Owned popup SOCKS', 'adres': socks.url, 'proxy_uzel': ''}])
+        definition = dict(super_record(OWNER, 'Popup native', fixture.url(first)), timezone='Asia/Almaty')
+        def write(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_text(json.dumps(value), encoding='utf-8')
+        write(device.data / 'nastrojki.json', config)
+        write(device.data / 'vkladki.json', [definition]); write(device.data / 'sohranennye.json', [definition])
+        write(device.data / 'profili' / OWNER / 'obychnye.json', {'vkladki': [
+            {'id': 1, 'adres': definition['adres'], 'zagolovok': 'PopupNativeParent', 'route': {'kind': 'inherit'},
+             'zakreplena': False, 'otlozhena': True, 'privatnaya': False}],
+            'aktivnaya': 1, 'sleduyushchaya': 2, 'zakrytye': []})
+        client = device.start()
+        if sys.platform.startswith('linux'):
+            wm = OwnedWindowManager(device, out / 'owned-wm'); device.player_wm = wm
+        switch_super(client, OWNER)
+        call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': 1})
+        def loaded(url, private=False):
+            def ready():
+                session = rows(client, OWNER)
+                active = next((t for t in session['vkladki'] if t['id'] == session['aktivnaya']), None)
+                return active if active and active.get('adres') == url and not active.get('zagruzka') and active.get('zagolovok') == 'PopupNativeParent' and bool(active.get('privatnaya')) == private else None
+            return wait_for(ready, 'Actual ordinary popup parent did not finish loading', 30)
+        loaded(fixture.url(first))
+        def navigate(nonce, private=False):
+            current = rows(client, OWNER)
+            active = next(t for t in current['vkladki'] if t['id'] == current['aktivnaya'])
+            if active.get('adres') != fixture.url(nonce):
+                call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'pereyti', 'id': current['aktivnaya'], 'adres': fixture.url(nonce)})
+            return loaded(fixture.url(nonce), private)
+        def scenario(kind, lane='Direct', private=False, nonce=None):
+            nonce = nonce or fixture.new(kind)
+            report['stage'] = kind + '-' + lane + ('-private' if private else '')
+            parent = navigate(nonce, private)
+            before = rows(client, OWNER); baseline = native_windows(device)
+            cookie = wait_for(lambda: fixture.seen(nonce, 'parent'), 'Parent HTTP cookie witness missing')[-1]['cookie']
+            physical_action(device, fixture.cases[nonce]['color'])
+            handle, geometry = popup_window(device, baseline)
+            fixture.witness(nonce, lane, cookie if kind != 'cross' else None)
+            if kind == 'post':
+                request = wait_for(lambda: fixture.seen(nonce, 'request'), 'Actual popup POST request missing')[-1]
+                require(request['post_valid'] and request['cookie'] == cookie and request['lane'] == lane,
+                        'Popup form target lost POST body, route or cookie context')
+            if kind == 'reuse':
+                physical_action(device, fixture.cases[nonce]['color'])
+                reused = wait_for(lambda: fixture.seen(nonce, 'reused'), 'Named WindowProxy reuse witness missing')[-1]
+                require(reused['value'].get('same') is True and reused['value'].get('same_document') is True and reused['value'].get('trusted') is True,
+                        'Named popup did not reuse its actual original WindowProxy')
+                require(set(native_windows(device)) - set(baseline) == {handle}, 'Named popup created/replaced its native window')
+            after = rows(client, OWNER)
+            require(len(after['vkladki']) == len(before['vkladki']) and after['aktivnaya'] == parent['id'],
+                    'Popup was substituted with an ordinary tab or changed the selected tab')
+            physical_action(device, fixture.cases[nonce]['color'])
+            wait_for(lambda: handle not in native_windows(device), 'window.close did not destroy the actual popup', 15)
+            closed = rows(client, OWNER)
+            require(len(closed['vkladki']) == len(before['vkladki']) and closed['aktivnaya'] == parent['id'],
+                    'Popup close changed ordinary tabs or their selection')
+            report['checks'].append({'scenario': kind, 'lane': lane, 'private': private,
+                                     'native_window': geometry, 'first_script_and_opener': True,
+                                     'ordinary_tab_count_unchanged': True, 'closed_by_script': True})
+            return cookie
+        direct_cookie = scenario('blank', nonce=first)
+        for kind in ('reuse', 'post', 'cross'):
+            scenario(kind)
+        report['stage'] = 'route-setup'
+        active = rows(client, OWNER)['aktivnaya']; old = next(t for t in rows(client, OWNER)['vkladki'] if t['id'] == active)
+        route = {'kind': 'connection', 'id': 'popup-socks'}
+        call(client, 'tab_route_set', id=OWNER, tabId=active, route=route, expectedGeneration=old.get('route_generation', 0))
+        wait_for(lambda: next((t for t in rows(client, OWNER)['vkladki'] if t['id'] == active and t.get('route') == route and not t.get('route_pending')), None),
+                 'Real per-tab SOCKS route did not apply', 30)
+        route_cookie = scenario('blank', lane='Socks')
+        require(route_cookie != direct_cookie, 'Separate route unexpectedly copied the direct profile cookie')
+        private = fixture.new('blank')
+        call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'novaya_privatnaya', 'adres': fixture.url(private)})
+        loaded(fixture.url(private), True)
+        # A new ordinary private tab initially inherits the Super route; apply
+        # the same explicit SOCKS connection before testing its actual popup.
+        priv = next(t for t in rows(client, OWNER)['vkladki'] if t['id'] == rows(client, OWNER)['aktivnaya'])
+        call(client, 'tab_route_set', id=OWNER, tabId=priv['id'], route=route, expectedGeneration=priv.get('route_generation', 0))
+        wait_for(lambda: next((t for t in rows(client, OWNER)['vkladki'] if t['id'] == priv['id'] and t.get('route') == route and not t.get('route_pending')), None), 'Private route did not apply', 30)
+        private_cookie = scenario('blank', lane='Socks', private=True)
+        require(private_cookie not in (direct_cookie, route_cookie), 'Private popup leaked an existing normal profile cookie')
+        call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'zakryt', 'id': priv['id']})
+        call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': active})
+        offline = fixture.new('offline'); navigate(offline)
+        baseline = native_windows(device); before = rows(client, OWNER)
+        socks.close(); socks = None
+        report['stage'] = 'socks-unavailable-no-direct-fallback'
+        physical_action(device, fixture.cases[offline]['color']); handle, geometry = popup_window(device, baseline)
+        # Bounded negative network witness; no opener/child fetch may escape the
+        # now unavailable proxy. This is not a hidden command retry.
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            require(not fixture.seen(offline, 'child') and not fixture.seen(offline, 'opened'),
+                    'Popup fell back to direct when the configured SOCKS path was unavailable')
+            require(len(rows(client, OWNER)['vkladki']) == len(before['vkladki']), 'Offline popup became an ordinary tab')
+            time.sleep(.1)
+        report['checks'].append({'unavailable_proxy_no_direct_fallback': True, 'observation_seconds': 3,
+                                 'popup_still_owned': handle in native_windows(device)})
+        # Normal application close must close the still-open popup and reap
+        # actual descendants; fixture cleanup/kill is never acceptance proof.
+        close_for_privacy(client, device, report)
+        report['completed'] = True
+        return 0
+    except Exception as error:
+        report['failure'] = {'type': type(error).__name__, 'message': str(error) if isinstance(error, AssertionError) else 'Owned popup harness exception'}
+        return 1
+    finally:
+        (out / 'result.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+        if device: device.close()
+        if wm: wm.close()
+        if socks: socks.close()
+        if fixture: fixture.close()
+
+
+def fixture_http_probe(fixture):
+    """Real loopback protocol probe, explicitly NOT a native/browser result."""
+    import http.client
+    import socket
+    import urllib.request
+    socks = SocksFixture(fixture)
+    connection = None
+    try:
+        nonce = fixture.new('post')
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct.open(fixture.url(nonce), timeout=3) as reply:
+            require(reply.status == 200, 'Own direct HTTP fixture failed')
+        require(fixture.seen(nonce, 'parent')[-1]['lane'] == 'Direct', 'Direct fixture lane mislabeled')
+        target = urllib.parse.urlsplit(socks.url)
+        connection = socket.create_connection(('127.0.0.1', socks.port), timeout=3)
+        def read(count):
+            value = b''
+            while len(value) < count:
+                chunk = connection.recv(count - len(value))
+                require(bool(chunk), 'Own SOCKS fixture handshake ended early')
+                value += chunk
+            return value
+        connection.sendall(bytes([5, 1, 2])); require(read(2) == bytes([5, 2]), 'Own SOCKS auth negotiation failed')
+        user, password = target.username.encode(), target.password.encode()
+        connection.sendall(bytes([1, len(user)]) + user + bytes([len(password)]) + password)
+        require(read(2) == bytes([1, 0]), 'Own SOCKS authentication failed')
+        host = b'127.0.0.1'
+        connection.sendall(bytes([5, 1, 0, 3, len(host)]) + host + fixture.port.to_bytes(2, 'big'))
+        require(read(10)[:2] == bytes([5, 0]), 'Own SOCKS allowlisted CONNECT failed')
+        body = urllib.parse.urlencode({'proof': fixture.cases[nonce]['post']}).encode()
+        connection.sendall(('POST /popup?case=' + nonce + ' HTTP/1.1\r\nHost: 127.0.0.1:' + str(fixture.port)
+                            + '\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ' + str(len(body))
+                            + '\r\nConnection: close\r\n\r\n').encode() + body)
+        response = http.client.HTTPResponse(connection); response.begin()
+        require(response.status == 200, 'Own HTTP POST over SOCKS failed'); response.read()
+        request = fixture.seen(nonce, 'request')[-1]
+        require(request['post_valid'] and request['lane'] == 'Socks', 'Own fixture lost real POST body/SOCKS lane')
+    finally:
+        if connection: connection.close()
+        socks.close()
+
+
+def self_test():
+    fixture = Fixture()
+    try:
+        for scenario in SCENARIOS:
+            nonce = fixture.new(scenario)
+            parent, popup = fixture.parent(nonce), fixture.popup(nonce)
+            require('e.isTrusted' in parent, 'Fixture lost its physical input witness')
+            if scenario == 'post':
+                require('f.submit()' in parent and 'window.open(' not in parent,
+                        'POST fixture stopped exercising a genuinely new form target')
+            else:
+                require('window.open(' in parent, 'Fixture lost its actual window.open operation')
+            require(popup.index('const first=') < popup.index('fetch('), 'Popup first-script sample moved after network work')
+            require('opener.postMessage' in popup and 'window.close()' in popup, 'Fixture lost opener/close operations')
+        require(fixture.lane(123) == 'Direct', 'Unknown peer mislabeled as SOCKS')
+        with fixture.lock: fixture.peers[123] = ('Socks', 'private-token')
+        require(fixture.lane(123) == 'Socks', 'SOCKS peer mapping lost')
+        fixture_http_probe(fixture)
+        print('popup fixture self-test PASS: pure contracts + real owned HTTP/SOCKS POST (no native browser claim)')
+    finally:
+        fixture.close()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--exe'); parser.add_argument('--cef'); parser.add_argument('--out')
+    parser.add_argument('--self-test', action='store_true')
+    args = parser.parse_args()
+    if args.self_test:
+        self_test()
+    else:
+        parser.error('--exe, --cef and --out are required') if not all((args.exe, args.cef, args.out)) else None
+        raise SystemExit(run(args))

@@ -1,0 +1,77 @@
+name: Native popup private pipe capability (diagnostic only)
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Existing producer with Windows package and Linux ELF
+        type: string
+        default: '47780036360'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil
+      - name: Fetch existing Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@v4
+        with:
+          name: nexusbro-windows
+          path: .dev-check/package
+          run-id: ${{ inputs.build }}
+          github-token: ${{ github.token }}
+      - name: Extract Windows package and probe private pipe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $installers = @(Get-ChildItem .dev-check/package -Recurse -Filter *.exe)
+          if ($installers.Count -ne 1) { throw 'Expected one installer' }
+          7z x -y $installers[0].FullName '-o.dev-check/installed'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/gui/devtools_pipe_probe.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch existing Linux ELF
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with:
+          name: nexusbro-linux-runtime
+          path: .dev-check/native-binary
+          run-id: ${{ inputs.build }}
+          github-token: ${{ github.token }}
+      - name: Install runtime dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 18
+        run: python3 tools/ci_install_linux_deps.py --runtime
+      - name: Verify CEF and probe private pipe
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          curl -fSL --connect-timeout 20 --max-time 180 --retry 2 -o /tmp/popup-cef.tar.bz2 'https://cef-builds.spotifycdn.com/cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.tar.bz2'
+          echo 'cacfbb7d7261fea682fb67c108de7e4347519ff7 /tmp/popup-cef.tar.bz2' | sha1sum -c -
+          mkdir -p .dev-check/cef
+          tar -xjf /tmp/popup-cef.tar.bz2 -C .dev-check/cef --strip-components=1
+          mv .dev-check/cef/Release/* .dev-check/cef/
+          mv .dev-check/cef/Resources/* .dev-check/cef/
+          chmod +x .dev-check/native-binary/nexusbro
+          python3 tests/gui/devtools_pipe_probe.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe
+      - name: Preserve diagnostic facts only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: popup-pipe-probe-${{ matrix.os }}
+          path: .dev-check/pipe-probe/result.json
+          if-no-files-found: warn
+          retention-days: 7
