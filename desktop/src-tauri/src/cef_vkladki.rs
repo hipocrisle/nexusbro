@@ -157,7 +157,7 @@ wrap_load_handler! {
 wrap_life_span_handler! {
     struct ZhiznStranicy { id: u64, tx: Sender<Sobytie>, privatnaya:bool, bootstrap:std::sync::Arc<crate::memory_bootstrap::Bootstrap> }
     impl LifeSpanHandler {
-        fn on_after_created(&self,browser:Option<&mut Browser>){if let Some(b)=browser{if let Some(ticket)=self.bootstrap.native_popup_ticket(){if !web_popup::after_created(ticket,b){return;}}crate::memory_bootstrap::start(b,self.bootstrap.clone());}}
+        fn on_after_created(&self,browser:Option<&mut Browser>){if let Some(b)=browser{eprintln!("NEXUSBRO_POPUP_BROWSER browser={} native={} chrome={}",b.identifier(),self.bootstrap.native_popup_ticket().is_some(),b.host().is_some_and(|host|host.runtime_style()==RuntimeStyle::CHROME));if let Some(ticket)=self.bootstrap.native_popup_ticket(){if !web_popup::after_created(ticket,b){return;}}crate::memory_bootstrap::start(b,self.bootstrap.clone());}}
         fn on_before_popup_aborted(&self,browser:Option<&mut Browser>,popup_id:i32){if let Some(b)=browser{web_popup::before_popup_aborted(b.identifier(),popup_id);}}
         fn on_before_popup(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,popup_id:i32,
             target_url:Option<&CefString>,target_frame_name:Option<&CefString>,target_disposition:WindowOpenDisposition,
@@ -620,7 +620,7 @@ pub fn rabotat(
         }
     });
     eprintln!(
-        "cef: контейнер {}, браузеров {}, активная {}, размер {:?}, runtime Alloy",
+        "cef: контейнер {}, браузеров {}, активная {}, размер {:?}",
         k.okno,
         brauzery.len(),
         s.aktivnaya,

@@ -294,7 +294,24 @@ wrap_task! {
     struct BootstrapTimeout{browser:Browser,setup:Arc<Bootstrap>}
     impl Task{fn execute(&self){if self.setup.pending.load(Ordering::Acquire){eprintln!("NEXUSBRO_MEMORY_BOOTSTRAP stage=deadline browser={}",self.browser.identifier());}finish(&self.browser,&self.setup,false);}}
 }
-pub fn start(browser: &Browser, setup: Arc<Bootstrap>) {
+wrap_task! {
+    struct StartBootstrap{browser:Browser,identity:i32,setup:Arc<Bootstrap>}
+    impl Task{fn execute(&self){
+        if self.browser.is_valid()==0 || self.browser.identifier()!=self.identity
+            || self.setup.closed.load(Ordering::Acquire) || !self.setup.pending.load(Ordering::Acquire){return;}
+        start_now(&self.browser,self.setup.clone());
+    }}
+}
+/// OnAfterCreated precedes the popup's RenderFrameCreated callback. Executing
+/// Page.enable inside that callback creates a DevTools host with an unready
+/// renderer channel during the popup pause (CEF #4308). Finish creation first.
+pub fn start(browser:&Browser,setup:Arc<Bootstrap>){
+    if setup.closed.load(Ordering::Acquire)||!setup.pending.load(Ordering::Acquire){return;}
+    if post_task(ThreadId::UI,Some(&mut StartBootstrap::new(browser.clone(),browser.identifier(),setup.clone())))!=1{
+        finish(browser,&setup,false);
+    }
+}
+fn start_now(browser: &Browser, setup: Arc<Bootstrap>) {
     let timezone_required=!setup.timezone.is_empty();
     let Some(enable) = crate::cdp::reserve(if timezone_required{4}else{2}) else {
         finish(browser, &setup, false);
