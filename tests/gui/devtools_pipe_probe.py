@@ -257,19 +257,32 @@ def self_test():
     try:hs.tick()
     except AssertionError:pass
     else:raise AssertionError('direct_page_unpaused_popup_accepted')
+    fake=FakePipe();late_facts=dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0)
+    hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',late_facts,direct_page=True)
+    attached('page','early-child','early',waiting=True)
+    hs.tick();fake.ack();hs.tick()
+    require(hs.popup is None and fake.sent==[('Emulation.setTimezoneOverride','early')],'unclassified_page_resumed')
+    fake.events.append({'method':'Target.targetInfoChanged','params':{'targetInfo':{'targetId':'early-child','openerId':'anchor'}}})
+    hs.tick()
+    require(fake.sent[-1]==('Runtime.runIfWaitingForDebugger','early'),'late_opener_not_resumed_after_timezone_ack')
+    fake.ack();hs.tick()
+    require(late_facts['opener_bound_pages']==1 and late_facts['new_page_waiting'] and late_facts['new_page_timezone_ack'] and late_facts['new_page_resume_ack'],'late_opener_lifecycle_not_preserved')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
 class PopupAttachHandshake:
     """Record-only event handling; no synchronous RPC while window.open is held."""
-    def __init__(self, pipe, parent_target, zone, facts, direct_page=False):
+    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None):
         self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts;self.direct_page=direct_page
         self.tabs={};self.pages={};self.jobs={};self.popup=None;self.parent_tabs=set()
+        self.known_roots=set(known_roots or [parent_target]);self.allowed_openers=set(allowed_openers or [parent_target])
     def send(self, method, params, session, kind, state):
         identifier=self.pipe.submit(method,params,session)
         self.jobs[identifier]=(kind,state,time.monotonic()+4)
     def events(self):
         for event in self.pipe.take_events():
+            if event.get('method')=='Target.targetInfoChanged':
+                self.update_info(event.get('params',{}).get('targetInfo',{}));continue
             if event.get('method')!='Target.attachedToTarget':continue
             params=event.get('params',{});info=params.get('targetInfo',{});session=params.get('sessionId')
             require(isinstance(session,str) and len(session)<=128,'attach_session_bound')
@@ -281,8 +294,8 @@ class PopupAttachHandshake:
             elif info.get('type')=='page' and session not in self.pages:
                 tab_session=event.get('sessionId');tab=self.tabs.get(tab_session)
                 if info.get('targetId')==self.parent_target and tab:self.parent_tabs.add(tab_session)
-                popup=info.get('openerId')==self.parent_target
-                state={'session':session,'waiting':waiting,'tab':tab,'popup':popup,'target':info.get('targetId'),'timezone':False}
+                popup=info.get('openerId') in self.allowed_openers
+                state={'session':session,'waiting':waiting,'tab':tab,'popup':popup,'target':info.get('targetId'),'timezone':False,'knownroot':info.get('targetId') in self.known_roots,'opener_present':bool(info.get('openerId'))}
                 self.pages[session]=state;self.facts['page_attached']+=1
                 if popup:
                     if self.direct_page:require(waiting,'direct_popup_not_observed_paused')
@@ -293,6 +306,23 @@ class PopupAttachHandshake:
                 self.send('Emulation.setTimezoneOverride',{'timezoneId':self.zone},session,'timezone',state)
                 state['timezone_queued']=True
                 if popup and not waiting:self.release_tab(state)
+    def update_info(self,info):
+        for state in self.pages.values():
+            if state['target']!=info.get('targetId'):continue
+            state['opener_present']=bool(info.get('openerId'))
+            if state['popup'] or info.get('openerId') not in self.allowed_openers:continue
+            if self.direct_page:require(state['waiting'],'direct_popup_not_observed_paused')
+            else:require(state['tab'] and state['tab']['waiting'],'popup_without_held_parent_tab')
+            state['popup']=True;self.popup=state;self.facts['opener_bound_pages']+=1
+            self.facts['new_page_waiting']=state['waiting']
+            self.facts['new_tab_waiting']=bool(state['tab'] and state['tab']['waiting'])
+            if state['timezone']:self.facts['new_page_timezone_ack']=True
+            if state.get('page_resumed'):self.facts['new_page_resume_ack']=True
+    def resume_page(self,state):
+        if state.get('resume_sent') or not state['waiting'] or not state['timezone']:return
+        if self.direct_page and not(state['knownroot'] or state['popup']):return
+        state['resume_sent']=True
+        self.send('Runtime.runIfWaitingForDebugger',{},state['session'],'page_resume',state)
     def tick(self):
         self.events()
         for identifier,(kind,state,deadline) in list(self.jobs.items()):
@@ -305,7 +335,7 @@ class PopupAttachHandshake:
             elif kind=='timezone':
                 state['timezone']=True
                 if state['popup']:self.facts['new_page_timezone_ack']=True
-                if state['waiting']:self.send('Runtime.runIfWaitingForDebugger',{},state['session'],'page_resume',state)
+                if state['waiting']:self.resume_page(state)
                 else:self.release_tab(state)
             elif kind=='page_resume':
                 state['page_resumed']=True
@@ -315,7 +345,9 @@ class PopupAttachHandshake:
                 state['resumed']=True
                 if self.popup and self.popup['tab'] is state:self.facts['new_tab_resume_ack']=True
         # Recursive ACK can arrive after PAGE timezone ACK.
+        self.facts['page_lifecycle']=[{'waiting':p['waiting'],'opener_present':p['opener_present'],'parent_match':p['popup'],'knownroot':p['knownroot'],'timezone_ack':p['timezone'],'resumed':bool(p.get('page_resumed'))} for p in self.pages.values()]
         for state in list(self.pages.values()):
+            self.resume_page(state)
             if (state['timezone'] or (state['popup'] and state.get('timezone_queued'))) and (not state['waiting'] or state.get('page_resumed')):self.release_tab(state)
     def release_tab(self,page):
         if self.direct_page:return
@@ -356,7 +388,11 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
     pipe.call('Target.setDiscoverTargets',{'discover':True,'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)
     facts['stage']='browser_direct_page_autoattach' if direct_page else 'browser_tab_autoattach'
     pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page' if direct_page else 'tab'},{'exclude':True}]},timeout=3)
-    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page)
+    frame_info=pipe.call('Page.getFrameTree',timeout=3,session=parent_session)
+    parent_frame=frame_info.get('frameTree',{}).get('frame',{}).get('id')
+    allowed_openers={parent_target}
+    if isinstance(parent_frame,str):allowed_openers.add(parent_frame)
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers)
     settle=time.monotonic()+4
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
@@ -378,6 +414,7 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
             item=pipe.pending.pop(discovery)['response'];discovery=None
             require('error' not in item,'discovery_rejected')
             visible=item.get('result',{}).get('targetInfos',[]);require(len(visible)<=256,'target_discovery_bound')
+            for info in visible:handshake.update_info(info)
             facts['observed_target_counts']={kind:sum(t.get('type')==kind for t in visible) for kind in ('tab','page')}
         if facts['new_page_timezone_ack'] and (facts['new_page_resume_ack'] if direct_page else facts['new_tab_resume_ack']):break
     require(facts['opener_bound_pages']>0,'requested_popup_not_opener_bound')
