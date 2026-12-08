@@ -552,6 +552,7 @@ def main():
     parser.add_argument('--early-other',action='store_true',help='Diagnostic: include only early OTHER and PAGE; no manual fallback')
     parser.add_argument('--queue-page-resume',action='store_true',help='Diagnostic only: queue timezone then resume SAME PAGE before timezone ACK')
     parser.add_argument('--standalone-driver',action='store_true',help='Use CI-only pure CEF driver with three native roots')
+    parser.add_argument('--observer-phase',choices=('none','immediate','posted'),default='none',help='Standalone-only native observer timing comparison')
     parser.add_argument('--driver-top-level',action='store_true',help='Standalone diagnostic top-level control')
     parser.add_argument('--channel-probe',action='store_true',help='Diagnostic only: parallel browser/frame/IO liveness on early paused child')
     args = parser.parse_args()
@@ -631,7 +632,7 @@ def main():
                 if w is not None: os.close(w)
         native_args = [str(exe), '--nb-dvizhok', '--nb-cookie-probe', '--user-data-dir=' + str(profile), '--nb-route-bootstrap=' + str(bootstrap), '--remote-debugging-pipe']
         if args.standalone_driver:
-            native_args += ['--probe-cef='+str(cef),'--probe-style-log='+str(out/'native-style.log')]
+            native_args += ['--probe-observer-phase='+args.observer_phase,'--probe-cef='+str(cef),'--probe-style-log='+str(out/'native-style.log')]
             if args.driver_top_level:native_args.append('--probe-top-level')
         process, read_fd, write_fd = spawn_pipe(native_args, env)
         pipe = Pipe(read_fd, write_fd)

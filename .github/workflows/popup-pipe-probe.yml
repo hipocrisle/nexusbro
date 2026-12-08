@@ -6,6 +6,10 @@ on:
         description: Existing producer with Windows package and Linux ELF
         type: string
         default: '48068040935'
+      observer_compare:
+        description: Standalone child only; compare immediate versus posted native observer on same binary
+        type: boolean
+        default: false
       standalone:
         description: Build tiny standalone CEF Chrome child/top-level controls (no Tauri build)
         type: boolean
@@ -19,7 +23,7 @@ permissions:
   actions: read
 jobs:
   probe:
-    if: ${{ !inputs.standalone }}
+    if: ${{ !inputs.standalone && !inputs.observer_compare }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,12 +100,12 @@ jobs:
           retention-days: 7
 
   standalone:
-    if: ${{ inputs.standalone }}
+    if: ${{ inputs.standalone || inputs.observer_compare }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-24.04]
-        surface: [child, top-level]
+        surface: ${{ fromJSON(inputs.observer_compare && '["child"]' || '["child","top-level"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 22
     env:
@@ -159,14 +163,30 @@ jobs:
           if [ '${{ runner.os }}' = Windows ]; then EXE="$EXE.exe"; fi
           EXTRA=()
           if [ '${{ matrix.surface }}' = top-level ]; then EXTRA+=(--driver-top-level); fi
-          python tests/gui/devtools_pipe_probe.py --exe "$EXE" --cef "$GITHUB_WORKSPACE/.dev-check/driver" --out .dev-check/standalone-result --standalone-driver --popup-pause --direct-page --early-other --queue-page-resume --channel-probe "${EXTRA[@]}"
+          if [ '${{ inputs.observer_compare }}' = true ]; then
+            # Both diagnostics must run even when the expected immediate path
+            # fails. Preserve actual exit statuses; neither is product approval.
+            STATUS=0
+            for PHASE in immediate posted; do
+              set +e
+              python tests/gui/devtools_pipe_probe.py --exe "$EXE" --cef "$GITHUB_WORKSPACE/.dev-check/driver" --out ".dev-check/standalone-$PHASE" --standalone-driver --observer-phase "$PHASE" --popup-pause --direct-page --early-other --queue-page-resume --channel-probe
+              RESULT=$?
+              set -e
+              echo "$RESULT" > ".dev-check/standalone-$PHASE/diagnostic-exit-code.txt"
+              if [ "$RESULT" != 0 ]; then STATUS=1; fi
+            done
+            exit "$STATUS"
+          else
+            python tests/gui/devtools_pipe_probe.py --exe "$EXE" --cef "$GITHUB_WORKSPACE/.dev-check/driver" --out .dev-check/standalone-result --standalone-driver --popup-pause --direct-page --early-other --queue-page-resume --channel-probe "${EXTRA[@]}"
+          fi
       - name: Preserve standalone facts and actual style markers
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: cef-popup-standalone-${{ matrix.os }}-${{ matrix.surface }}
           path: |
-            .dev-check/standalone-result/result.json
-            .dev-check/standalone-result/native-style.log
+            .dev-check/standalone-*/result.json
+            .dev-check/standalone-*/native-style.log
+            .dev-check/standalone-*/diagnostic-exit-code.txt
           if-no-files-found: warn
           retention-days: 7

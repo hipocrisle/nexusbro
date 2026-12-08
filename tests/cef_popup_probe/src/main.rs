@@ -2,11 +2,15 @@
 use cef::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 use std::{
     cell::RefCell,
+    collections::HashMap,
     io::BufRead,
     time::{Duration, Instant},
 };
+thread_local! { static FIXTURE_URL:RefCell<Option<String>>=const{RefCell::new(None)}; }
+thread_local! { static REGISTRATIONS: RefCell<HashMap<i32, Registration>> = RefCell::new(HashMap::new()); }
 thread_local! { static LIVE:RefCell<Vec<Browser>>=const{RefCell::new(Vec::new())}; }
 fn argument(prefix: &str) -> Option<String> {
     std::env::args().find_map(|s| s.strip_prefix(prefix).map(str::to_owned))
@@ -57,21 +61,88 @@ fn child_info(parent: usize) -> WindowInfo {
         },
     )
 }
+fn native_observer_phase() -> String {
+    argument("--probe-observer-phase=").unwrap_or_else(|| "none".into())
+}
+wrap_dev_tools_message_observer! {struct ProbeObserver{identity:i32,message:i32}impl DevToolsMessageObserver{
+ fn on_dev_tools_message(&self,_browser:Option<&mut Browser>,_message:Option<&[u8]>)->i32{0}
+ fn on_dev_tools_method_result(&self,browser:Option<&mut Browser>,message:i32,success:i32,_result:Option<&[u8]>){
+  if message==self.message&&browser.is_some_and(|b|b.identifier()==self.identity){receipt(&format!("CEF_PROBE page_enable browser={} success={}",self.identity,success!=0));}
+ }
+}}
+fn install_observer(browser: &Browser) {
+    let identity = browser.identifier();
+    if browser.is_valid() == 0
+        || !LIVE.with(|v| v.borrow().iter().any(|b| b.identifier() == identity))
+    {
+        return;
+    }
+    let Some(host) = browser.host() else {
+        return;
+    };
+    let message = 100000 + identity;
+    let Some(registration) =
+        host.add_dev_tools_message_observer(Some(&mut ProbeObserver::new(identity, message)))
+    else {
+        receipt("CEF_PROBE observer_registration_failed");
+        return;
+    };
+    let old = REGISTRATIONS.with(|v| v.borrow_mut().insert(identity, registration));
+    drop(old);
+    receipt(&format!("CEF_PROBE observer_ready browser={identity}"));
+    let sent = host.execute_dev_tools_method(message, Some(&CefString::from("Page.enable")), None)
+        == message;
+    receipt(&format!(
+        "CEF_PROBE page_enable_sent browser={identity} accepted={sent}"
+    ));
+}
+wrap_task! {struct InstallObserver{browser:Browser,identity:i32}impl Task{fn execute(&self){if self.browser.identifier()==self.identity{install_observer(&self.browser);}}}}
+fn begin_observer(browser: &Browser) {
+    match native_observer_phase().as_str() {
+        "immediate" => install_observer(browser),
+        "posted" => {
+            let accepted = post_task(
+                ThreadId::UI,
+                Some(&mut InstallObserver::new(
+                    browser.clone(),
+                    browser.identifier(),
+                )),
+            ) != 0;
+            receipt(&format!(
+                "CEF_PROBE observer_posted browser={} accepted={accepted}",
+                browser.identifier()
+            ));
+        }
+        _ => {}
+    }
+}
 wrap_life_span_handler! {struct Life{parent:usize}impl LifeSpanHandler{
  fn on_after_created(&self,b:Option<&mut Browser>){if let Some(b)=b{
   let chrome=b.host().is_some_and(|h|h.runtime_style()==RuntimeStyle::CHROME);
   receipt(&format!("CEF_PROBE created browser={} chrome={chrome}",b.identifier()));
   LIVE.with(|v|v.borrow_mut().push(b.clone()));
+  begin_observer(b);
  }}
- fn on_before_close(&self,b:Option<&mut Browser>){if let Some(b)=b{receipt(&format!("CEF_PROBE closed browser={}",b.identifier()));LIVE.with(|v|v.borrow_mut().retain(|x|x.identifier()!=b.identifier()));}}
+ fn on_before_close(&self,b:Option<&mut Browser>){if let Some(b)=b{receipt(&format!("CEF_PROBE closed browser={}",b.identifier()));let registration=REGISTRATIONS.with(|v|v.borrow_mut().remove(&b.identifier()));drop(registration);LIVE.with(|v|v.borrow_mut().retain(|x|x.identifier()!=b.identifier()));}}
  fn on_before_popup(&self,_b:Option<&mut Browser>,_f:Option<&mut Frame>,_popup_id:i32,_url:Option<&CefString>,_name:Option<&CefString>,_disp:WindowOpenDisposition,_gesture:i32,_features:Option<&PopupFeatures>,info:Option<&mut WindowInfo>,client:Option<&mut Option<Client>>,_settings:Option<&mut BrowserSettings>,_extra:Option<&mut Option<DictionaryValue>>,_no_js:Option<&mut i32>)->i32{
   let(Some(info),Some(client))=(info,client)else{return 1;};
   if !top_level(){*info=child_info(self.parent);}else{info.runtime_style=RuntimeStyle::CHROME;}
   *client=Some(ProbeClient::new(self.parent));0
  }
 }}
+wrap_load_handler! {struct ProbeLoad;impl LoadHandler{
+ fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,_status:i32){
+  if let (Some(browser),Some(frame))=(browser,frame){let bound=frame.browser().is_some_and(|b|b.identifier()==browser.identifier());let url=CefString::from(&frame.url()).to_string();
+   // Only the original streamed fixture's completed response requests exit.
+   // The server holds its tail until the external diagnostic has finished.
+   let original=FIXTURE_URL.with(|v|v.borrow().as_ref().is_some_and(|expected|*expected==url));
+   if bound&&frame.is_valid()!=0&&frame.is_main()!=0&&original{EXIT_REQUESTED.store(true,Ordering::Release);receipt("CEF_PROBE fixture_root_loaded");}
+  }
+ }
+}}
 wrap_client! {struct ProbeClient{parent:usize}impl Client{
  fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.parent))}
+ fn load_handler(&self)->Option<LoadHandler>{Some(ProbeLoad::new())}
 }}
 wrap_browser_process_handler! {struct Process;impl BrowserProcessHandler{fn on_context_initialized(&self){CONTEXT_READY.store(true,Ordering::Release);}}}
 wrap_app! {struct ProbeApp;impl App{
@@ -124,6 +195,7 @@ fn run() -> i32 {
     else {
         return 2;
     };
+    FIXTURE_URL.with(|v| *v.borrow_mut() = Some(url.to_owned()));
     let profile = argument("--user-data-dir=").unwrap_or_default();
     let cef_dir = argument("--probe-cef=")
         .or_else(|| std::env::var("CEF_PATH").ok())
@@ -207,7 +279,10 @@ fn run() -> i32 {
         }
     }
     let deadline = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < deadline && !LIVE.with(|v| v.borrow().is_empty()) {
+    while Instant::now() < deadline
+        && !EXIT_REQUESTED.load(Ordering::Acquire)
+        && !LIVE.with(|v| v.borrow().is_empty())
+    {
         do_message_loop_work();
         std::thread::sleep(Duration::from_millis(2));
     }
