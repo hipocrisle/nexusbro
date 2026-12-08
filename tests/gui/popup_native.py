@@ -464,6 +464,15 @@ def run(args):
                      'first': {key: event.get('value', {}).get('first', {}).get(key)
                                for key in ('zone', 'offset', 'opener', 'width', 'height')}}
                     for event in fixture.events if event.get('kind') == 'child'][-32:]
+        if fixture:
+            with fixture.lock:
+                report['window_proxy_facts'] = [
+                    {'scenario': fixture.cases.get(event.get('case'), {}).get('scenario'),
+                     'kind': event.get('kind'),
+                     'value': {key: event.get('value', {}).get(key)
+                               for key in ('trusted', 'nonnull', 'same', 'same_document', 'source_matches', 'origin_matches')}}
+                    for event in fixture.events
+                    if event.get('kind') in ('opened', 'reused', 'payment_submitted', 'opener_message')][-40:]
         if device:
             report['native_lifecycle'] = [
                 {'profile': log.parent.name,
