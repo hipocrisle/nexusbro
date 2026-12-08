@@ -240,7 +240,8 @@ def popup_pause_probe(pipe, report):
     pipe.call('Target.setDiscoverTargets',{'discover':True,'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)
     facts['stage']='browser_tab_autoattach'
     pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'tab'},{'exclude':True}]},timeout=3)
-    tabs=set();pages=set();new_page=None
+    tabs={};pages=set();new_page=None
+    facts['new_tab_resume_ack']=False;facts['tab_guard_before_resume']=False
     def drain():
         nonlocal new_page
         for event in pipe.take_events():
@@ -249,17 +250,19 @@ def popup_pause_probe(pipe, report):
             require(isinstance(session,str) and len(session)<=128,'attach_session_bound')
             fresh=info.get('targetId') not in original;waiting=params.get('waitingForDebugger') is True
             if info.get('type')=='tab' and session not in tabs:
-                tabs.add(session);facts['tab_attached']+=1
+                tabs[session]={'waiting':waiting,'fresh':fresh,'resumed':False};facts['tab_attached']+=1
                 if fresh:facts['new_tab_waiting']=waiting
                 facts['stage']='tab_recursive_page_autoattach'
                 pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page'},{'exclude':True}]},timeout=3,session=session)
                 facts['tab_recursive_ack']=True
-                if waiting:
-                    facts['stage']='tab_resume'
-                    pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=session)
+                # Hold TAB until its nested PAGE timezone ACK. PAGE waiting=false
+                # is expected when Chromium honours the enclosing TAB pause.
             elif info.get('type')=='page' and session not in pages:
                 pages.add(session);facts['page_attached']+=1
-                if fresh:facts['new_page_waiting']=waiting;new_page=info.get('targetId')
+                parent_tab=tabs.get(event.get('sessionId'))
+                if fresh:
+                    facts['new_page_waiting']=waiting;new_page=info.get('targetId')
+                    require(waiting or (parent_tab and parent_tab['waiting'] and not parent_tab['resumed']),'page_without_held_parent_tab')
                 facts['stage']='page_timezone_override'
                 pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=session)
                 if fresh:facts['new_page_timezone_ack']=True
@@ -267,6 +270,12 @@ def popup_pause_probe(pipe, report):
                     facts['stage']='page_resume'
                     pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=session)
                     if fresh:facts['new_page_resume_ack']=True
+                if parent_tab and parent_tab['waiting'] and not parent_tab['resumed']:
+                    if fresh:facts['tab_guard_before_resume']=True
+                    facts['stage']='tab_resume_after_page_timezone'
+                    pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=event['sessionId'])
+                    parent_tab['resumed']=True
+                    if fresh:facts['new_tab_resume_ack']=True
     # Settle existing root TAB->PAGE attachments before asking for a new popup.
     for _ in range(8):pipe.pump(.02);drain()
     expression="""(()=>{window.__ownedPipeResults=[];addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===location.origin})});setTimeout(()=>{const p=window.open('about:blank','owned-private-pipe-popup','popup,width=460,height=420');window.__ownedPipePopup=p;if(p)p.document.write('<script>opener.postMessage({ownedPipeProbe:true,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:new Date(2026,0,1).getTimezoneOffset(),opener:!!opener},"*")</script>')},0);return 'scheduled'})()"""
@@ -279,10 +288,10 @@ def popup_pause_probe(pipe, report):
             facts['fresh_target_counts']={kind:sum(t.get('type')==kind and t.get('targetId') not in original for t in visible) for kind in ('tab','page')}
             next_discovery=time.monotonic()+.2
         pipe.pump(.03);drain()
-        if facts['new_page_resume_ack']:break
+        if facts['new_tab_resume_ack']:break
     require(facts['new_tab_waiting'],'new_tab_not_observed_paused')
-    require(facts['new_page_waiting'],'new_page_not_observed_paused')
-    require(facts['new_page_timezone_ack'] and facts['new_page_resume_ack'],'new_page_guard_or_resume_missing')
+    require(facts['tab_guard_before_resume'] and facts['new_tab_resume_ack'],'tab_guard_or_resume_missing')
+    require(facts['new_page_timezone_ack'] and (not facts['new_page_waiting'] or facts['new_page_resume_ack']),'new_page_guard_or_resume_missing')
     pipe.wait(evaluate,timeout=2)
     facts['stage']='first_script_receipt'
     proof=None
