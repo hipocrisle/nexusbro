@@ -452,7 +452,7 @@ class PopupAttachHandshake:
         self.send('Runtime.runIfWaitingForDebugger',{},tab['session'],'tab_resume',tab)
 
 
-def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=False, queue_page_resume=False, channel_probe=False):
+def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=False, queue_page_resume=False, channel_probe=False, driver=False):
     zone='Asia/Almaty'
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
            'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False,
@@ -485,7 +485,9 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=
     parent_frame=frame_info.get('frameTree',{}).get('frame',{}).get('id')
     allowed_openers={parent_target}
     if isinstance(parent_frame,str):allowed_openers.add(parent_frame)
-    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers,manual_fallback=direct_page and not early_other,queue_page_resume=queue_page_resume,channel_probe=channel_probe)
+    known_roots={t['targetId'] for t in targets if t.get('type')=='page'} if driver else {parent_target,page['targetId']}
+    require(not driver or len(known_roots)==3,'standalone_three_roots_missing')
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,known_roots,allowed_openers,manual_fallback=direct_page and not early_other,queue_page_resume=queue_page_resume,channel_probe=channel_probe)
     settle=time.monotonic()+4
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
@@ -549,6 +551,8 @@ def main():
     parser.add_argument('--direct-page',action='store_true',help='Diagnostic: discover first, global PAGE-only pause')
     parser.add_argument('--early-other',action='store_true',help='Diagnostic: include only early OTHER and PAGE; no manual fallback')
     parser.add_argument('--queue-page-resume',action='store_true',help='Diagnostic only: queue timezone then resume SAME PAGE before timezone ACK')
+    parser.add_argument('--standalone-driver',action='store_true',help='Use CI-only pure CEF driver with three native roots')
+    parser.add_argument('--driver-top-level',action='store_true',help='Standalone diagnostic top-level control')
     parser.add_argument('--channel-probe',action='store_true',help='Diagnostic only: parallel browser/frame/IO liveness on early paused child')
     args = parser.parse_args()
     if args.self_test: self_test(); return 0
@@ -626,6 +630,9 @@ def main():
                 os.close(r)
                 if w is not None: os.close(w)
         native_args = [str(exe), '--nb-dvizhok', '--nb-cookie-probe', '--user-data-dir=' + str(profile), '--nb-route-bootstrap=' + str(bootstrap), '--remote-debugging-pipe']
+        if args.standalone_driver:
+            native_args += ['--probe-cef='+str(cef),'--probe-style-log='+str(out/'native-style.log')]
+            if args.driver_top_level:native_args.append('--probe-top-level')
         process, read_fd, write_fd = spawn_pipe(native_args, env)
         pipe = Pipe(read_fd, write_fd)
         plan = {'key': base64.b64encode(secrets.token_bytes(32)).decode(), 'scope': {'profile_key': hashlib.sha256(b'owned-pipe-probe').hexdigest(), 'context_key': context_key, 'generation': 1, 'attempt': 1}, 'sealed': None, 'url': url}
@@ -634,7 +641,19 @@ def main():
         version = pipe.call('Browser.getVersion')
         require(isinstance(version.get('product'), str) and isinstance(version.get('protocolVersion'), str), 'browser_version_schema')
         report['checks'].append('actual_browser_getVersion_response')
-        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page,args.early_other,args.queue_page_resume,args.channel_probe)
+        if args.standalone_driver:
+            style_deadline=time.monotonic()+8
+            style_path=out/'native-style.log'
+            while True:
+                style_lines=style_path.read_text().splitlines() if style_path.exists() else []
+                created=[line for line in style_lines if line.startswith('CEF_PROBE created browser=')]
+                require(len(style_lines)<=512 and all(len(line)<=128 for line in style_lines),'native_style_receipt_bound')
+                require(all(line.endswith(' chrome=true') for line in created),'native_style_not_chrome')
+                if len(created)>=3:break
+                require(time.monotonic()<style_deadline,'native_style_roots_missing');time.sleep(.02)
+            report['native_style']={'initial_roots':len(created),'all_chrome':True,'surface':'top-level' if args.driver_top_level else 'child'}
+            report['checks'].append('actual_browser_host_runtime_style_chrome_roots')
+        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page,args.early_other,args.queue_page_resume,args.channel_probe,args.standalone_driver)
         deadline = time.monotonic() + 10; target = None
         while time.monotonic() < deadline:
             observed_listeners.update(listen_sample(process, identities))
