@@ -49,7 +49,7 @@ jobs:
           if ('${{ inputs.native_system }}' -eq 'true') {
             python tests/gui/popup_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe --system-timezone
           } else {
-          python tests/gui/devtools_pipe_probe.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe --popup-pause --direct-page --early-other --queue-page-resume
+          python tests/gui/devtools_pipe_probe.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe --popup-pause --direct-page --early-other --queue-page-resume --channel-probe
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch existing Linux ELF
@@ -79,7 +79,7 @@ jobs:
           if [ '${{ inputs.native_system }}' = 'true' ]; then
             python3 tests/gui/popup_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe --system-timezone
           else
-          python3 tests/gui/devtools_pipe_probe.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe --popup-pause --direct-page --early-other --queue-page-resume
+          python3 tests/gui/devtools_pipe_probe.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe --popup-pause --direct-page --early-other --queue-page-resume --channel-probe
           fi
       - name: Preserve diagnostic facts only
         if: always()

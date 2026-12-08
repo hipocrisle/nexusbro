@@ -297,14 +297,26 @@ def self_test():
     fake.ack();hs.tick()
     hs.update_info({'type':'page','targetId':'queued-early','openerId':'anchor'});hs.tick()
     require(queued_facts['new_page_timezone_ack'] and queued_facts['new_page_resume_ack'],'queued_mode_late_binding_receipts')
+    fake=FakePipe();channel_facts=dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0)
+    hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',channel_facts,direct_page=True,queue_page_resume=True,channel_probe=True)
+    attached('other','channel-child','channel-session',waiting=True)
+    hs.tick()
+    require(fake.sent[-3:]==[('Browser.getVersion',None),('Page.getFrameTree','channel-session'),('Performance.getMetrics','channel-session')],'parallel_channel_probe_methods')
+    for identifier,(kind,_,_) in hs.jobs.items():
+        if kind=='diagnostic_browser_version':fake.pending[identifier]['response']={'result':{'product':'redacted'}}
+        elif kind=='diagnostic_frame_tree':fake.pending[identifier]['response']={'result':{'frameTree':{'frame':{'url':'MUST_NOT_LOG'},'childFrames':[{'frame':{}}]}}}
+        elif kind=='diagnostic_metrics':fake.pending[identifier]['response']={'error':{'code':-32000,'message':'MUST_NOT_LOG'}}
+    hs.tick()
+    require(channel_facts['child_channels']=={'browser_version':{'status':'ack'},'frame_tree':{'status':'ack','frame_count':2},'metrics':{'status':'rejected','error_code':-32000}},'channel_probe_redacted_receipt')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
 class PopupAttachHandshake:
     """Record-only event handling; no synchronous RPC while window.open is held."""
-    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None, manual_fallback=False, queue_page_resume=False):
+    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None, manual_fallback=False, queue_page_resume=False, channel_probe=False):
         self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts;self.direct_page=direct_page
         self.tabs={};self.pages={};self.jobs={};self.popup=None;self.parent_tabs=set()
+        self.channel_probe=channel_probe
         self.queue_page_resume=queue_page_resume
         self.manual_fallback=manual_fallback;self.manual_targets=set()
         self.known_roots=set(known_roots or [parent_target]);self.allowed_openers=set(allowed_openers or [parent_target])
@@ -347,6 +359,12 @@ class PopupAttachHandshake:
                     self.facts['page_timezone_queued_before_resume']=True
                     self.facts['page_timezone_acked_before_resume']=False
                     self.send('Runtime.runIfWaitingForDebugger',{},session,'page_resume',state)
+                if self.channel_probe and waiting and not state['knownroot']:
+                    channels=self.facts.setdefault('child_channels',{})
+                    for label,method,scope in [('browser_version','Browser.getVersion',None),('frame_tree','Page.getFrameTree',session),('metrics','Performance.getMetrics',session)]:
+                        require(label not in channels,'child_probe_duplicate')
+                        channels[label]={'status':'pending'}
+                        self.send(method,{},scope,'diagnostic_'+label,state)
                 if popup and not waiting:self.release_tab(state)
     def update_info(self,info):
         target=info.get('targetId')
@@ -373,11 +391,31 @@ class PopupAttachHandshake:
         self.send('Runtime.runIfWaitingForDebugger',{},state['session'],'page_resume',state)
     def tick(self):
         self.events()
+        deferred_failure=None
         for identifier,(kind,state,deadline) in list(self.jobs.items()):
             entry=self.pipe.pending[identifier]
             if entry['response'] is None:
-                require(time.monotonic()<deadline,'async_'+kind+'_timeout');continue
+                if time.monotonic()>=deadline:
+                    if kind.startswith('diagnostic_'):
+                        self.facts['child_channels'][kind.removeprefix('diagnostic_')]={'status':'timeout'}
+                        # Keep pending RPC mapping so late wire responses remain valid.
+                        del self.jobs[identifier]
+                    else:deferred_failure='async_'+kind+'_timeout'
+                continue
             item=self.pipe.pending.pop(identifier)['response'];del self.jobs[identifier]
+            if kind.startswith('diagnostic_'):
+                label=kind.removeprefix('diagnostic_');fact=self.facts['child_channels'][label]
+                if 'error' in item:
+                    fact['status']='rejected'
+                    code=item['error'].get('code')
+                    if isinstance(code,int):fact['error_code']=code
+                else:
+                    fact['status']='ack';result=item.get('result',{})
+                    if label=='metrics':fact['metrics_count']=len(result.get('metrics',[]))
+                    elif label=='frame_tree':
+                        def count_frames(tree):return 1+sum(count_frames(child) for child in tree.get('childFrames',[]))
+                        fact['frame_count']=count_frames(result['frameTree']) if isinstance(result.get('frameTree'),dict) else 0
+                continue
             require('error' not in item and isinstance(item.get('result'),dict),'async_'+kind+'_rejected')
             if kind=='manual_attach':
                 session=item['result'].get('sessionId');require(isinstance(session,str),'manual_attach_session_missing')
@@ -396,6 +434,7 @@ class PopupAttachHandshake:
             elif kind=='tab_resume':
                 state['resumed']=True
                 if self.popup and self.popup['tab'] is state:self.facts['new_tab_resume_ack']=True
+        if deferred_failure and not any(kind.startswith('diagnostic_') for kind,_,_ in self.jobs.values()):raise AssertionError(deferred_failure)
         # Recursive ACK can arrive after PAGE timezone ACK.
         self.facts['page_lifecycle']=[{'initial_type':p['initial_type'],'current_type':p['current_type'],'waiting':p['waiting'],'opener_present':p['opener_present'],'parent_match':p['popup'],'knownroot':p['knownroot'],'timezone_ack':p['timezone'],'resumed':bool(p.get('page_resumed'))} for p in self.pages.values()]
         for state in list(self.pages.values()):
@@ -413,7 +452,7 @@ class PopupAttachHandshake:
         self.send('Runtime.runIfWaitingForDebugger',{},tab['session'],'tab_resume',tab)
 
 
-def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=False, queue_page_resume=False):
+def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=False, queue_page_resume=False, channel_probe=False):
     zone='Asia/Almaty'
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
            'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False,
@@ -446,7 +485,7 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=
     parent_frame=frame_info.get('frameTree',{}).get('frame',{}).get('id')
     allowed_openers={parent_target}
     if isinstance(parent_frame,str):allowed_openers.add(parent_frame)
-    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers,manual_fallback=direct_page and not early_other,queue_page_resume=queue_page_resume)
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers,manual_fallback=direct_page and not early_other,queue_page_resume=queue_page_resume,channel_probe=channel_probe)
     settle=time.monotonic()+4
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
@@ -510,6 +549,7 @@ def main():
     parser.add_argument('--direct-page',action='store_true',help='Diagnostic: discover first, global PAGE-only pause')
     parser.add_argument('--early-other',action='store_true',help='Diagnostic: include only early OTHER and PAGE; no manual fallback')
     parser.add_argument('--queue-page-resume',action='store_true',help='Diagnostic only: queue timezone then resume SAME PAGE before timezone ACK')
+    parser.add_argument('--channel-probe',action='store_true',help='Diagnostic only: parallel browser/frame/IO liveness on early paused child')
     args = parser.parse_args()
     if args.self_test: self_test(); return 0
     require(os.environ.get('GITHUB_ACTIONS') == 'true', 'disposable_runner_required')
@@ -594,7 +634,7 @@ def main():
         version = pipe.call('Browser.getVersion')
         require(isinstance(version.get('product'), str) and isinstance(version.get('protocolVersion'), str), 'browser_version_schema')
         report['checks'].append('actual_browser_getVersion_response')
-        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page,args.early_other,args.queue_page_resume)
+        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page,args.early_other,args.queue_page_resume,args.channel_probe)
         deadline = time.monotonic() + 10; target = None
         while time.monotonic() < deadline:
             observed_listeners.update(listen_sample(process, identities))
