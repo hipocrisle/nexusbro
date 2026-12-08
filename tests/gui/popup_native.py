@@ -451,8 +451,25 @@ def run(args):
         return 0
     except Exception as error:
         report['failure'] = {'type': type(error).__name__, 'message': str(error) if isinstance(error, AssertionError) else 'Owned popup harness exception'}
+        import traceback
+        report['failure']['frames'] = [{'file': pathlib.Path(frame.filename).name, 'line': frame.lineno, 'function': frame.name} for frame in traceback.extract_tb(error.__traceback__)[-12:]]
         return 1
     finally:
+        # Only own fixture facts: never cookies, tokens, POST bodies or URLs.
+        if fixture:
+            with fixture.lock:
+                report['first_script_facts'] = [
+                    {'scenario': fixture.cases.get(event.get('case'), {}).get('scenario'),
+                     'lane': event.get('lane'),
+                     'first': {key: event.get('value', {}).get('first', {}).get(key)
+                               for key in ('zone', 'offset', 'opener', 'width', 'height')}}
+                    for event in fixture.events if event.get('kind') == 'child'][-32:]
+        if device:
+            report['native_lifecycle'] = [
+                {'profile': log.parent.name,
+                 'lines': [line[:512] for line in log.read_text(errors='replace').splitlines()
+                           if line.startswith(('NEXUSBRO_POPUP', 'NEXUSBRO_TIMEZONE', 'NEXUSBRO_MEMORY_BOOTSTRAP', 'cef: initialize'))][-160:]}
+                for log in device.data.rglob('cef.log')][:16]
         (out / 'result.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
         if device: device.close()
         if wm: wm.close()
