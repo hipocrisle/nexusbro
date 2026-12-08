@@ -791,27 +791,28 @@ def tooltip_trace_records(device):
     return records
 
 
-def natural_route_tooltip_hover(client):
+def natural_route_tooltip_hover(client, tooltip_tab_id):
     # Any pre-observation or query failure leaves native ownership unknown.
     # Preserve the original exception and never repeat a physical action.
-    try:return _natural_route_tooltip_hover(client)
+    try:return _natural_route_tooltip_hover(client, tooltip_tab_id)
     except Exception:
         block_unknown_route_screenshot(client)
         raise
 
 
-def _natural_route_tooltip_hover(client):
+def _natural_route_tooltip_hover(client, tooltip_tab_id):
     """One real hover, then read-only observation. No retries or synthetic tooltip."""
     device=client.route_trace_device
     require(os.environ.get('GITHUB_ACTIONS')=='true' and sys.platform!='win32'
             and device.x is not None and device.x.poll() is None,'Route tooltip requires private Linux fixture')
-    geometry=client.js(r'''(()=>{
+    require(type(tooltip_tab_id) is int and 13 < tooltip_tab_id <= 4096, 'Fixture tooltip tab ID unavailable')
+    geometry_script=r'''(()=>{
 const b=document.querySelector(".tab-route-button"),active=document.querySelector(".obychnaya[aria-selected=true]"),a=document.querySelector('input[aria-label="Адрес страницы"]'),r=b?.getBoundingClientRect(),ar=a?.getBoundingClientRect();
 if(!r||!ar||active?.dataset.id!=="13")return null;
 const n=[Math.round(ar.x+ar.width/2),Math.round(ar.y+ar.height/2)];
 if(document.elementFromPoint(...n)?.closest("[title]"))return null;
 const point=[Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)];
-const candidates=Array.from(document.querySelectorAll('.obychnaya[title]')).filter(t=>["13","14"].includes(t.dataset.id)).map(t=>{
+const candidates=Array.from(document.querySelectorAll('.obychnaya[title]')).filter(t=>["13",String(__FIXTURE_TAB_ID__)].includes(t.dataset.id)).map(t=>{
  const q=t.querySelector('.obychnaya-imya')?.getBoundingClientRect();
  if(!q||q.width<=2||q.height<=4||q.x<0||q.y<0||q.right>innerWidth||q.bottom>innerHeight)return null;
  const h=[q.x+q.width*3/4,q.y+q.height/2],hit=document.elementFromPoint(...h);
@@ -819,7 +820,8 @@ const candidates=Array.from(document.querySelectorAll('.obychnaya[title]')).filt
  return {id:Number(t.dataset.id),element:[q.x,q.y,q.width,q.height],h};
 }).filter(Boolean).sort((a,b)=>Math.abs(a.h[0]-point[0])-Math.abs(b.h[0]-point[0]));
 const selected=candidates[0];return selected?{point,element:selected.element,tooltip_tab_id:selected.id,neutral:n,title:true,scale:devicePixelRatio||1,viewport:[innerWidth,innerHeight]}:null;
-})()''')
+})()'''
+    geometry=client.js(geometry_script.replace('__FIXTURE_TAB_ID__',str(tooltip_tab_id)))
     label=client.js('window.__TAURI_INTERNALS__.metadata.currentWindow.label')
     require(label=='main' and geometry and geometry['title'],'Route tooltip natural title unavailable')
     origin=client.command('plugin:window|inner_position',label=label)
@@ -1048,7 +1050,7 @@ def safe_route_open_trace(value):
     return result
 
 
-def safe_route_open_native(value,depth=0):
+def safe_route_open_native(value,depth=0,known_tab_ids=(13,)):
     """Retain native proof fields only, never actual IDs, coordinates or paths."""
     if not isinstance(value,dict) or depth>8:return {}
     booleans={'available','complete','query_error','visual_scan_complete','nonowned_cover','override_redirect',
@@ -1058,24 +1060,25 @@ def safe_route_open_native(value,depth=0):
         'dom_has_focus','dom_button_hovered','dom_button_enabled','dom_title_present','dom_pointer_on_svg','dom_title_element_hovered',
         'gtk_settings_observed','gtk_enabled','pointer_buttons_down','native_trace_library_mapped',
         'mapped_tooltip_before_click','input_empty_before_click','one_physical_click','trusted_dom_click','dialog_present','neutral_exit_observed','neutral_quiescence_observed'}
-    limits={'tooltip_tab_id':(13,14),'neutral_wait_ms':(600,5000),'gtk_timeout_ms':(0,120000),'gtk_browse_timeout_ms':(0,120000),'cursor_dx':(-16384,16384),'cursor_dy':(-16384,16384),'cursor_to_hover_dx':(-16384,16384),'cursor_to_hover_dy':(-16384,16384),'input_rectangles':(0,256),
+    limits={'neutral_wait_ms':(600,5000),'gtk_timeout_ms':(0,120000),'gtk_browse_timeout_ms':(0,120000),'cursor_dx':(-16384,16384),'cursor_dy':(-16384,16384),'cursor_to_hover_dx':(-16384,16384),'cursor_to_hover_dy':(-16384,16384),'input_rectangles':(0,256),
         'crop_width':(1,4096),'crop_height':(1,520),'observations':(0,50),'move_count':(0,1),'neutral_move_count':(0,1)}
     enums={'role':{'ownedApp','cef','other'},'focus_role':{'ownedApp','cef','other'},
         'visual_top_role':{'ownedApp','cef','other'},'window_type':{'normal','dialog','tooltip','popup_menu',
         'dropdown_menu','utility','dock','desktop','other','none'}}
     result={}
     for key,item in value.items():
-        if key in booleans and type(item)is bool:result[key]=item
+        if key=='tooltip_tab_id' and type(item)is int and item in known_tab_ids and 0<item<=4096:result[key]=item
+        elif key in booleans and type(item)is bool:result[key]=item
         elif key in limits and type(item)is int and limits[key][0]<=item<=limits[key][1]:result[key]=item
         elif key in enums and isinstance(item,str) and item in enums[key]:result[key]=item
         elif key in {'before','failure','hover','regression','hit_test','last_hit','gtk_settings'} and isinstance(item,dict):
-            result[key]=safe_route_open_native(item,depth+1)
+            result[key]=safe_route_open_native(item,depth+1,known_tab_ids)
         elif key=='journal' and isinstance(item,dict):
             result[key]={name:count for name,count in item.items()
                 if name in {'mapped_seen','covering_seen','incomplete','scan_incomplete','foreign_cover'}
                 and type(count)is int and 0<=count<=50}
         elif key in {'chain','mapped_owned_tooltips'} and isinstance(item,list):
-            result[key]=[safe_route_open_native(row,depth+1) for row in item[:16 if key=='chain' else 8] if isinstance(row,dict)]
+            result[key]=[safe_route_open_native(row,depth+1,known_tab_ids) for row in item[:16 if key=='chain' else 8] if isinstance(row,dict)]
     return result
 
 
@@ -1086,7 +1089,7 @@ def persist_route_open_report(report,client,device=None):
         saved=getattr(device,'route_open_report',{}) if device is not None else {}
         snapshot=dict(saved) if isinstance(saved,dict) else {}
         if hasattr(client,'route_open_trace'):snapshot['route_open_diagnostic']=safe_route_open_trace(client.route_open_trace)
-        if hasattr(client,'route_open_native'):snapshot['route_open_native']=safe_route_open_native(client.route_open_native)
+        if hasattr(client,'route_open_native'):snapshot['route_open_native']=safe_route_open_native(client.route_open_native,known_tab_ids=(13,getattr(client,'route_tooltip_tab_id',None)))
         if snapshot and device is not None:device.route_open_report=snapshot
         if isinstance(report,dict):report.update(snapshot)
     except Exception:
@@ -1131,7 +1134,7 @@ def route_open_trace_self_test():
     assert not hasattr(windows,'route_forbid_failure_screenshot')
     failed=SimpleNamespace();original_error=RuntimeError('synthetic-private-error')
     with patch(__name__+'._natural_route_tooltip_hover',side_effect=original_error) as observed:
-        try:natural_route_tooltip_hover(failed)
+        try:natural_route_tooltip_hover(failed,46)
         except RuntimeError as actual:assert actual is original_error
         else:raise AssertionError('Observation exception suppressed')
         assert observed.call_count==1
@@ -1201,7 +1204,8 @@ def route_open_trace_self_test():
     trailing=route_tooltip_hover_point((100,50,8,16),(106,58),prefer_trailing=True)
     assert 102<=trailing[0]<=106 and 54<=trailing[1]<=62
     assert max(abs(round(trailing[0])-106),abs(round(trailing[1])-58))>1
-    assert safe_route_open_native({'hover':{'tooltip_tab_id':14}})=={'hover':{'tooltip_tab_id':14}}
+    assert safe_route_open_native({'hover':{'tooltip_tab_id':46}},known_tab_ids=(13,46))=={'hover':{'tooltip_tab_id':46}}
+    assert safe_route_open_native({'hover':{'tooltip_tab_id':14}},known_tab_ids=(13,46))=={'hover':{}}
     assert safe_route_open_native({'hover':{'tooltip_tab_id':15}})=={'hover':{}}
     try:route_tooltip_hover_point((100,50,3,5),(10,5),scale=.1)
     except Exception:pass
@@ -1279,7 +1283,7 @@ def route_open_trace_self_test():
         if not isinstance(function,ast.FunctionDef) or function.name not in ('_natural_route_tooltip_hover','route_toolbar_observation'):continue
         for node in ast.walk(function):
             if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=='js' and node.args and isinstance(node.args[0],ast.Constant) and isinstance(node.args[0].value,str):scripts.append(node.args[0].value)
-            if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='checked_title_script' for target in node.targets) and isinstance(node.value,ast.Constant):scripts.append(node.value.value.replace('__POINT__','{id:14,x:10,y:20}'))
+            if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id in ('checked_title_script','geometry_script') for target in node.targets) and isinstance(node.value,ast.Constant):scripts.append(node.value.value.replace('__POINT__','{id:46,x:10,y:20}').replace('__FIXTURE_TAB_ID__','46'))
     syntax=subprocess.run(['node','-e','for(const s of JSON.parse(require("fs").readFileSync(0,"utf8")))new Function(s)'],input=json.dumps(scripts),text=True,capture_output=True,timeout=5)
     assert syntax.returncode==0,'Embedded native observer JavaScript syntax is invalid'
     # Synthetic DOM geometry only: choose an existing visible fixture title
@@ -1287,13 +1291,13 @@ def route_open_trace_self_test():
     geometry_script=next(script for script in scripts if 'tooltip_tab_id:selected.id' in script)
     title_harness=r'''const script=JSON.parse(require('fs').readFileSync(0,'utf8')).script;
 const rect=(x,y,width,height)=>({x,y,width,height,right:x+width,bottom:y+height});
-const rows=[13,14].map((id,i)=>({dataset:{id:String(id)},rect:rect(i?992:930,11,i?26:12,18),getAttribute:()=>"Fixture title",querySelector(){return {getBoundingClientRect:()=>this.rect}}}));
+const rows=[13,46].map((id,i)=>({dataset:{id:String(id)},rect:rect(i?992:930,11,i?26:12,18),getAttribute:()=>"Fixture title",querySelector(){return {getBoundingClientRect:()=>this.rect}}}));
 let active=rows[0],blocked=false;
 const b={getBoundingClientRect:()=>rect(1167,45,26,34)},a={getBoundingClientRect:()=>rect(303,45,720,34)};
 const document={querySelector:s=>s==='.tab-route-button'?b:s==='.obychnaya[aria-selected=true]'?active:a,querySelectorAll:()=>rows,
  elementFromPoint:(x,y)=>{const row=rows.find(t=>x>=t.rect.x&&x<t.rect.right&&y>=t.rect.y&&y<t.rect.bottom);return {closest:s=>s==='[title]'?row||null:blocked&&row===rows[1]?{}:null};}};
 const run=()=>new Function('document','innerWidth','innerHeight','devicePixelRatio','return '+script)(document,1280,820,1);
-let result=run();if(result.tooltip_tab_id!==14||result.point[0]!==1180||result.point[1]!==62)throw Error('Nearest real title or unchanged route target lost');
+let result=run();if(result.tooltip_tab_id!==46||result.point[0]!==1180||result.point[1]!==62)throw Error('Nearest real title or unchanged route target lost');
 blocked=true;if(run().tooltip_tab_id!==13)throw Error('Close/control interception accepted');blocked=false;
 rows[1].rect=rect(1270,11,26,18);if(run().tooltip_tab_id!==13)throw Error('Clipped title accepted');
 active=rows[1];if(run()!==null)throw Error('Changed active route tab accepted');
@@ -1311,7 +1315,7 @@ def apply_ui(client, label, owner, identifier, screenshot=None):
     regression=tracing and sys.platform!='win32' and not getattr(client,'route_core_only',False)
     if tracing:
         client.route_open_native={}
-        if regression:natural_route_tooltip_hover(client)
+        if regression:natural_route_tooltip_hover(client,client.route_tooltip_tab_id)
         client.route_open_native['before']=route_toolbar_observation(client,'before')
         route_open_trace_begin(client,owner,identifier)
     try:
@@ -1489,6 +1493,7 @@ def run(args):
                          and t['browser_id'] > 0 and not t['zagruzka'] and not t['route_pending']), None)
 
         blank = wait_for(owned_blank, 'New owned about:blank tab did not acquire a real browser', 30)
+        client.route_tooltip_tab_id=blank['id']
         require(not blank['nazad'], 'Owned blank bootstrap added an artificial Back entry')
         apply_route_ack(client, 'routes-a', blank['id'], 'Fixture B', connection('B'))
         require(not row(client, 'routes-a', blank['id'])['nazad'], 'Routed blank bootstrap added an artificial Back entry')
