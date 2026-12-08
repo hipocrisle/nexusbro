@@ -47,11 +47,17 @@ struct State {
     entries: HashMap<i32, Entry>,
     sessions: HashMap<String, Attached>,
     failed: bool,
+    discovery: Option<Ticket>,
+    discovery_started: bool,
+    discovery_ready: bool,
     arm: Option<Ticket>,
     arm_started: bool,
     armed: bool,
 }
 thread_local! { static STATE:RefCell<State> = RefCell::new(State::default()); }
+fn may_arm(discovery_ready: bool, failed: bool, arm_started: bool) -> bool {
+    discovery_ready && !failed && !arm_started
+}
 fn custom() -> bool {
     crate::cef_timezone::desired().is_ok_and(|s| !s.is_empty())
 }
@@ -311,13 +317,26 @@ pub fn poll() {
     let mut removed = Vec::new();
     STATE.with(|slot|{
         let mut state=slot.borrow_mut();
-        if custom()&&!state.arm_started&&!state.entries.is_empty(){
+        // Discovery installs Chromium's force-agent-host-creation observer before
+        // arming popup throttling; otherwise Alloy can create its Page host only
+        // after navigation already suspended the renderer protocol queue.
+        if custom()&&!state.discovery_started&&!state.entries.is_empty(){
+            state.discovery_started=true;
+            state.discovery=controller.as_ref().filter(|c|c.alive()).and_then(|c|c.send("Target.setDiscoverTargets",json!({"discover":true,"filter":[{"type":"page"},{"exclude":true}]}),None).ok());
+            if state.discovery.is_none(){state.failed=true;}
+        }
+        if let Some(reply)=state.discovery.as_ref().and_then(|ticket|ticket.poll()){
+            state.discovery_ready=reply.is_ok();state.discovery=None;
+            if !state.discovery_ready{state.failed=true;}
+            eprintln!("NEXUSBRO_POPUP_GATE stage=discovery ready={}",state.discovery_ready);
+        }
+        if may_arm(state.discovery_ready,state.failed,state.arm_started){
             state.arm_started=true;
             state.arm=controller.as_ref().filter(|c|c.alive()).and_then(|c|c.send("Target.setAutoAttach",json!({"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"page"},{"exclude":true}]}),None).ok());
             if state.arm.is_none(){state.failed=true;}
         }
         if let Some(reply)=state.arm.as_ref().and_then(|ticket|ticket.poll()){
-            state.armed=reply.is_ok();state.arm=None;if !state.armed{state.failed=true;}
+            state.armed=state.discovery_ready&&reply.is_ok();state.arm=None;if !state.armed{state.failed=true;}
             eprintln!("NEXUSBRO_POPUP_GATE stage=global_arm ready={}",state.armed);
         }
         for event in events {
@@ -440,6 +459,14 @@ pub fn poll() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_ack_must_precede_one_time_global_arm() {
+        assert!(!may_arm(false, false, false)); // discovery pending
+        assert!(!may_arm(false, true, false)); // discovery failed
+        assert!(may_arm(true, false, false)); // ACK allows first arm
+        assert!(!may_arm(true, false, true)); // no repeated arm
+        assert!(!may_arm(true, true, false)); // transport failure stays closed
+    }
     #[test]
     fn a_native_failure_never_reenters_successful_bootstrap_finish() {
         assert!(!ensure_result(false, true, true));
