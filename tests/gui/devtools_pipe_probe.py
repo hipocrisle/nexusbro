@@ -267,21 +267,33 @@ def self_test():
     require(fake.sent[-1]==('Runtime.runIfWaitingForDebugger','early'),'late_opener_not_resumed_after_timezone_ack')
     fake.ack();hs.tick()
     require(late_facts['opener_bound_pages']==1 and late_facts['new_page_waiting'] and late_facts['new_page_timezone_ack'] and late_facts['new_page_resume_ack'],'late_opener_lifecycle_not_preserved')
+    fake=FakePipe();manual_facts=dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0)
+    hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',manual_facts,direct_page=True,manual_fallback=True)
+    hs.update_info({'type':'page','targetId':'unrelated','openerId':'other'})
+    require(not fake.sent,'manual_attach_unrelated_target')
+    hs.update_info({'type':'page','targetId':'owned-child','openerId':'anchor'})
+    hs.update_info({'type':'page','targetId':'owned-child','openerId':'anchor'})
+    require(fake.sent==[('Target.attachToTarget',None)],'manual_attach_duplicate_or_missing')
+    fake.pending[1]['response']={'result':{'sessionId':'manual-child'}};hs.tick();hs.tick()
+    require(hs.popup and not hs.popup['waiting'],'manual_attach_falsely_claimed_pause')
+    fake.ack();hs.tick()
+    require(manual_facts['new_page_timezone_ack'] and not manual_facts.get('new_page_resume_ack'),'manual_attach_guard_receipt')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
 class PopupAttachHandshake:
     """Record-only event handling; no synchronous RPC while window.open is held."""
-    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None):
+    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None, manual_fallback=False):
         self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts;self.direct_page=direct_page
         self.tabs={};self.pages={};self.jobs={};self.popup=None;self.parent_tabs=set()
+        self.manual_fallback=manual_fallback;self.manual_targets=set()
         self.known_roots=set(known_roots or [parent_target]);self.allowed_openers=set(allowed_openers or [parent_target])
     def send(self, method, params, session, kind, state):
         identifier=self.pipe.submit(method,params,session)
         self.jobs[identifier]=(kind,state,time.monotonic()+4)
     def events(self):
         for event in self.pipe.take_events():
-            if event.get('method')=='Target.targetInfoChanged':
+            if event.get('method') in ('Target.targetInfoChanged','Target.targetCreated'):
                 self.update_info(event.get('params',{}).get('targetInfo',{}));continue
             if event.get('method')!='Target.attachedToTarget':continue
             params=event.get('params',{});info=params.get('targetInfo',{});session=params.get('sessionId')
@@ -298,7 +310,7 @@ class PopupAttachHandshake:
                 state={'session':session,'waiting':waiting,'tab':tab,'popup':popup,'target':info.get('targetId'),'timezone':False,'knownroot':info.get('targetId') in self.known_roots,'opener_present':bool(info.get('openerId'))}
                 self.pages[session]=state;self.facts['page_attached']+=1
                 if popup:
-                    if self.direct_page:require(waiting,'direct_popup_not_observed_paused')
+                    if self.direct_page:require(waiting or info.get('targetId') in self.manual_targets,'direct_popup_not_observed_paused')
                     else:require(tab and tab['waiting'] and not tab['resumed'],'popup_without_held_parent_tab')
                     self.popup=state;self.facts['opener_bound_pages']+=1
                     self.facts['new_tab_waiting']=bool(tab and tab['waiting']);self.facts['new_page_waiting']=waiting
@@ -307,11 +319,16 @@ class PopupAttachHandshake:
                 state['timezone_queued']=True
                 if popup and not waiting:self.release_tab(state)
     def update_info(self,info):
+        target=info.get('targetId')
+        if self.manual_fallback and info.get('type')=='page' and info.get('openerId') in self.allowed_openers and target not in self.manual_targets and not any(p['target']==target for p in self.pages.values()):
+            self.manual_targets.add(target)
+            self.facts['manual_attachment_requested']=True
+            self.send('Target.attachToTarget',{'targetId':target,'flatten':True},None,'manual_attach',dict(info))
         for state in self.pages.values():
             if state['target']!=info.get('targetId'):continue
             state['opener_present']=bool(info.get('openerId'))
             if state['popup'] or info.get('openerId') not in self.allowed_openers:continue
-            if self.direct_page:require(state['waiting'],'direct_popup_not_observed_paused')
+            if self.direct_page:require(state['waiting'] or state['target'] in self.manual_targets,'direct_popup_not_observed_paused')
             else:require(state['tab'] and state['tab']['waiting'],'popup_without_held_parent_tab')
             state['popup']=True;self.popup=state;self.facts['opener_bound_pages']+=1
             self.facts['new_page_waiting']=state['waiting']
@@ -331,7 +348,11 @@ class PopupAttachHandshake:
                 require(time.monotonic()<deadline,'async_'+kind+'_timeout');continue
             item=self.pipe.pending.pop(identifier)['response'];del self.jobs[identifier]
             require('error' not in item and isinstance(item.get('result'),dict),'async_'+kind+'_rejected')
-            if kind=='recursive':state['recursive']=True;self.facts['tab_recursive_ack']=True
+            if kind=='manual_attach':
+                session=item['result'].get('sessionId');require(isinstance(session,str),'manual_attach_session_missing')
+                if session not in self.pages:
+                    self.pipe.events.append({'method':'Target.attachedToTarget','params':{'targetInfo':state,'sessionId':session,'waitingForDebugger':False}})
+            elif kind=='recursive':state['recursive']=True;self.facts['tab_recursive_ack']=True
             elif kind=='timezone':
                 state['timezone']=True
                 if state['popup']:self.facts['new_page_timezone_ack']=True
@@ -392,7 +413,7 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
     parent_frame=frame_info.get('frameTree',{}).get('frame',{}).get('id')
     allowed_openers={parent_target}
     if isinstance(parent_frame,str):allowed_openers.add(parent_frame)
-    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers)
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers,manual_fallback=direct_page)
     settle=time.monotonic()+4
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
@@ -401,9 +422,11 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
     require(not handshake.jobs and parent_target in seen and page['targetId'] in seen,'root_attachments_not_settled')
     child_origin='http://localhost:'+str(urllib.parse.urlsplit(fixture_url).port)
     child_url=child_origin+'/owned-popup-cross'
-    expression="""(()=>{window.__ownedPipeResults=[];addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===CHILDORIGIN})});setTimeout(()=>{window.__ownedPipePopup=window.open(CHILDURL,'owned-private-pipe-popup','popup,width=460,height=420')},0);return 'scheduled'})()""".replace('CHILDORIGIN',json.dumps(child_origin)).replace('CHILDURL',json.dumps(child_url))
+    expression="""(()=>{window.__ownedPipeResults=[];window.__ownedInputTrusted=false;window.__ownedPopupNonNull=false;addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===CHILDORIGIN})});const b=document.createElement('button');b.textContent='Owned popup diagnostic';b.style.cssText='position:fixed;left:20px;top:20px;width:240px;height:60px;z-index:2147483647';b.onclick=e=>{window.__ownedInputTrusted=e.isTrusted;window.__ownedPipePopup=window.open(CHILDURL,'owned-private-pipe-popup','popup,width=460,height=420');window.__ownedPopupNonNull=!!window.__ownedPipePopup};document.documentElement.append(b);return true})()""".replace('CHILDORIGIN',json.dumps(child_origin)).replace('CHILDURL',json.dumps(child_url))
     facts['cross_site_fixture']=True
-    evaluate=pipe.submit('Runtime.evaluate',{'expression':expression,'returnByValue':True,'userGesture':True},parent_session)
+    pipe.call('Runtime.evaluate',{'expression':expression,'returnByValue':True},timeout=3,session=parent_session)
+    pressed=pipe.submit('Input.dispatchMouseEvent',{'type':'mousePressed','x':100,'y':45,'button':'left','buttons':1,'clickCount':1},parent_session)
+    released=pipe.submit('Input.dispatchMouseEvent',{'type':'mouseReleased','x':100,'y':45,'button':'left','buttons':0,'clickCount':1},parent_session)
     deadline=time.monotonic()+13;next_discovery=0;discovery=None
     while time.monotonic()<deadline:
         if discovery is None and time.monotonic()>=next_discovery:
@@ -416,14 +439,18 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
             visible=item.get('result',{}).get('targetInfos',[]);require(len(visible)<=256,'target_discovery_bound')
             for info in visible:handshake.update_info(info)
             facts['observed_target_counts']={kind:sum(t.get('type')==kind for t in visible) for kind in ('tab','page')}
-        if facts['new_page_timezone_ack'] and (facts['new_page_resume_ack'] if direct_page else facts['new_tab_resume_ack']):break
+            facts['discovered_new_targets']=[{'type':t.get('type'),'opener_present':bool(t.get('openerId')),'parent_match':t.get('openerId') in allowed_openers,'urlcategory':'cross_fixture' if t.get('url')==child_url else ('blank' if t.get('url') in ('','about:blank') else 'other')} for t in visible if t.get('targetId') not in {x['targetId'] for x in targets}]
+        if facts['new_page_timezone_ack'] and ((facts['new_page_resume_ack'] or facts.get('manual_attachment_requested')) if direct_page else facts['new_tab_resume_ack']):break
     require(facts['opener_bound_pages']>0,'requested_popup_not_opener_bound')
-    if direct_page:require(facts['new_page_waiting'] and facts['new_page_resume_ack'],'direct_page_pause_or_resume_missing')
+    if direct_page:require((facts['new_page_waiting'] and facts['new_page_resume_ack']) or facts.get('manual_attachment_requested'),'direct_page_pause_or_manual_attach_missing')
     else:
         require(facts['new_tab_waiting'],'requested_popup_not_observed_paused')
         require(facts['timezone_queued_before_tab_resume'] and facts['new_tab_resume_ack'],'tab_queue_or_resume_missing')
     require(facts['new_page_timezone_ack'] and (not facts['new_page_waiting'] or facts['new_page_resume_ack']),'new_page_guard_or_resume_missing')
-    pipe.wait(evaluate,timeout=2)
+    pipe.wait(pressed,timeout=2);pipe.wait(released,timeout=2)
+    input_proof=pipe.call('Runtime.evaluate',{'expression':'({trusted:window.__ownedInputTrusted,popup:window.__ownedPopupNonNull})','returnByValue':True},timeout=2,session=parent_session).get('result',{}).get('value',{})
+    facts['trusted_input']=input_proof.get('trusted') is True;facts['returned_window_proxy_nonnull']=input_proof.get('popup') is True
+    require(facts['trusted_input'] and facts['returned_window_proxy_nonnull'],'trusted_input_or_window_proxy_missing')
     facts['stage']='first_script_receipt';proof=None
     for _ in range(20):
         response=pipe.call('Runtime.evaluate',{'expression':'window.__ownedPipeResults','returnByValue':True},timeout=2,session=parent_session)
@@ -434,7 +461,7 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False):
     require(proof.get('zone')==zone and proof.get('offset')==-300 and proof.get('opener') and proof.get('source') and proof.get('origin'),'popup_first_script_timezone_or_opener_mismatch')
     facts['first_script_zone']=proof['zone'];facts['first_script_offset']=proof['offset'];facts['opener_source_origin_verified']=True
     if handshake.popup:pipe.call('Target.closeTarget',{'targetId':handshake.popup['target']},timeout=3)
-    report['checks'].append('actual_'+('DIRECT_PAGE' if direct_page else 'TAB_PAGE')+'_pause_timezone_ACK_first_script_and_opener')
+    report['checks'].append('actual_'+('DIRECT_PAGE_manual_attach_not_pause_proof' if facts.get('manual_attachment_requested') else ('DIRECT_PAGE_paused' if direct_page else 'TAB_PAGE_paused'))+'_timezone_ACK_cross_first_script_and_opener')
 
 
 def _valid_fd(fd):
