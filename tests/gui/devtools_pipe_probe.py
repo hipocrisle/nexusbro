@@ -225,9 +225,15 @@ def popup_pause_probe(pipe, report):
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
            'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False}
     report['pause_handshake']=facts
-    targets=pipe.call('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)['targetInfos']
+    page=None;targets=[]
+    discovery_deadline=time.monotonic()+8
+    while time.monotonic()<discovery_deadline:
+        targets=pipe.call('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)['targetInfos']
+        page=next((target for target in targets if target.get('type')=='page' and target.get('url') in ('','about:blank')),None)
+        if page:break
+        time.sleep(.05)
     original={target['targetId'] for target in targets}
-    page=next((target for target in targets if target.get('type')=='page' and target.get('url')=='about:blank'),None)
+    facts['initial_target_types']={kind:sum(t.get('type')==kind for t in targets) for kind in ('tab','page')}
     require(page is not None,'owned_blank_page_missing')
     parent_session=pipe.call('Target.attachToTarget',{'targetId':page['targetId'],'flatten':True},timeout=3)['sessionId']
     pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=parent_session)
