@@ -491,9 +491,9 @@ fn sozdat_brauzer(
 ) -> anyhow::Result<Option<Browser>> {
     let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();
     let Some(route)=k.routes.borrow().descriptor(&choice)else{return Ok(None);};
-    sozdat_brauzer_routed(k,id,adres,tx,privatnaya,&route)
+    sozdat_brauzer_routed(k,id,adres,tx,privatnaya,&route,&choice)
 }
-fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute)->anyhow::Result<Option<Browser>>{
+fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute,choice:&crate::tab_routes::RouteChoice)->anyhow::Result<Option<Browser>>{
     let privatnaya=privatnaya||crate::privatnost::process_privatnyj();
     let (w, h) = k.razmer().unwrap_or((1200, 700));
     #[cfg(target_os = "windows")]
@@ -533,7 +533,9 @@ fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,priv
         );
     }
     k.routes.borrow_mut().record_browser(b.identifier(),route.key.clone());
-    let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();web_popup::record_opener(k.okno,id,&b,choice,route.key.clone(),privatnaya);
+    // The prepared browser may replace an older route. Its opener metadata
+    // must use the requested choice, before the session choice map is updated.
+    web_popup::record_opener(k.okno,id,&b,choice.clone(),route.key.clone(),privatnaya);
     Ok(Some(b))
 }
 
@@ -1037,7 +1039,7 @@ impl Rabota {
                                 }
                             }
                             if attempt.closed{
-                                match sozdat_brauzer_routed(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,prepared){
+                                match sozdat_brauzer_routed(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,prepared,&attempt.route){
                                     Ok(Some(browser))=>{
                                         let identity=browser.identifier();self.brauzery.insert(id,browser);
                                         self.k.choices.borrow_mut().insert(id,attempt.route.clone());self.k.routes.borrow_mut().bind(attempt.route.clone(),prepared.clone());
