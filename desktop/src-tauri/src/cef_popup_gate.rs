@@ -23,6 +23,8 @@ struct Entry {
     result: Arc<Mutex<Option<Option<Value>>>>,
     registration: Option<Registration>,
     target: Option<String>,
+    manual_attach_started: bool,
+    manual_attach: Option<Ticket>,
     done: bool,
     protected: bool,
     resume_requested: bool,
@@ -57,6 +59,24 @@ struct State {
 thread_local! { static STATE:RefCell<State> = RefCell::new(State::default()); }
 fn may_arm(discovery_ready: bool, failed: bool, arm_started: bool) -> bool {
     discovery_ready && !failed && !arm_started
+}
+fn may_attach_normal(
+    native: bool,
+    approved: bool,
+    armed: bool,
+    target_known: bool,
+    session_known: bool,
+    started: bool,
+    failed: bool,
+) -> bool {
+    !native && approved && armed && target_known && !session_known && !started && !failed
+}
+fn manual_attach_ack(reply: &Value, target: &str, sessions: &[(String, String)]) -> bool {
+    token(reply, "sessionId").is_some_and(|session| {
+        sessions
+            .iter()
+            .all(|(id, known)| id != &session || known == target)
+    })
 }
 fn custom() -> bool {
     crate::cef_timezone::desired().is_ok_and(|s| !s.is_empty())
@@ -194,6 +214,8 @@ pub fn ensure(browser: &Browser, setup: Arc<Bootstrap>, approved: bool) -> bool 
                 result: Arc::new(Mutex::new(None)),
                 registration: None,
                 target: None,
+                manual_attach_started: false,
+                manual_attach: None,
                 done: false,
                 protected: false,
                 resume_requested: false,
@@ -370,6 +392,7 @@ pub fn poll() {
                 eprintln!("NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready={}",session.timezone_ready);
             }
         }
+        let known_sessions:Vec<(String,String)>=state.sessions.iter().map(|(id,session)|(id.clone(),session.target.clone())).collect();
         let armed=state.armed;
         let ready_targets:Vec<(String,bool)>=state.sessions.values().filter(|session|session.timezone_ready&&!session.closing).map(|session|(session.target.clone(),session.paused_on_attach)).collect();
         let paused_targets:Vec<String>=state.sessions.values().filter(|session|session.paused_on_attach).map(|session|session.target.clone()).collect();
@@ -387,9 +410,27 @@ pub fn poll() {
                         if custom(){entry.target.is_none()}else{entry.done=true;entry.protected=entry.target.is_some();!entry.protected}
                     }else{true}
                 }else{false};
-                if custom()&&target_protected(armed,native,entry.target.as_deref(),&ready_targets){entry.done=true;entry.protected=true;}
+                // Ordinary roots hold their original navigation until core and
+                // private ACKs. A newly recreated routed root can predate global
+                // PAGE discovery; attach this exact CEF-reported target once.
+                // Native popups MUST arrive through paused automatic attachment.
+                let session_known=entry.target.as_ref().is_some_and(|target|known_sessions.iter().any(|(_,known)|known==target));
+                let mut manual_failed=false;
+                if custom()&&may_attach_normal(native,entry.approved,armed,entry.target.is_some(),session_known,entry.manual_attach_started,failed||transport_failed){
+                    entry.manual_attach_started=true;
+                    entry.manual_attach=controller.as_ref().filter(|c|c.alive()).and_then(|c|c.send("Target.attachToTarget",json!({"targetId":entry.target.as_ref().unwrap(),"flatten":true}),None).ok());
+                    manual_failed=entry.manual_attach.is_none();
+                    eprintln!("NEXUSBRO_POPUP_GATE stage=normal_attach_queued browser={id} queued={}",!manual_failed);
+                }
+                if let Some(reply)=entry.manual_attach.as_ref().and_then(|ticket|ticket.poll()){
+                    entry.manual_attach=None;
+                    let ack=reply.as_ref().ok().is_some_and(|value|entry.target.as_deref().is_some_and(|target|manual_attach_ack(value,target,&known_sessions)));
+                    manual_failed=!ack;
+                    eprintln!("NEXUSBRO_POPUP_GATE stage=normal_attach_ack browser={id} ready={ack}");
+                }
+                if custom()&&!manual_failed&&entry.manual_attach.is_none()&&target_protected(armed,native,entry.target.as_deref(),&ready_targets){entry.done=true;entry.protected=true;}
                 let session_failed=entry.target.as_ref().is_some_and(|target|rejected_targets.contains(target));
-                if failed||session_failed||entry.started.elapsed()>DEADLINE||transport_failed{entry.done=true;entry.protected=false;}
+                if failed||manual_failed||session_failed||entry.started.elapsed()>DEADLINE||transport_failed{entry.done=true;entry.protected=false;}
                 if entry.done {
                     let paused=entry.target.as_ref().is_some_and(|target|paused_targets.contains(target));
                     if entry.protected||!native&&!paused{completed.push((entry.browser.clone(),entry.setup.clone(),entry.approved));}
@@ -459,6 +500,61 @@ pub fn poll() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_approved_known_ordinary_roots_allow_one_manual_attach() {
+        assert!(may_attach_normal(
+            false, true, true, true, false, false, false
+        ));
+        assert!(!may_attach_normal(
+            true, true, true, true, false, false, false
+        ));
+        assert!(!may_attach_normal(
+            false, false, true, true, false, false, false
+        ));
+        assert!(!may_attach_normal(
+            false, true, false, true, false, false, false
+        ));
+        assert!(!may_attach_normal(
+            false, true, true, false, false, false, false
+        ));
+        assert!(!may_attach_normal(
+            false, true, true, true, true, false, false
+        ));
+        assert!(!may_attach_normal(
+            false, true, true, true, false, true, false
+        ));
+        assert!(!may_attach_normal(
+            false, true, true, true, false, false, true
+        ));
+    }
+    #[test]
+    fn manual_attach_ack_never_authorizes_a_foreign_or_malformed_session() {
+        let known = vec![("owned-session".into(), "owned-target".into())];
+        assert!(manual_attach_ack(
+            &json!({"sessionId":"owned-session"}),
+            "owned-target",
+            &known
+        ));
+        assert!(!manual_attach_ack(
+            &json!({"sessionId":"owned-session"}),
+            "foreign-target",
+            &known
+        ));
+        assert!(!manual_attach_ack(&json!({}), "owned-target", &known));
+        assert!(!manual_attach_ack(
+            &json!({"sessionId":"bad/session"}),
+            "owned-target",
+            &known
+        ));
+        // A valid ACK alone does not satisfy target_protected: actual attached
+        // session TZ ACK remains mandatory, with paused=true for native popups.
+        assert!(manual_attach_ack(
+            &json!({"sessionId":"new-session"}),
+            "owned-target",
+            &known
+        ));
+        assert!(!target_protected(true, false, Some("owned-target"), &[]));
+    }
     #[test]
     fn discovery_ack_must_precede_one_time_global_arm() {
         assert!(!may_arm(false, false, false)); // discovery pending
