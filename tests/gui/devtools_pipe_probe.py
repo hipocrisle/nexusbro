@@ -214,87 +214,148 @@ def self_test():
     require(mux.wait(1,1)=={'first':True},'mux_first_response')
     require(mux.wait(2,1)=={'second':True},'mux_retained_other_response')
     require(len(mux.take_events())==1,'mux_retained_attach_event')
+    class FakePipe:
+        def __init__(self):self.pending={};self.events=[];self.sent=[];self.next_id=0
+        def submit(self,method,params,session):
+            self.next_id+=1;self.sent.append((method,session));self.pending[self.next_id]={'response':None};return self.next_id
+        def take_events(self):result=self.events;self.events=[];return result
+        def ack(self):
+            for entry in self.pending.values():entry['response']={'result':{}}
+    fake=FakePipe();facts=dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0)
+    hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',facts)
+    def attached(kind,target,session,parent=None,waiting=False,opener=None):
+        info={'type':kind,'targetId':target}
+        if opener:info['openerId']=opener
+        event={'method':'Target.attachedToTarget','params':{'targetInfo':info,'sessionId':session,'waitingForDebugger':waiting}}
+        if parent:event['sessionId']=parent
+        fake.events.append(event)
+    # The fixture's second ordinary root is not the requested popup.
+    attached('tab','root2','t2');attached('page','root2','p2','t2')
+    hs.tick();fake.ack();hs.tick()
+    require(hs.popup is None and facts['unknown_root_count']==1,'fixture_root2_misclassified')
+    attached('tab','popup3','t3',waiting=True)
+    hs.tick();fake.ack();hs.tick()
+    require(('Runtime.runIfWaitingForDebugger','t3') not in fake.sent,'tab_released_before_page')
+    attached('page','popup3','p3','t3',opener='anchor')
+    hs.tick()
+    require(('Runtime.runIfWaitingForDebugger','t3') not in fake.sent,'tab_released_before_timezone_ack')
+    fake.ack();hs.tick()
+    require(fake.sent[-1]==('Runtime.runIfWaitingForDebugger','t3'),'guarded_tab_not_resumed')
+    fake.ack();hs.tick()
+    require(facts['opener_bound_pages']==1 and facts['tab_guard_before_resume'] and facts['new_tab_resume_ack'],'popup_correlation_or_guard_receipt')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
-def popup_pause_probe(pipe, report):
-    """Browser TAB -> nested PAGE pause handshake on the existing binary.
-    No account, external origin, credentials, production data or URL rewriting.
-    """
-    zone='Asia/Almaty';started=time.monotonic()
+class PopupAttachHandshake:
+    """Record-only event handling; no synchronous RPC while window.open is held."""
+    def __init__(self, pipe, parent_target, zone, facts):
+        self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts
+        self.tabs={};self.pages={};self.jobs={};self.popup=None;self.parent_tabs=set()
+    def send(self, method, params, session, kind, state):
+        identifier=self.pipe.submit(method,params,session)
+        self.jobs[identifier]=(kind,state,time.monotonic()+4)
+    def events(self):
+        for event in self.pipe.take_events():
+            if event.get('method')!='Target.attachedToTarget':continue
+            params=event.get('params',{});info=params.get('targetInfo',{});session=params.get('sessionId')
+            require(isinstance(session,str) and len(session)<=128,'attach_session_bound')
+            waiting=params.get('waitingForDebugger') is True
+            if info.get('type')=='tab' and session not in self.tabs:
+                state={'session':session,'waiting':waiting,'resumed':False,'recursive':False}
+                self.tabs[session]=state;self.facts['tab_attached']+=1
+                self.send('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page'},{'exclude':True}]},session,'recursive',state)
+            elif info.get('type')=='page' and session not in self.pages:
+                tab_session=event.get('sessionId');tab=self.tabs.get(tab_session)
+                if info.get('targetId')==self.parent_target and tab:self.parent_tabs.add(tab_session)
+                popup=info.get('openerId')==self.parent_target
+                state={'session':session,'waiting':waiting,'tab':tab,'popup':popup,'target':info.get('targetId'),'timezone':False}
+                self.pages[session]=state;self.facts['page_attached']+=1
+                if popup:
+                    require(tab and tab['waiting'] and not tab['resumed'],'popup_without_held_parent_tab')
+                    self.popup=state;self.facts['opener_bound_pages']+=1
+                    self.facts['new_tab_waiting']=tab['waiting'];self.facts['new_page_waiting']=waiting
+                elif info.get('targetId')!=self.parent_target:self.facts['unknown_root_count']+=1
+                self.send('Emulation.setTimezoneOverride',{'timezoneId':self.zone},session,'timezone',state)
+    def tick(self):
+        self.events()
+        for identifier,(kind,state,deadline) in list(self.jobs.items()):
+            entry=self.pipe.pending[identifier]
+            if entry['response'] is None:
+                require(time.monotonic()<deadline,'async_'+kind+'_timeout');continue
+            item=self.pipe.pending.pop(identifier)['response'];del self.jobs[identifier]
+            require('error' not in item and isinstance(item.get('result'),dict),'async_'+kind+'_rejected')
+            if kind=='recursive':state['recursive']=True;self.facts['tab_recursive_ack']=True
+            elif kind=='timezone':
+                state['timezone']=True
+                if state['popup']:self.facts['new_page_timezone_ack']=True
+                if state['waiting']:self.send('Runtime.runIfWaitingForDebugger',{},state['session'],'page_resume',state)
+                else:self.release_tab(state)
+            elif kind=='page_resume':
+                state['page_resumed']=True
+                if state['popup']:self.facts['new_page_resume_ack']=True
+                self.release_tab(state)
+            elif kind=='tab_resume':
+                state['resumed']=True
+                if self.popup and self.popup['tab'] is state:self.facts['new_tab_resume_ack']=True
+        # Recursive ACK can arrive after PAGE timezone ACK.
+        for state in list(self.pages.values()):
+            if state['timezone'] and (not state['waiting'] or state.get('page_resumed')):self.release_tab(state)
+    def release_tab(self,page):
+        tab=page['tab']
+        if not tab or not tab['waiting'] or tab['resumed'] or not tab['recursive'] or tab.get('resume_sent'):return
+        require(page['timezone'],'tab_release_without_timezone')
+        tab['resume_sent']=True
+        if page['popup']:self.facts['tab_guard_before_resume']=True
+        self.send('Runtime.runIfWaitingForDebugger',{},tab['session'],'tab_resume',tab)
+
+
+def popup_pause_probe(pipe, report, fixture_url):
+    zone='Asia/Almaty'
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
-           'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False}
+           'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False,
+           'new_tab_resume_ack':False,'tab_guard_before_resume':False,'opener_bound_pages':0,'unknown_root_count':0}
     report['pause_handshake']=facts
-    page=None;targets=[]
-    discovery_deadline=time.monotonic()+8
+    page=None;targets=[];discovery_deadline=time.monotonic()+8
     while time.monotonic()<discovery_deadline:
         targets=pipe.call('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)['targetInfos']
-        page=next((target for target in targets if target.get('type')=='page' and target.get('url') in ('','about:blank')),None)
-        if page:break
+        page=next((t for t in targets if t.get('type')=='page' and t.get('url') in ('','about:blank')),None)
+        fixture=next((t for t in targets if t.get('type')=='page' and t.get('url')==fixture_url),None)
+        if page and fixture:break
         time.sleep(.05)
-    original={target['targetId'] for target in targets}
     facts['initial_target_types']={kind:sum(t.get('type')==kind for t in targets) for kind in ('tab','page')}
-    require(page is not None,'owned_blank_page_missing')
-    parent_session=pipe.call('Target.attachToTarget',{'targetId':page['targetId'],'flatten':True},timeout=3)['sessionId']
+    require(page is not None and fixture is not None,'owned_two_root_pages_missing')
+    parent_target=page['targetId']
+    parent_session=pipe.call('Target.attachToTarget',{'targetId':parent_target,'flatten':True},timeout=3)['sessionId']
     pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=parent_session)
     pipe.call('Target.setDiscoverTargets',{'discover':True,'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=3)
     facts['stage']='browser_tab_autoattach'
     pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'tab'},{'exclude':True}]},timeout=3)
-    tabs={};pages=set();new_page=None
-    facts['new_tab_resume_ack']=False;facts['tab_guard_before_resume']=False
-    def drain():
-        nonlocal new_page
-        for event in pipe.take_events():
-            if event.get('method')!='Target.attachedToTarget':continue
-            params=event.get('params',{});info=params.get('targetInfo',{});session=params.get('sessionId')
-            require(isinstance(session,str) and len(session)<=128,'attach_session_bound')
-            fresh=info.get('targetId') not in original;waiting=params.get('waitingForDebugger') is True
-            if info.get('type')=='tab' and session not in tabs:
-                tabs[session]={'waiting':waiting,'fresh':fresh,'resumed':False};facts['tab_attached']+=1
-                if fresh:facts['new_tab_waiting']=waiting
-                facts['stage']='tab_recursive_page_autoattach'
-                pipe.call('Target.setAutoAttach',{'autoAttach':True,'waitForDebuggerOnStart':True,'flatten':True,'filter':[{'type':'page'},{'exclude':True}]},timeout=3,session=session)
-                facts['tab_recursive_ack']=True
-                # Hold TAB until its nested PAGE timezone ACK. PAGE waiting=false
-                # is expected when Chromium honours the enclosing TAB pause.
-            elif info.get('type')=='page' and session not in pages:
-                pages.add(session);facts['page_attached']+=1
-                parent_tab=tabs.get(event.get('sessionId'))
-                if fresh:
-                    facts['new_page_waiting']=waiting;new_page=info.get('targetId')
-                    require(waiting or (parent_tab and parent_tab['waiting'] and not parent_tab['resumed']),'page_without_held_parent_tab')
-                facts['stage']='page_timezone_override'
-                pipe.call('Emulation.setTimezoneOverride',{'timezoneId':zone},timeout=3,session=session)
-                if fresh:facts['new_page_timezone_ack']=True
-                if waiting:
-                    facts['stage']='page_resume'
-                    pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=session)
-                    if fresh:facts['new_page_resume_ack']=True
-                if parent_tab and parent_tab['waiting'] and not parent_tab['resumed']:
-                    if fresh:facts['tab_guard_before_resume']=True
-                    facts['stage']='tab_resume_after_page_timezone'
-                    pipe.call('Runtime.runIfWaitingForDebugger',timeout=3,session=event['sessionId'])
-                    parent_tab['resumed']=True
-                    if fresh:facts['new_tab_resume_ack']=True
-    # Settle existing root TAB->PAGE attachments before asking for a new popup.
-    for _ in range(8):pipe.pump(.02);drain()
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts)
+    settle=time.monotonic()+4
+    while time.monotonic()<settle:
+        pipe.pump(.02);handshake.tick()
+        seen={state['target'] for state in handshake.pages.values()}
+        if parent_target in seen and fixture['targetId'] in seen and not handshake.jobs:break
+    require(not handshake.jobs and parent_target in seen and fixture['targetId'] in seen,'root_attachments_not_settled')
     expression="""(()=>{window.__ownedPipeResults=[];addEventListener('message',e=>{if(e.data&&e.data.ownedPipeProbe===true)window.__ownedPipeResults.push({zone:e.data.zone,offset:e.data.offset,opener:e.data.opener,source:e.source===window.__ownedPipePopup,origin:e.origin===location.origin})});setTimeout(()=>{const p=window.open('about:blank','owned-private-pipe-popup','popup,width=460,height=420');window.__ownedPipePopup=p;if(p)p.document.write('<script>opener.postMessage({ownedPipeProbe:true,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,offset:new Date(2026,0,1).getTimezoneOffset(),opener:!!opener},"*")</script>')},0);return 'scheduled'})()"""
     evaluate=pipe.submit('Runtime.evaluate',{'expression':expression,'returnByValue':True,'userGesture':True},parent_session)
-    next_discovery=0
-    while time.monotonic()-started<13:
-        if time.monotonic()>=next_discovery:
-            visible=pipe.call('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]},timeout=2)['targetInfos']
-            require(len(visible)<=256,'target_discovery_bound')
-            facts['fresh_target_counts']={kind:sum(t.get('type')==kind and t.get('targetId') not in original for t in visible) for kind in ('tab','page')}
+    deadline=time.monotonic()+13;next_discovery=0;discovery=None
+    while time.monotonic()<deadline:
+        if discovery is None and time.monotonic()>=next_discovery:
+            discovery=pipe.submit('Target.getTargets',{'filter':[{'type':'tab'},{'type':'page'},{'exclude':True}]})
             next_discovery=time.monotonic()+.2
-        pipe.pump(.03);drain()
+        pipe.pump(.03);handshake.tick()
+        if discovery is not None and pipe.pending[discovery]['response'] is not None:
+            item=pipe.pending.pop(discovery)['response'];discovery=None
+            require('error' not in item,'discovery_rejected')
+            visible=item.get('result',{}).get('targetInfos',[]);require(len(visible)<=256,'target_discovery_bound')
+            facts['observed_target_counts']={kind:sum(t.get('type')==kind for t in visible) for kind in ('tab','page')}
         if facts['new_tab_resume_ack']:break
-    require(facts['new_tab_waiting'],'new_tab_not_observed_paused')
+    require(facts['opener_bound_pages']>0 and facts['new_tab_waiting'],'requested_popup_not_observed_paused')
     require(facts['tab_guard_before_resume'] and facts['new_tab_resume_ack'],'tab_guard_or_resume_missing')
     require(facts['new_page_timezone_ack'] and (not facts['new_page_waiting'] or facts['new_page_resume_ack']),'new_page_guard_or_resume_missing')
     pipe.wait(evaluate,timeout=2)
-    facts['stage']='first_script_receipt'
-    proof=None
+    facts['stage']='first_script_receipt';proof=None
     for _ in range(20):
         response=pipe.call('Runtime.evaluate',{'expression':'window.__ownedPipeResults','returnByValue':True},timeout=2,session=parent_session)
         values=response.get('result',{}).get('value',[])
@@ -303,7 +364,7 @@ def popup_pause_probe(pipe, report):
     require(isinstance(proof,dict),'popup_first_script_receipt_missing')
     require(proof.get('zone')==zone and proof.get('offset')==-300 and proof.get('opener') and proof.get('source') and proof.get('origin'),'popup_first_script_timezone_or_opener_mismatch')
     facts['first_script_zone']=proof['zone'];facts['first_script_offset']=proof['offset'];facts['opener_source_origin_verified']=True
-    if new_page:pipe.call('Target.closeTarget',{'targetId':new_page},timeout=3)
+    if handshake.popup:pipe.call('Target.closeTarget',{'targetId':handshake.popup['target']},timeout=3)
     report['checks'].append('actual_TAB_PAGE_pause_timezone_ACK_first_script_and_opener')
 
 
@@ -386,7 +447,7 @@ def main():
         version = pipe.call('Browser.getVersion')
         require(isinstance(version.get('product'), str) and isinstance(version.get('protocolVersion'), str), 'browser_version_schema')
         report['checks'].append('actual_browser_getVersion_response')
-        if args.popup_pause:popup_pause_probe(pipe,report)
+        if args.popup_pause:popup_pause_probe(pipe,report,url)
         deadline = time.monotonic() + 10; target = None
         while time.monotonic() < deadline:
             observed_listeners.update(listen_sample(process, identities))
