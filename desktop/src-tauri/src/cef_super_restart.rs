@@ -37,8 +37,10 @@ wrap_task! {struct CloseCarrier{browser:Browser,identity:i32,parent:u32}impl Tas
   }else{eprintln!("NEXUSBRO_SUPER_RESTART carrier_child_close_ownership_refused");}
  }
 }}}
-wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>,parent:u32}impl LifeSpanHandler{
+wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>,parent:u32,setup:Option<Arc<crate::memory_bootstrap::Bootstrap>>}impl LifeSpanHandler{
+ fn on_after_created(&self,browser:Option<&mut Browser>){if let (Some(browser),Some(setup))=(browser,self.setup.as_ref()){crate::memory_bootstrap::start(browser,setup.clone());}}
  fn do_close(&self,browser:Option<&mut Browser>)->i32{
+  if self.setup.is_some(){return 0;}
   #[cfg(target_os="windows")]{
    // CEF's default sends WM_CLOSE to the top-level ancestor (Tauri). Like
    // ordinary tab closure, defer destruction of ONLY our owned child HWND
@@ -48,7 +50,7 @@ wrap_life_span_handler! {struct Life{closed:Arc<AtomicBool>,parent:u32}impl Life
   }
   #[cfg(not(target_os="windows"))]{let _=browser;0}
  }
- fn on_before_close(&self,_browser:Option<&mut Browser>){self.closed.store(true,Ordering::Release);}
+ fn on_before_close(&self,browser:Option<&mut Browser>){if let Some(browser)=browser{if let Some(setup)=self.setup.as_ref(){setup.close(browser.identifier());crate::cef_popup_gate::forget(browser.identifier());}}self.closed.store(true,Ordering::Release);}
 }}
 
 wrap_request_handler! {struct BlankOnly{}impl RequestHandler{fn on_before_browse(&self,_b:Option<&mut Browser>,_f:Option<&mut Frame>,r:Option<&mut Request>,_u:i32,_redirect:i32)->i32{if r.is_some_and(|r|CefString::from(&r.url()).to_string()=="about:blank"){0}else{1}}}}
@@ -61,7 +63,7 @@ wrap_load_handler! {struct CarrierLoaded{loaded:Arc<AtomicBool>}impl LoadHandler
   if let Some(frame)=f{let bound=frame.browser().is_some_and(|b|Some(b.identifier())==browser_id);let url=CefString::from(&frame.url()).to_string();if carrier_ready(bound,frame.is_valid()!=0,frame.is_main()!=0,&url){self.loaded.store(true,Ordering::Release);}}
  }
 }}
-wrap_client! {struct Carrier{closed:Arc<AtomicBool>,loaded:Arc<AtomicBool>,parent:u32}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone(),self.parent))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}fn load_handler(&self)->Option<LoadHandler>{Some(CarrierLoaded::new(self.loaded.clone()))}}}
+wrap_client! {struct Carrier{closed:Arc<AtomicBool>,loaded:Arc<AtomicBool>,parent:u32,setup:Option<Arc<crate::memory_bootstrap::Bootstrap>>}impl Client{fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new(self.closed.clone(),self.parent,self.setup.clone()))}fn request_handler(&self)->Option<RequestHandler>{Some(BlankOnly::new())}fn load_handler(&self)->Option<LoadHandler>{Some(CarrierLoaded::new(self.loaded.clone()))}}}
 wrap_completion_callback! {struct Flushed{done:Arc<AtomicBool>}impl CompletionCallback{fn on_complete(&self){self.done.store(true,Ordering::Release);}}}
 #[derive(Debug, PartialEq, Eq)]
 enum WorkerAck {
@@ -189,7 +191,6 @@ mod worker_scheduling_tests {
         assert_eq!(worker_ack(3, 101, 100, true, true), WorkerAck::Complete);
     }
 }
-
 
 // A SharedWorker with extendedLifetime may outlive its last page for minutes.
 // This CEF child is one Super; target enumeration is local to this process.
@@ -345,11 +346,18 @@ struct Anchor {
     context: RequestContext,
     closed: Arc<AtomicBool>,
     loaded: Arc<AtomicBool>,
+    setup: Option<Arc<crate::memory_bootstrap::Bootstrap>>,
     pending: Option<Pending>,
     preflight_done: bool,
     snapshot: Option<ContextSnapshot>,
     flushed: Arc<AtomicBool>,
     workers: Option<StopWorkers>,
+}
+impl Anchor {
+    fn ready(&self) -> bool {
+        self.loaded.load(Ordering::Acquire)
+            && self.setup.as_ref().is_none_or(|setup| setup.approved())
+    }
 }
 impl Drop for Anchor {
     fn drop(&mut self) {
@@ -397,12 +405,25 @@ fn emit(value: serde_json::Value) -> anyhow::Result<()> {
 fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Result<Anchor> {
     let closed = Arc::new(AtomicBool::new(false));
     let loaded = Arc::new(AtomicBool::new(false));
+    let timezone = crate::cef_timezone::desired().map_err(anyhow::Error::msg)?;
+    let setup = if timezone.is_empty() {
+        None
+    } else {
+        // This internal carrier never navigates beyond its original blank.
+        // Empty bootstrap target prevents owned-blank recreation after approval.
+        Some(crate::memory_bootstrap::Bootstrap::new("")?)
+    };
+    let extra = setup.as_ref().map(|setup| setup.extra()).transpose()?;
     #[cfg(target_os = "windows")]
     let parent = sys::HWND(k.okno as usize as *mut sys::HWND__);
     #[cfg(not(target_os = "windows"))]
     let parent = k.okno as sys::cef_window_handle_t;
     let info = WindowInfo {
-        runtime_style: RuntimeStyle::ALLOY,
+        runtime_style: if setup.is_some() {
+            RuntimeStyle::CHROME
+        } else {
+            RuntimeStyle::ALLOY
+        },
         ..Default::default()
     }
     .set_as_child(
@@ -416,10 +437,15 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
     );
     let browser = browser_host_create_browser_sync(
         Some(&info),
-        Some(&mut Carrier::new(closed.clone(), loaded.clone(), k.okno)),
+        Some(&mut Carrier::new(
+            closed.clone(),
+            loaded.clone(),
+            k.okno,
+            setup.clone(),
+        )),
         Some(&CefString::from("about:blank")),
         Some(&BrowserSettings::default()),
-        None,
+        extra.as_ref(),
         Some(&mut context),
     )
     .ok_or_else(|| anyhow::anyhow!("restart carrier unavailable"))?;
@@ -430,6 +456,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
         context,
         closed,
         loaded,
+        setup,
         pending: None,
         preflight_done: false,
         snapshot: None,
@@ -476,7 +503,7 @@ pub fn preflight_tick() -> Option<crate::app_shutdown_protocol::Request> {
                 if a.preflight_done { continue; }
                 stage = "preflight_anchor";
                 if a.closed.load(Ordering::Acquire) { anyhow::bail!("restart carrier closed"); }
-                if !a.loaded.load(Ordering::Acquire) { continue; }
+                if !a.ready() { continue; }
                 stage = "preflight_cookie_request";
                 if a.pending.is_none() { a.pending = Some(Pending::get(&a.browser).map_err(anyhow::Error::msg)?); }
                 stage = "preflight_cookie_reply";
@@ -540,7 +567,7 @@ pub fn poll(pages_closed: bool) -> bool {
   anyhow::ensure!(s.started.is_some_and(|t|t.elapsed()<DEADLINE),"restart cookie timeout");
   if !pages_closed{return Ok(false);}
   failure_phase="anchor_load";
-  if let Some((index,_))=s.anchors.iter().enumerate().find(|(_,a)|!a.loaded.load(Ordering::Acquire)){ordinal=index+1;return Ok(false);}
+  if let Some((index,_))=s.anchors.iter().enumerate().find(|(_,a)|!a.ready()){ordinal=index+1;return Ok(false);}
   if !s.loaded_logged{eprintln!("NEXUSBRO_SUPER_RESTART phase=carriers_loaded engine={} normal_contexts={}",s.prepare.as_ref().unwrap().request.engine,s.anchors.len());s.loaded_logged=true;}
   let prepare=s.prepare.as_ref().unwrap().clone();let key=EphemeralKey::from_base64(prepare.key.expose()).map_err(anyhow::Error::msg)?;let profile=profile().ok_or_else(||anyhow::anyhow!("restart profile"))?;
   if !s.sent{
@@ -591,6 +618,9 @@ fn pump_until(
 ) -> anyhow::Result<()> {
     loop {
         do_message_loop_work();
+        // Startup restore runs before the ordinary container tick. Keep the
+        // private PAGE gate progressing while its Chrome carriers bootstrap.
+        crate::cef_popup_gate::poll();
         if ready()? {
             return Ok(());
         }
@@ -655,7 +685,7 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
             // NetworkHandler binds StoragePartition only after the actual
             // carrier main-frame renderer/load exists. Browser-context-only
             // ServiceWorker ACKs are not a renderer-readiness proof.
-            pump_until(deadline, || Ok(a.loaded.load(Ordering::Acquire)))?;
+            pump_until(deadline, || Ok(a.ready()))?;
             wait(
                 Pending::restore(&a.browser, &cookies).map_err(anyhow::Error::msg)?,
                 deadline,
