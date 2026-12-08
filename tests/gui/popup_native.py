@@ -277,6 +277,12 @@ def native_window_delta(baseline,current):
             'missing':[safe_window_metadata(baseline[key]) for key in sorted(missing)]}
 
 
+def require_no_new_native_windows(delta,message):
+    # Top-level auxiliary windows may disappear (for example a native tooltip).
+    # Every newly visible owned top-level window still rejects, regardless of class.
+    require(not delta['added'],message)
+
+
 def native_windows(device):
     """Enumerate ONLY visible top-level windows owned by launched descendants."""
     owned = {device.app.pid} | {p.pid for p in psutil.Process(device.app.pid).children(recursive=True)}
@@ -334,6 +340,15 @@ def physical_action(device, color):
     device.client.mouse(*point)
 
 
+def ordinary_parent_ready(session,url,private,expected_id=None,expected_browser=None):
+    if expected_id is not None and session['aktivnaya']!=expected_id:return None
+    active=next((tab for tab in session['vkladki'] if tab['id']==session['aktivnaya']),None)
+    if not active or active.get('browser_id',0)<=0 or active.get('otlozhena') or active.get('zagruzka'):return None
+    if active.get('adres')!=url or active.get('zagolovok')!='PopupNativeParent' or bool(active.get('privatnaya'))!=private:return None
+    if expected_browser is not None and active.get('browser_id')!=expected_browser:return None
+    return active
+
+
 def normal_parent_after_private_close(session, private_id, normal_id, browser_id):
     """Readonly barrier: commands are delivered once, then observe their result."""
     tabs=session['vkladki']
@@ -371,13 +386,9 @@ def run(args):
             wm = OwnedWindowManager(device, out / 'owned-wm'); device.player_wm = wm
         switch_super(client, OWNER)
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': 1})
-        def loaded(url, private=False):
-            def ready():
-                session = rows(client, OWNER)
-                active = next((t for t in session['vkladki'] if t['id'] == session['aktivnaya']), None)
-                return active if active and active.get('adres') == url and not active.get('zagruzka') and active.get('zagolovok') == 'PopupNativeParent' and bool(active.get('privatnaya')) == private else None
-            return wait_for(ready, 'Actual ordinary popup parent did not finish loading', 30)
-        loaded(fixture.url(first))
+        def loaded(url, private=False, expected_id=None, expected_browser=None, message='Actual ordinary popup parent did not finish loading'):
+            return wait_for(lambda:ordinary_parent_ready(rows(client,OWNER),url,private,expected_id,expected_browser),message,30)
+        loaded(fixture.url(first),expected_id=1)
         if args.system_timezone:
             parent_first=wait_for(lambda:fixture.seen(first,'parent_first'),'Actual system timezone snapshot missing',10)[-1]['value']['first']
             report['actual_parent_timezone']={key:parent_first.get(key) for key in ('zone','offset')}
@@ -386,13 +397,17 @@ def run(args):
             active = next(t for t in current['vkladki'] if t['id'] == current['aktivnaya'])
             if active.get('adres') != fixture.url(nonce):
                 call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'pereyti', 'id': current['aktivnaya'], 'adres': fixture.url(nonce)})
-            return loaded(fixture.url(nonce), private)
+            return loaded(fixture.url(nonce), private,expected_id=current['aktivnaya'])
         def assert_native_windows(baseline,message):
             current=native_windows(device)
-            if set(current)!=set(baseline):
-                report['native_window_failure_delta']=native_window_delta(baseline,current)
+            delta=native_window_delta(baseline,current)
+            observations=report.setdefault('native_window_observations',[])
+            observations.append({'stage':report['stage'],'no_new_owned_top_level':not delta['added'],**delta})
+            if len(observations)>64:del observations[0]
+            if delta['added']:
+                report['native_window_failure_delta']=delta
                 report['native_window_failure_stage']=report['stage']
-            require(set(current)==set(baseline),message)
+            require_no_new_native_windows(delta,message)
         def adopted_tab(before, parent, baseline, *, title=None):
             old_ids = {t['id'] for t in before['vkladki']}
             def ready():
@@ -413,8 +428,9 @@ def run(args):
         def select_parent(parent, nonce, private):
             # Select the SAME original browser. Never re-navigate: doing so
             # would destroy the original JS-held WindowProxy and falsify reuse.
+            require(parent.get('browser_id',0)>0,'Original opener native Chromium browser identity missing')
             call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': parent['id']})
-            selected = loaded(fixture.url(nonce), private)
+            selected = loaded(fixture.url(nonce),private,expected_id=parent['id'],expected_browser=parent['browser_id'],message='Returning to opener replaced its original Chromium browser')
             require(selected['browser_id'] == parent['browser_id'], 'Returning to opener replaced its original Chromium browser')
         def same_child(child, before, baseline):
             current = rows(client, OWNER)
@@ -608,6 +624,15 @@ def self_test():
                               {'2':{'pid':2,'width':300,'style':0x80000000,'class':'Chrome_WidgetWin_0','url':'MUST_NOT_LOG'}})
     require(delta['added']==[{'pid':2,'width':300,'style':0x80000000,'class':'Chrome_WidgetWin_0'}] and delta['missing']==[{'pid':1,'width':100,'class':'Old'}],'Native window delta leaked unapproved metadata')
     require(len(safe_window_metadata({'class':'x'*200})['class'])==128,'Native class diagnostic bound missing')
+    missing_only=native_window_delta({'main':{'class':'Main','width':1000},'tooltip':{'class':'Chrome_WidgetWin_1','width':86,'height':25}}, {'main':{'class':'Main','width':1000}})
+    require_no_new_native_windows(missing_only,'Missing-only auxiliary window must be allowed')
+    require(len(missing_only['missing'])==1 and not missing_only['added'],'Missing auxiliary window facts lost')
+    for new_class in ('Chrome_WidgetWin_1','Chrome_WidgetWin_0','AnyOtherClass'):
+        added=native_window_delta({'main':{'class':'Main'}},{'main':{'class':'Main'},'new':{'class':new_class,'width':420,'height':320}})
+        try:require_no_new_native_windows(added,'New native top-level must reject')
+        except Exception:pass
+        else:raise AssertionError('New owned top-level window accepted by class')
+
     import copy
     normal={'id':1,'browser_id':71,'privatnaya':False}
     settled={'aktivnaya':1,'vkladki':[normal]}
@@ -617,6 +642,15 @@ def self_test():
     changed_browser=copy.deepcopy(settled);changed_browser['vkladki'][0]['browser_id']=73
     for state in (stale_private,stale_active,changed_browser):
         require(normal_parent_after_private_close(state,2,1,71) is None,'Private close barrier accepted stale or replaced normal state')
+    parent={'id':1,'browser_id':71,'adres':'owned-parent','zagolovok':'PopupNativeParent','privatnaya':False,'otlozhena':False,'zagruzka':False}
+    session={'aktivnaya':1,'vkladki':[parent]}
+    require(ordinary_parent_ready(session,'owned-parent',False,1,71)==parent,'Live original ordinary parent rejected')
+    for key,value in (('browser_id',0),('otlozhena',True),('zagruzka',True)):
+        bad=copy.deepcopy(session);bad['vkladki'][0][key]=value
+        require(ordinary_parent_ready(bad,'owned-parent',False,1,71) is None,'Seeded or unready ordinary parent accepted')
+    wrong_active=copy.deepcopy(session);wrong_active['aktivnaya']=2
+    require(ordinary_parent_ready(wrong_active,'owned-parent',False,1,71) is None,'Wrong active row accepted')
+    require(ordinary_parent_ready(session,'owned-parent',False,1,72) is None,'Replaced ordinary parent accepted')
     fixture = Fixture()
     try:
         for scenario in SCENARIOS:
