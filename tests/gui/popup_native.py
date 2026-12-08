@@ -40,7 +40,8 @@ SNAPSHOT = ('({zone:Intl.DateTimeFormat().resolvedOptions().timeZone,'
 
 
 class Fixture:
-    def __init__(self):
+    def __init__(self, system_timezone=False):
+        self.system_timezone=system_timezone
         self.lock = threading.RLock()
         self.tokens = {}
         self.peers = {}
@@ -198,10 +199,11 @@ class Fixture:
                   'opened=again;' if scenario == 'reuse' else
                   'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});')
         third = 'opened.postMessage({close:nonce},"*");report({kind:"close_requested",trusted:e.isTrusted});'
-        script = ('const nonce=' + json.dumps(nonce) + ',name="nb-popup-"+nonce,features="popup,width=420,height=320,left=330,top=180";'
+        script = ('const parentFirst=' + SNAPSHOT + ';const nonce=' + json.dumps(nonce) + ',name="nb-popup-"+nonce,features="popup,width=420,height=320,left=330,top=180";'
                   'let opened=null,original=null,clicks=0,trustedForm=false;'
                   'const report=value=>fetch(' + receipt + ',{method:"POST",headers:{"Content-Type":"application/json"},'
                   'body:JSON.stringify({case:nonce,...value})});'
+                  'report({kind:"parent_first",first:parentFirst});'
                   'addEventListener("message",e=>{if(e.data?.case!==nonce||e.data.kind!=="popup-first")return;'
                   + ('if(!original){original=e.source;opened=e.source;report({kind:"opened",trusted:trustedForm,nonnull:!!opened,form_target:true});}'
                      if scenario == 'post' else '') +
@@ -232,7 +234,12 @@ class Fixture:
         for item in (child, message, opened):
             require(item['lane'] == lane, 'Popup/opener bypassed the selected real route')
         snap = child['value'].get('first', {})
-        require(snap.get('zone') == 'Asia/Almaty' and snap.get('offset') == -300 and snap.get('opener') is True,
+        expected={'zone':'Asia/Almaty','offset':-300}
+        if self.system_timezone:
+            parent=wait_for(lambda:self.seen(nonce,'parent_first'),'Actual parent first-script timezone missing',10)[-1]['value'].get('first',{})
+            require(isinstance(parent.get('zone'),str) and parent.get('zone') and isinstance(parent.get('offset'),int),'Parent first-script timezone malformed')
+            expected=parent
+        require(snap.get('zone') == expected['zone'] and snap.get('offset') == expected['offset'] and snap.get('opener') is True,
                 'Popup first script lost selected timezone or opener')
         require(200 <= snap.get('width', 0) <= 1920 and 150 <= snap.get('height', 0) <= 1080,
                 'Adopted native tab has no actual viewport')
@@ -289,16 +296,18 @@ def physical_action(device, color):
 def run(args):
     require(os.environ.get('GITHUB_ACTIONS') == 'true', 'Native popup acceptance requires disposable GitHub runner')
     out = pathlib.Path(args.out).resolve(); out.mkdir(parents=True, exist_ok=False)
-    report = {'schema': 1, 'completed': False, 'stage': 'setup', 'checks': []}
+    report = {'schema': 1, 'completed': False, 'stage': 'setup', 'checks': [],
+              'diagnostic_only':bool(args.system_timezone),'system_timezone':bool(args.system_timezone),
+              'custom_timezone_acceptance':not args.system_timezone}
     fixture = socks = device = wm = None
     try:
-        fixture = Fixture(); socks = SocksFixture(fixture)
+        fixture = Fixture(system_timezone=args.system_timezone); socks = SocksFixture(fixture)
         exe, cef = pathlib.Path(args.exe).resolve(), pathlib.Path(args.cef).resolve()
         device = WindowsDevice(out / 'device', exe, cef) if sys.platform == 'win32' else Device('popup', out / 'device', exe, cef)
         first = fixture.new('blank')
         config = settings('temnaya', 'unused-popup'); config.update(memory_saver=False,
             vyhody=[{'id': 'popup-socks', 'nazvanie': 'Owned popup SOCKS', 'adres': socks.url, 'proxy_uzel': ''}])
-        definition = dict(super_record(OWNER, 'Popup native', fixture.url(first)), timezone='Asia/Almaty')
+        definition = dict(super_record(OWNER, 'Popup native', fixture.url(first)), timezone='' if args.system_timezone else 'Asia/Almaty')
         def write(path, value):
             path.parent.mkdir(parents=True, exist_ok=True); path.write_text(json.dumps(value), encoding='utf-8')
         write(device.data / 'nastrojki.json', config)
@@ -319,6 +328,9 @@ def run(args):
                 return active if active and active.get('adres') == url and not active.get('zagruzka') and active.get('zagolovok') == 'PopupNativeParent' and bool(active.get('privatnaya')) == private else None
             return wait_for(ready, 'Actual ordinary popup parent did not finish loading', 30)
         loaded(fixture.url(first))
+        if args.system_timezone:
+            parent_first=wait_for(lambda:fixture.seen(first,'parent_first'),'Actual system timezone snapshot missing',10)[-1]['value']['first']
+            report['actual_parent_timezone']={key:parent_first.get(key) for key in ('zone','offset')}
         def navigate(nonce, private=False):
             current = rows(client, OWNER)
             active = next(t for t in current['vkladki'] if t['id'] == current['aktivnaya'])
@@ -559,6 +571,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe'); parser.add_argument('--cef'); parser.add_argument('--out')
     parser.add_argument('--self-test', action='store_true')
+    parser.add_argument('--system-timezone',action='store_true',help='Diagnostic only: native semantics with empty timezone and actual parent JS reference')
     args = parser.parse_args()
     if args.self_test:
         self_test()

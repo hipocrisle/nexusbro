@@ -6,6 +6,10 @@ on:
         description: Existing producer with Windows package and Linux ELF
         type: string
         default: '48068040935'
+      native_system:
+        description: Run real native adopted-tab fixture with SYSTEM timezone (diagnostic only)
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -22,7 +26,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install psutil
+      - run: python -m pip install psutil Pillow websocket-client cryptography
+      - if: runner.os == 'Windows' && inputs.native_system
+        run: python -m pip install pyautogui pywinauto
       - name: Fetch existing Windows installer
         if: runner.os == 'Windows'
         uses: actions/download-artifact@v4
@@ -34,13 +40,17 @@ jobs:
       - name: Extract Windows package and probe private pipe
         if: runner.os == 'Windows'
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: |
           $installers = @(Get-ChildItem .dev-check/package -Recurse -Filter *.exe)
           if ($installers.Count -ne 1) { throw 'Expected one installer' }
           7z x -y $installers[0].FullName '-o.dev-check/installed'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ inputs.native_system }}' -eq 'true') {
+            python tests/gui/popup_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe --system-timezone
+          } else {
           python tests/gui/devtools_pipe_probe.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/pipe-probe --popup-pause --direct-page --early-other --queue-page-resume
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch existing Linux ELF
         if: runner.os == 'Linux'
@@ -66,7 +76,11 @@ jobs:
           mv .dev-check/cef/Release/* .dev-check/cef/
           mv .dev-check/cef/Resources/* .dev-check/cef/
           chmod +x .dev-check/native-binary/nexusbro
+          if [ '${{ inputs.native_system }}' = 'true' ]; then
+            python3 tests/gui/popup_native.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe --system-timezone
+          else
           python3 tests/gui/devtools_pipe_probe.py --exe .dev-check/native-binary/nexusbro --cef .dev-check/cef --out .dev-check/pipe-probe --popup-pause --direct-page --early-other --queue-page-resume
+          fi
       - name: Preserve diagnostic facts only
         if: always()
         uses: actions/upload-artifact@v4
