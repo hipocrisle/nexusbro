@@ -253,6 +253,30 @@ class Fixture:
         self.server.shutdown(); self.server.server_close(); self.thread.join(timeout=3)
 
 
+WINDOW_FACT_FIELDS=('pid','x','y','width','height','style','exstyle','parent','root','root_owner','owner','class')
+
+
+def safe_window_metadata(value):
+    result={}
+    for key in WINDOW_FACT_FIELDS:
+        item=value.get(key)
+        if key=='class' and isinstance(item,str):
+            result[key]=''.join(c if c.isascii() and (c.isalnum() or c in '_-.:#') else '?' for c in item[:128])
+        elif key!='class' and type(item) is int:
+            require(-(1<<63)<=item<(1<<64),'Native window metadata integer bound exceeded')
+            result[key]=item
+    return result
+
+
+def native_window_delta(baseline,current):
+    require(len(baseline)<=128 and len(current)<=128,'Native window diagnostic count bound exceeded')
+    added=set(current)-set(baseline);missing=set(baseline)-set(current)
+    require(len(added)<=64 and len(missing)<=64,'Native window delta count bound exceeded')
+    return {'baseline_count':len(baseline),'current_count':len(current),
+            'added':[safe_window_metadata(current[key]) for key in sorted(added)],
+            'missing':[safe_window_metadata(baseline[key]) for key in sorted(missing)]}
+
+
 def native_windows(device):
     """Enumerate ONLY visible top-level windows owned by launched descendants."""
     owned = {device.app.pid} | {p.pid for p in psutil.Process(device.app.pid).children(recursive=True)}
@@ -264,7 +288,24 @@ def native_windows(device):
             if window.process_id() not in owned or not window.is_visible():
                 continue
             rect = window.rectangle()
-            result[str(window.handle)] = {'pid': window.process_id(), 'width': rect.width(), 'height': rect.height()}
+            import ctypes
+            from ctypes import wintypes
+            user32=ctypes.WinDLL('user32',use_last_error=True)
+            getlong=getattr(user32,'GetWindowLongPtrW',user32.GetWindowLongW)
+            getlong.argtypes=[wintypes.HWND,ctypes.c_int];getlong.restype=ctypes.c_ssize_t
+            user32.GetParent.argtypes=[wintypes.HWND];user32.GetParent.restype=wintypes.HWND
+            user32.GetAncestor.argtypes=[wintypes.HWND,wintypes.UINT];user32.GetAncestor.restype=wintypes.HWND
+            user32.GetWindow.argtypes=[wintypes.HWND,wintypes.UINT];user32.GetWindow.restype=wintypes.HWND
+            user32.GetClassNameA.argtypes=[wintypes.HWND,ctypes.c_void_p,ctypes.c_int];user32.GetClassNameA.restype=ctypes.c_int
+            buffer=ctypes.create_string_buffer(129)
+            count=user32.GetClassNameA(window.handle,buffer,len(buffer))
+            facts={'pid':window.process_id(),'x':rect.left,'y':rect.top,'width':rect.width(),'height':rect.height(),
+                   'class':buffer.raw[:max(0,count)].decode('ascii',errors='replace'),
+                   'style':int(getlong(window.handle,-16))&0xffffffff,'exstyle':int(getlong(window.handle,-20))&0xffffffff,
+                   'parent':int(user32.GetParent(window.handle) or 0),'root':int(user32.GetAncestor(window.handle,2) or 0),
+                   'root_owner':int(user32.GetAncestor(window.handle,3) or 0),'owner':int(user32.GetWindow(window.handle,4) or 0)}
+            require(len(result)<128,'Native window count bound exceeded')
+            result[str(window.handle)] = safe_window_metadata(facts)
     else:
         env = {**os.environ, 'DISPLAY': device.display}
         listing = subprocess.run(['xprop', '-root', '_NET_CLIENT_LIST'], env=env,
@@ -346,6 +387,12 @@ def run(args):
             if active.get('adres') != fixture.url(nonce):
                 call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'pereyti', 'id': current['aktivnaya'], 'adres': fixture.url(nonce)})
             return loaded(fixture.url(nonce), private)
+        def assert_native_windows(baseline,message):
+            current=native_windows(device)
+            if set(current)!=set(baseline):
+                report['native_window_failure_delta']=native_window_delta(baseline,current)
+                report['native_window_failure_stage']=report['stage']
+            require(set(current)==set(baseline),message)
         def adopted_tab(before, parent, baseline, *, title=None):
             old_ids = {t['id'] for t in before['vkladki']}
             def ready():
@@ -360,7 +407,7 @@ def run(args):
                 require(bool(tab.get('privatnaya')) == bool(parent.get('privatnaya'))
                         and tab.get('route', {'kind': 'inherit'}) == parent.get('route', {'kind': 'inherit'}),
                         'Adopted popup lost opener route/privacy')
-                require(set(native_windows(device)) == set(baseline), 'Adopted popup unexpectedly created another OS window')
+                assert_native_windows(baseline,'Adopted popup unexpectedly created another OS window')
                 return tab
             return wait_for(ready, 'Popup was not adopted as one actual native Chromium tab', 20)
         def select_parent(parent, nonce, private):
@@ -375,7 +422,7 @@ def run(args):
             actual = next((t for t in current['vkladki'] if t['id'] == child['id']), None)
             require(actual is not None and actual.get('browser_id') == child['browser_id'],
                     'Named reuse replaced the original adopted tab/browser identity')
-            require(set(native_windows(device)) == set(baseline), 'Named reuse created another OS window')
+            assert_native_windows(baseline,'Named reuse created another OS window')
         def scenario(kind, lane='Direct', private=False, nonce=None):
             nonce = nonce or fixture.new(kind)
             report['stage'] = kind + '-' + lane + ('-private' if private else '')
@@ -420,7 +467,7 @@ def run(args):
             closed = rows(client, OWNER)
             require(len(closed['vkladki']) == len(before['vkladki']) and closed['aktivnaya'] == parent['id'],
                     'Popup close changed ordinary tabs or their selection')
-            require(set(native_windows(device)) == set(baseline), 'Closing adopted popup changed actual OS windows')
+            assert_native_windows(baseline,'Closing adopted popup changed actual OS windows')
             report['checks'].append({'scenario': kind, 'lane': lane, 'private': private,
                                      'native_surface': 'adopted_native_tab', 'distinct_browser': True,
                                      'first_script_and_opener': True, 'new_os_windows': 0,
@@ -557,6 +604,10 @@ def fixture_http_probe(fixture):
 
 
 def self_test():
+    delta=native_window_delta({'1':{'pid':1,'width':100,'class':'Old','title':'MUST_NOT_LOG'}},
+                              {'2':{'pid':2,'width':300,'style':0x80000000,'class':'Chrome_WidgetWin_0','url':'MUST_NOT_LOG'}})
+    require(delta['added']==[{'pid':2,'width':300,'style':0x80000000,'class':'Chrome_WidgetWin_0'}] and delta['missing']==[{'pid':1,'width':100,'class':'Old'}],'Native window delta leaked unapproved metadata')
+    require(len(safe_window_metadata({'class':'x'*200})['class'])==128,'Native class diagnostic bound missing')
     import copy
     normal={'id':1,'browser_id':71,'privatnaya':False}
     settled={'aktivnaya':1,'vkladki':[normal]}
