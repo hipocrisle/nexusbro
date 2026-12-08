@@ -229,6 +229,24 @@ class NativeEvidenceTest(unittest.TestCase):
             self.assertEqual(job['evidence_run'], BUILD)
             self.assertEqual(job['evidence_head'], SOURCE)
 
+    def test_producer_popup_step_is_mandatory_on_each_platform(self):
+        title = 'Native original-request popup Window and Tab acceptance'
+        for platform in ('windows', 'linux'):
+            self.assertIn(title, PRODUCER_REQUIRED[platform])
+            for outcome in ('missing', 'skipped', 'failure', 'in_progress'):
+                with self.subTest(platform=platform, outcome=outcome):
+                    jobs = make_producer_jobs()
+                    steps = jobs[platform][0]['steps']
+                    step = next(s for s in steps if s['name'] == title)
+                    if outcome == 'missing':
+                        steps.remove(step)
+                    elif outcome == 'in_progress':
+                        step.update(status='in_progress', conclusion=None)
+                    else:
+                        step['conclusion'] = outcome
+                    with self.assertRaisesRegex(EvidenceRejected, 'producer_native_step_missing:' + platform):
+                        run(request={'windows': BUILD, 'linux': BUILD}, producer_jobs=jobs)
+
     def test_mixed_producer_and_reuse_platforms(self):
         result = run(request={'windows': BUILD, 'linux': EVIDENCE['linux']})
         self.assertEqual(result[0]['name'], PRODUCER_JOB_NAMES['windows'])

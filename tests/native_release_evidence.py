@@ -60,6 +60,7 @@ PRODUCER_JOB_NAMES = {
 PRODUCER_REQUIRED = {
     'windows': (
         'Native first-script timezone isolation before long GUI acceptance',
+        'Native original-request popup Window and Tab acceptance',
         'Собрать',
         'Verify real backup crypto and rollback filesystem',
         'Verify every packaged YouTube helper and notice before execution',
@@ -83,6 +84,7 @@ PRODUCER_REQUIRED = {
     ),
     'linux': (
         'Native first-script timezone isolation before long GUI acceptance',
+        'Native original-request popup Window and Tab acceptance',
         'Собрать',
         'Verify real backup crypto and rollback filesystem',
         'Verify every packaged YouTube helper and notice before execution',

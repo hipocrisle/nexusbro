@@ -21,6 +21,23 @@ class Evidence(unittest.TestCase):
   with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(missing)
   skipped=copy.deepcopy(jobs);skipped[0]['steps'][2]['conclusion']='skipped'
   with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(skipped)
+ def test_popup_steps_cannot_be_missing_skipped_or_failed_in_release_evidence(self):
+  import copy
+  from native_release_evidence import PRODUCER_REQUIRED,PRODUCER_JOB_NAMES
+  variants=[(False,[(name,titles,'Native Windows original-request popup gate' if name=='runtime' else 'Native Linux original-request popup gate') for name,titles in NATIVE_REQUIRED.items()]),
+            (True,[(PRODUCER_JOB_NAMES[p],PRODUCER_REQUIRED[p],'Native original-request popup Window and Tab acceptance') for p in ('windows','linux')])]
+  for producer,definitions in variants:
+   jobs=[dict(name=name,status='completed',conclusion='success',steps=[dict(name=t,status='completed',conclusion='success') for t in titles],**({'producer_build':True} if producer else {})) for name,titles,_ in definitions]
+   validate_native_jobs(jobs,allow_producer=producer)
+   for index,(name,titles,popup_title) in enumerate(definitions):
+    self.assertIn(popup_title,titles)
+    for outcome in ('missing','skipped','failure','in_progress'):
+     with self.subTest(producer=producer,job=name,outcome=outcome):
+      bad=copy.deepcopy(jobs);steps=bad[index]['steps'];step=next(s for s in steps if s['name']==popup_title)
+      if outcome=='missing':steps.remove(step)
+      elif outcome=='in_progress':step.update(status='in_progress',conclusion=None)
+      else:step['conclusion']=outcome
+      with self.assertRaisesRegex(AssertionError,'Mandatory native check'):validate_native_jobs(bad,allow_producer=producer)
  def functional_fixture(self):
   state={'position':0.25,'duration':1343.6,'decoded':10,'dropped':0,'video_width':1280,'video_height':720,'playing':True}
   last={'position':120.6,'duration':1343.6,'decoded':3627,'dropped':0,'video_width':1280,'video_height':720,'playing':True}
