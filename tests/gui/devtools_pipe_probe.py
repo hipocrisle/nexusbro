@@ -288,14 +288,24 @@ def self_test():
     hs.tick();fake.ack();hs.tick()
     require(hs.popup['initial_type']=='other' and hs.popup['current_type']=='page','early_other_transition_lost')
     require(other_facts['created_type_categories']==['other'] and other_facts['new_page_waiting'] and other_facts['new_page_resume_ack'],'early_other_guard_receipt')
+    fake=FakePipe();queued_facts=dict(tab_attached=0,page_attached=0,unknown_root_count=0,opener_bound_pages=0)
+    hs=PopupAttachHandshake(fake,'anchor','Asia/Almaty',queued_facts,direct_page=True,queue_page_resume=True)
+    attached('other','queued-early','queued-session',waiting=True)
+    hs.tick()
+    require(fake.sent==[('Emulation.setTimezoneOverride','queued-session'),('Runtime.runIfWaitingForDebugger','queued-session')],'same_session_queue_order')
+    require(queued_facts['page_timezone_queued_before_resume'] and not queued_facts['page_timezone_acked_before_resume'],'queued_mode_falsely_claimed_ack')
+    fake.ack();hs.tick()
+    hs.update_info({'type':'page','targetId':'queued-early','openerId':'anchor'});hs.tick()
+    require(queued_facts['new_page_timezone_ack'] and queued_facts['new_page_resume_ack'],'queued_mode_late_binding_receipts')
     print('Private pipe framing/bounds/child-only FD mapping/multiplexer self-test PASS')
 
 
 class PopupAttachHandshake:
     """Record-only event handling; no synchronous RPC while window.open is held."""
-    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None, manual_fallback=False):
+    def __init__(self, pipe, parent_target, zone, facts, direct_page=False, known_roots=None, allowed_openers=None, manual_fallback=False, queue_page_resume=False):
         self.pipe=pipe;self.parent_target=parent_target;self.zone=zone;self.facts=facts;self.direct_page=direct_page
         self.tabs={};self.pages={};self.jobs={};self.popup=None;self.parent_tabs=set()
+        self.queue_page_resume=queue_page_resume
         self.manual_fallback=manual_fallback;self.manual_targets=set()
         self.known_roots=set(known_roots or [parent_target]);self.allowed_openers=set(allowed_openers or [parent_target])
     def send(self, method, params, session, kind, state):
@@ -332,6 +342,11 @@ class PopupAttachHandshake:
                 elif info.get('targetId')!=self.parent_target:self.facts['unknown_root_count']+=1
                 self.send('Emulation.setTimezoneOverride',{'timezoneId':self.zone},session,'timezone',state)
                 state['timezone_queued']=True
+                if self.queue_page_resume and waiting:
+                    state['resume_sent']=True
+                    self.facts['page_timezone_queued_before_resume']=True
+                    self.facts['page_timezone_acked_before_resume']=False
+                    self.send('Runtime.runIfWaitingForDebugger',{},session,'page_resume',state)
                 if popup and not waiting:self.release_tab(state)
     def update_info(self,info):
         target=info.get('targetId')
@@ -398,12 +413,12 @@ class PopupAttachHandshake:
         self.send('Runtime.runIfWaitingForDebugger',{},tab['session'],'tab_resume',tab)
 
 
-def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=False):
+def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=False, queue_page_resume=False):
     zone='Asia/Almaty'
     facts={'tab_attached':0,'page_attached':0,'new_tab_waiting':False,'new_page_waiting':False,
            'tab_recursive_ack':False,'new_page_timezone_ack':False,'new_page_resume_ack':False,
            'new_tab_resume_ack':False,'tab_guard_before_resume':False,'timezone_queued_before_tab_resume':False,'opener_bound_pages':0,'unknown_root_count':0}
-    facts['mode']='early_other_page' if early_other else ('direct_page' if direct_page else 'tab_page')
+    facts['mode']='early_other_queue_page_resume' if queue_page_resume else ('early_other_page' if early_other else ('direct_page' if direct_page else 'tab_page'))
     report['pause_handshake']=facts
     page=None;targets=[];discovery_deadline=time.monotonic()+8
     while time.monotonic()<discovery_deadline:
@@ -431,7 +446,7 @@ def popup_pause_probe(pipe, report, fixture_url, direct_page=False, early_other=
     parent_frame=frame_info.get('frameTree',{}).get('frame',{}).get('id')
     allowed_openers={parent_target}
     if isinstance(parent_frame,str):allowed_openers.add(parent_frame)
-    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers,manual_fallback=direct_page and not early_other)
+    handshake=PopupAttachHandshake(pipe,parent_target,zone,facts,direct_page,{parent_target,page['targetId']},allowed_openers,manual_fallback=direct_page and not early_other,queue_page_resume=queue_page_resume)
     settle=time.monotonic()+4
     while time.monotonic()<settle:
         pipe.pump(.02);handshake.tick()
@@ -494,6 +509,7 @@ def main():
     parser.add_argument('--popup-pause', action='store_true')
     parser.add_argument('--direct-page',action='store_true',help='Diagnostic: discover first, global PAGE-only pause')
     parser.add_argument('--early-other',action='store_true',help='Diagnostic: include only early OTHER and PAGE; no manual fallback')
+    parser.add_argument('--queue-page-resume',action='store_true',help='Diagnostic only: queue timezone then resume SAME PAGE before timezone ACK')
     args = parser.parse_args()
     if args.self_test: self_test(); return 0
     require(os.environ.get('GITHUB_ACTIONS') == 'true', 'disposable_runner_required')
@@ -578,7 +594,7 @@ def main():
         version = pipe.call('Browser.getVersion')
         require(isinstance(version.get('product'), str) and isinstance(version.get('protocolVersion'), str), 'browser_version_schema')
         report['checks'].append('actual_browser_getVersion_response')
-        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page,args.early_other)
+        if args.popup_pause:popup_pause_probe(pipe,report,url,args.direct_page,args.early_other,args.queue_page_resume)
         deadline = time.monotonic() + 10; target = None
         while time.monotonic() < deadline:
             observed_listeners.update(listen_sample(process, identities))
