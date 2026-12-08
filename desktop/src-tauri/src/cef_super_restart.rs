@@ -413,7 +413,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
         // Empty bootstrap target prevents owned-blank recreation after approval.
         Some(crate::memory_bootstrap::Bootstrap::new("")?)
     };
-    let extra = setup.as_ref().map(|setup| setup.extra()).transpose()?;
+    let mut extra = setup.as_ref().map(|setup| setup.extra()).transpose()?;
     #[cfg(target_os = "windows")]
     let parent = sys::HWND(k.okno as usize as *mut sys::HWND__);
     #[cfg(not(target_os = "windows"))]
@@ -445,7 +445,7 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
         )),
         Some(&CefString::from("about:blank")),
         Some(&BrowserSettings::default()),
-        extra.as_ref(),
+        extra.as_mut(),
         Some(&mut context),
     )
     .ok_or_else(|| anyhow::anyhow!("restart carrier unavailable"))?;
