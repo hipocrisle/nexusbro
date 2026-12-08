@@ -201,15 +201,10 @@ fn counts_budget(surface: Surface, adopted: bool) -> bool {
 fn blocks_sleep(surface: Surface, adopted: bool, related: bool) -> bool {
     counts_budget(surface, adopted) || related
 }
-fn surface(disposition: WindowOpenDisposition, features: Option<&PopupFeatures>) -> Surface {
-    if features.is_some_and(|f| f.is_popup != 0)
-        || disposition == WindowOpenDisposition::NEW_POPUP
-        || disposition == WindowOpenDisposition::NEW_WINDOW
-    {
-        Surface::Window
-    } else {
-        Surface::Tab
-    }
+fn surface(_disposition: WindowOpenDisposition, _features: Option<&PopupFeatures>) -> Surface {
+    // Keep the original CEF popup and its opener/POST semantics, but present
+    // every request as an ordinary adopted tab instead of a separate OS window.
+    Surface::Tab
 }
 fn geometry(rect: Mesto, features: Option<&PopupFeatures>) -> Rect {
     let width = features
@@ -926,14 +921,26 @@ mod tests {
         assert!(blocks_sleep(Surface::Tab, false, false));
     }
     #[test]
-    fn surface_and_dimensions_respect_native_intent() {
+    fn all_native_popup_requests_use_tabs_and_dimensions_remain_bounded() {
         assert_eq!(
             surface(WindowOpenDisposition::NEW_BACKGROUND_TAB, None),
             Surface::Tab
         );
         assert_eq!(
             surface(WindowOpenDisposition::NEW_POPUP, None),
-            Surface::Window
+            Surface::Tab
+        );
+        assert_eq!(
+            surface(WindowOpenDisposition::NEW_WINDOW, None),
+            Surface::Tab
+        );
+        let popup = PopupFeatures {
+            is_popup: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            surface(WindowOpenDisposition::NEW_POPUP, Some(&popup)),
+            Surface::Tab
         );
         let f = PopupFeatures {
             width_set: 1,

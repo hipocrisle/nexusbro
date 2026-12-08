@@ -1305,7 +1305,7 @@ impl Rabota {
                     let mut row=Sessiya::novaya(&popup.initial_url).vkladki.remove(0);
                     row.id=popup.tab_id;row.route=popup.route.clone();row.privatnaya=popup.private;row.browser_id=popup.browser.identifier();row.otlozhena=false;
                     let actual=popup.browser.main_frame().map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default();if !actual.is_empty(){row.adres=actual;}
-                    s.vkladki.push(row);k.choices.borrow_mut().insert(popup.tab_id,popup.route);brauzery.insert(popup.tab_id,popup.browser);
+                    let insert_at=s.vkladki.iter().position(|v|v.id==popup.opener_tab).map(|i|i+1).unwrap_or(s.vkladki.len());s.vkladki.insert(insert_at,row);k.choices.borrow_mut().insert(popup.tab_id,popup.route);brauzery.insert(popup.tab_id,popup.browser);
                     if popup.private{PRIVATE_IDS.with(|ids|{ids.borrow_mut().insert(popup.tab_id);});}
                     if !popup.background{s.aktivnaya=popup.tab_id;fokus=true;}else{s.aktivnaya=active;}
                     web_popup::adopted(ticket);izmeneno=true;layout_dirty=true;

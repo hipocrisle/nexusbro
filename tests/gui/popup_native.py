@@ -5,7 +5,9 @@ The shell inspector performs ordinary navigation and reads state. It NEVER
 opens a popup, dispatches DOM input, inspects CEF JS, or fabricates receipts.
 A physical desktop click invokes window.open / document.write / form POST.
 First inline popup JS and its real opener independently report to owned HTTP.
-Native top-level PID/handle/geometry proves this is not an ordinary blank tab.
+Actual adopted Chromium browser identities prove these are original native
+popup pages, displayed as ordinary tabs by the owner's chosen UI policy.
+No new OS window is permitted; opener, POST and first-script proof remain mandatory.
 HTTP suffices for opener/POST/context semantics; TLS/certificate policy remains
 covered by the existing independent native routes/security gates.
 """
@@ -24,7 +26,7 @@ import time
 import urllib.parse
 
 import psutil
-from security_native import Device, call, js_wait, require, settings, super_record, wait_for
+from security_native import Device, call, require, settings, super_record, wait_for
 from tab_routes import WindowsDevice, rows, switch_super, painted_interaction_point
 from route_socks_fixture import SocksFixture
 from youtube_player_native import OwnedWindowManager, close_for_privacy, foreground
@@ -187,7 +189,7 @@ class Fixture:
                          if scenario == 'cross' else
                          'opened.document.open();opened.document.write(' + json.dumps(child) + ');opened.document.close();'))
         # Same named WindowProxy is reused with exactly one additional trusted
-        # click. The old native handle MUST remain unchanged in the driver.
+        # click. The adopted row and native browser MUST remain unchanged in the driver.
         second = (form + 'report({kind:"payment_submitted",trusted:e.isTrusted,same:opened===original});'
                   if scenario == 'payment' else
                   'const again=window.open("",name,features);'
@@ -232,12 +234,8 @@ class Fixture:
         snap = child['value'].get('first', {})
         require(snap.get('zone') == 'Asia/Almaty' and snap.get('offset') == -300 and snap.get('opener') is True,
                 'Popup first script lost selected timezone or opener')
-        if self.cases[nonce]['scenario'] == 'post':
-            require(200 <= snap.get('width', 0) <= 1920 and 150 <= snap.get('height', 0) <= 1080,
-                    'Adopted POST tab has no actual viewport')
-        else:
-            require(abs(snap.get('width', 0) - 420) <= 32 and abs(snap.get('height', 0) - 320) <= 64,
-                    'Popup ignored requested compact viewport')
+        require(200 <= snap.get('width', 0) <= 1920 and 150 <= snap.get('height', 0) <= 1080,
+                'Adopted native tab has no actual viewport')
         require(message['value'].get('first') == snap, 'Popup and opener received different first-script facts')
         if cookie is not None:
             require(child['cookie'] == cookie and message['cookie'] == cookie,
@@ -279,20 +277,6 @@ def native_windows(device):
             fields = dict(line.split('=', 1) for line in geometry.stdout.splitlines() if '=' in line)
             result[xid] = {'pid': int(pid.stdout.strip()), 'width': int(fields['WIDTH']), 'height': int(fields['HEIGHT'])}
     return result
-
-
-def popup_window(device, baseline):
-    def ready():
-        current = native_windows(device)
-        added = set(current) - set(baseline)
-        require(len(added) <= 1, 'More than one actual owned popup window')
-        if not added:
-            return None
-        key = added.pop(); geometry = current[key]
-        require(388 <= geometry['width'] <= 484 and 288 <= geometry['height'] <= 416,
-                'Actual popup OS window is not compact')
-        return key, geometry
-    return wait_for(ready, 'No actual owned top-level CEF popup appeared', 15)
 
 
 def physical_action(device, color):
@@ -341,6 +325,36 @@ def run(args):
             if active.get('adres') != fixture.url(nonce):
                 call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'pereyti', 'id': current['aktivnaya'], 'adres': fixture.url(nonce)})
             return loaded(fixture.url(nonce), private)
+        def adopted_tab(before, parent, baseline, *, title=None):
+            old_ids = {t['id'] for t in before['vkladki']}
+            def ready():
+                current = rows(client, OWNER)
+                added = [t for t in current['vkladki'] if t['id'] not in old_ids]
+                require(len(added) <= 1, 'Popup created multiple adopted ordinary rows')
+                if not added: return None
+                tab = added[0]
+                if tab.get('browser_id', 0) <= 0: return None
+                if title is not None and (tab.get('zagruzka') or tab.get('zagolovok') != title): return None
+                require(tab['browser_id'] != parent['browser_id'], 'Popup did not adopt an actual distinct Chromium browser')
+                require(bool(tab.get('privatnaya')) == bool(parent.get('privatnaya'))
+                        and tab.get('route', {'kind': 'inherit'}) == parent.get('route', {'kind': 'inherit'}),
+                        'Adopted popup lost opener route/privacy')
+                require(set(native_windows(device)) == set(baseline), 'Adopted popup unexpectedly created another OS window')
+                return tab
+            return wait_for(ready, 'Popup was not adopted as one actual native Chromium tab', 20)
+        def select_parent(parent, nonce, private):
+            # Select the SAME original browser. Never re-navigate: doing so
+            # would destroy the original JS-held WindowProxy and falsify reuse.
+            call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': parent['id']})
+            selected = loaded(fixture.url(nonce), private)
+            require(selected['browser_id'] == parent['browser_id'], 'Returning to opener replaced its original Chromium browser')
+        def same_child(child, before, baseline):
+            current = rows(client, OWNER)
+            require(len(current['vkladki']) == len(before['vkladki']) + 1, 'Named reuse created an extra native tab')
+            actual = next((t for t in current['vkladki'] if t['id'] == child['id']), None)
+            require(actual is not None and actual.get('browser_id') == child['browser_id'],
+                    'Named reuse replaced the original adopted tab/browser identity')
+            require(set(native_windows(device)) == set(baseline), 'Named reuse created another OS window')
         def scenario(kind, lane='Direct', private=False, nonce=None):
             nonce = nonce or fixture.new(kind)
             report['stage'] = kind + '-' + lane + ('-private' if private else '')
@@ -348,35 +362,17 @@ def run(args):
             before = rows(client, OWNER); baseline = native_windows(device)
             cookie = wait_for(lambda: fixture.seen(nonce, 'parent'), 'Parent HTTP cookie witness missing')[-1]['cookie']
             physical_action(device, fixture.cases[nonce]['color'])
-            adopted = None
-            if kind == 'post':
-                def actual_tab():
-                    current = rows(client, OWNER)
-                    old_ids = {t['id'] for t in before['vkladki']}
-                    added = [t for t in current['vkladki'] if t['id'] not in old_ids]
-                    require(len(added) <= 1, 'POST form created multiple ordinary rows')
-                    if not added: return None
-                    tab = added[0]
-                    if tab.get('zagruzka') or tab.get('zagolovok') != 'PopupNative:' + nonce: return None
-                    require(tab.get('browser_id', 0) > 0 and tab['browser_id'] != parent['browser_id'],
-                            'POST form did not adopt an actual distinct Chromium browser')
-                    require(bool(tab.get('privatnaya')) == private and tab.get('route', {'kind': 'inherit'}) == parent.get('route', {'kind': 'inherit'}),
-                            'Adopted POST tab lost opener route/privacy')
-                    return tab
-                adopted = wait_for(actual_tab, 'Fresh POST form target was not adopted as a real native tab', 20)
-                require(set(native_windows(device)) == set(baseline), 'Fresh POST target unexpectedly created another OS window')
-                handle = None
-                geometry = {'surface': 'adopted_native_tab', 'distinct_browser': True}
-            else:
-                handle, geometry = popup_window(device, baseline)
+            child = adopted_tab(before, parent, baseline, title=None if kind == 'payment' else 'PopupNative:' + nonce)
+            select_parent(parent, nonce, private)
             if kind == 'payment':
-                # Blank preopened WindowProxy/native window MUST survive the
-                # later form target POST, as in real payment/login flows.
+                # Blank preopened WindowProxy/native browser MUST survive the
+                # later form target POST even though its UI is an ordinary tab.
                 physical_action(device, fixture.cases[nonce]['color'])
                 submitted = wait_for(lambda: fixture.seen(nonce, 'payment_submitted'), 'Trusted payment POST submission missing')[-1]
                 require(submitted['value'].get('trusted') is True and submitted['value'].get('same') is True,
                         'Payment POST lost its preopened original WindowProxy')
-                require(set(native_windows(device)) - set(baseline) == {handle}, 'Payment POST replaced the preopened native window')
+                same_child(child, before, baseline)
+                select_parent(parent, nonce, private)
             fixture.witness(nonce, lane, cookie if kind != 'cross' else None)
             if kind in ('post', 'payment'):
                 request = wait_for(lambda: fixture.seen(nonce, 'request'), 'Actual popup POST request missing')[-1]
@@ -385,34 +381,29 @@ def run(args):
             if kind == 'reuse':
                 physical_action(device, fixture.cases[nonce]['color'])
                 reused = wait_for(lambda: fixture.seen(nonce, 'reused'), 'Named WindowProxy reuse witness missing')[-1]
-                require(reused['value'].get('same') is True and reused['value'].get('same_document') is True and reused['value'].get('trusted') is True,
-                        'Named popup did not reuse its actual original WindowProxy')
-                require(set(native_windows(device)) - set(baseline) == {handle}, 'Named popup created/replaced its native window')
-            after = rows(client, OWNER)
-            require(len(after['vkladki']) == len(before['vkladki']) + (1 if adopted else 0),
-                    'Popup changed the ordinary tab count outside its native adoption')
-            if adopted:
-                call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': parent['id']})
-                loaded(fixture.url(nonce), private)
-            else:
-                require(after['aktivnaya'] == parent['id'], 'Compact popup changed the selected ordinary tab')
-            if not adopted:
-                require(handle in native_windows(device), 'Popup disappeared before its trusted close action')
+                facts = reused['value']
+                require(facts.get('same') is True and facts.get('same_document') is True and facts.get('trusted') is True,
+                        'Named popup did not reuse its actual original WindowProxy/document')
+                require(facts.get('original_closed') is False and facts.get('again_closed') is False
+                        and facts.get('again_nonnull') is True and facts.get('again_named') is True and facts.get('original_named') is True,
+                        'Named popup reused a closed, unnamed or missing browsing context')
+                same_child(child, before, baseline)
+                select_parent(parent, nonce, private)
+            same_child(child, before, baseline)
             physical_action(device, fixture.cases[nonce]['color'])
             closing = wait_for(lambda: fixture.seen(nonce, 'closing'), 'Original popup did not receive its close message from opener')[-1]
             require(closing['value'].get('source_matches') is True and closing['lane'] == lane,
                     'Popup close did not originate from its original opener and route')
-            if adopted:
-                wait_for(lambda: all(t['id'] != adopted['id'] for t in rows(client, OWNER)['vkladki']),
-                         'window.close did not remove the actual adopted Chromium tab', 15)
-            else:
-                wait_for(lambda: handle not in native_windows(device), 'window.close did not destroy the actual popup', 15)
+            wait_for(lambda: all(t['id'] != child['id'] for t in rows(client, OWNER)['vkladki']),
+                     'window.close did not remove the actual adopted Chromium tab', 15)
             closed = rows(client, OWNER)
             require(len(closed['vkladki']) == len(before['vkladki']) and closed['aktivnaya'] == parent['id'],
                     'Popup close changed ordinary tabs or their selection')
+            require(set(native_windows(device)) == set(baseline), 'Closing adopted popup changed actual OS windows')
             report['checks'].append({'scenario': kind, 'lane': lane, 'private': private,
-                                     'native_surface': geometry, 'first_script_and_opener': True,
-                                     'ordinary_tab_count_restored': True, 'closed_by_script': True})
+                                     'native_surface': 'adopted_native_tab', 'distinct_browser': True,
+                                     'first_script_and_opener': True, 'new_os_windows': 0,
+                                     'ordinary_tab_count_restored': True, 'closed_by_original_script': True})
             return cookie
         direct_cookie = scenario('blank', nonce=first)
         for kind in ('reuse', 'post', 'payment', 'cross'):
@@ -437,21 +428,23 @@ def run(args):
         require(private_cookie not in (direct_cookie, route_cookie), 'Private popup leaked an existing normal profile cookie')
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'zakryt', 'id': priv['id']})
         call(client, 'obychnaya_komanda', id=OWNER, komanda={'deystvie': 'vybrat', 'id': active})
-        offline = fixture.new('offline'); navigate(offline)
+        offline = fixture.new('offline'); offline_parent = navigate(offline)
         baseline = native_windows(device); before = rows(client, OWNER)
         socks.close(); socks = None
         report['stage'] = 'socks-unavailable-no-direct-fallback'
-        physical_action(device, fixture.cases[offline]['color']); handle, geometry = popup_window(device, baseline)
+        physical_action(device, fixture.cases[offline]['color'])
+        offline_child = adopted_tab(before, offline_parent, baseline)
         # Bounded negative network witness; no opener/child fetch may escape the
         # now unavailable proxy. This is not a hidden command retry.
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             require(not fixture.seen(offline, 'child') and not fixture.seen(offline, 'opened'),
                     'Popup fell back to direct when the configured SOCKS path was unavailable')
-            require(len(rows(client, OWNER)['vkladki']) == len(before['vkladki']), 'Offline popup became an ordinary tab')
+            same_child(offline_child, before, baseline)
             time.sleep(.1)
         report['checks'].append({'unavailable_proxy_no_direct_fallback': True, 'observation_seconds': 3,
-                                 'popup_still_owned': handle in native_windows(device)})
+                                 'native_tab_still_owned': any(t['id'] == offline_child['id'] and t.get('browser_id') == offline_child['browser_id'] for t in rows(client, OWNER)['vkladki']),
+                                 'new_os_windows': 0})
         # Normal application close must close the still-open popup and reap
         # actual descendants; fixture cleanup/kill is never acceptance proof.
         close_for_privacy(client, device, report)
