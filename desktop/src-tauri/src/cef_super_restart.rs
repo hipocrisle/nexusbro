@@ -341,6 +341,7 @@ impl SharedDrain {
 }
 struct Anchor {
     key: String,
+    legacy: bool,
     browser: Browser,
     context: RequestContext,
     closed: Arc<AtomicBool>,
@@ -426,8 +427,10 @@ fn anchor(k: &Konteyner, key: String, mut context: RequestContext) -> anyhow::Re
     )
     .ok_or_else(|| anyhow::anyhow!("restart carrier unavailable"))?;
     let _ = crate::okna::sistema::pokazat(super::handle(&browser), false);
+    let legacy = k.routes.borrow().is_legacy(&key);
     Ok(Anchor {
         key,
+        legacy,
         browser,
         context,
         closed,
@@ -490,6 +493,8 @@ pub fn preflight_tick() -> Option<crate::app_shutdown_protocol::Request> {
                     }
                     let cookies=CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
                     let _=cookies.session_params().map_err(anyhow::Error::msg)?;
+                    let (total, session, persistent) = cookies.counts();
+                    eprintln!("NEXUSBRO_SUPER_RESTART phase=preflight_jar engine={} context_ordinal={} legacy={} total={} session={} persistent={}",generation().unwrap_or(0),ordinal,a.legacy,total,session,persistent);
                     a.pending = None; a.preflight_done = true;
                 }
             }
@@ -567,6 +572,8 @@ pub fn poll(pages_closed: bool) -> bool {
     failure_phase="cookie_reply";
     if let Some(reply)=a.pending.as_mut().and_then(|p|p.poll()){
      let clear=reply.map_err(anyhow::Error::msg)?;failure_phase="cookie_schema";let cookies=CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
+     let (total, session, persistent) = cookies.counts();
+     eprintln!("NEXUSBRO_SUPER_RESTART phase=final_jar engine={} context_ordinal={} legacy={} total={} session={} persistent={}",prepare.request.engine,ordinal,a.legacy,total,session,persistent);
      let scope=Scope{profile_key:profile.clone(),context_key:a.key.clone(),generation:prepare.request.engine,attempt:1};
      failure_phase="cookie_seal";
      let sealed=escrow::seal(&scope,&key,&cookies.canonical_bytes()).map_err(anyhow::Error::msg)?;a.pending=None;a.snapshot=Some(ContextSnapshot{scope,sealed});
@@ -646,7 +653,8 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
     );
     let key = EphemeralKey::from_base64(restore.key.expose()).map_err(anyhow::Error::msg)?;
     let result = (|| -> anyhow::Result<()> {
-        for item in restore.snapshot.contexts {
+        for (index, item) in restore.snapshot.contexts.into_iter().enumerate() {
+            let ordinal = index + 1;
             let clear =
                 escrow::open(&item.scope, &key, &item.sealed).map_err(anyhow::Error::msg)?;
             let cookies = CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
@@ -663,6 +671,19 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
             // carrier main-frame renderer/load exists. Browser-context-only
             // ServiceWorker ACKs are not a renderer-readiness proof.
             pump_until(deadline, || Ok(a.loaded.load(Ordering::Acquire)))?;
+            let (exp_total, exp_session, _) = cookies.counts();
+            let pre_raw = wait(
+                Pending::get(&a.browser).map_err(anyhow::Error::msg)?,
+                deadline,
+            )?;
+            let (pre_total, pre_session, pre_persistent) =
+                CookieSnapshot::from_cdp_result(&pre_raw)
+                    .map(|s| s.counts())
+                    .unwrap_or((0, 0, 0));
+            eprintln!(
+                "NEXUSBRO_SUPER_RESTART phase=restore_pre_jar engine={} context_ordinal={} legacy={} expected_total={} expected_session={} total={} session={} persistent={}",
+                restore.generation, ordinal, a.legacy, exp_total, exp_session, pre_total, pre_session, pre_persistent
+            );
             wait(
                 Pending::restore(&a.browser, &cookies).map_err(anyhow::Error::msg)?,
                 deadline,
@@ -677,6 +698,14 @@ pub fn restore_startup(k: &Konteyner) -> anyhow::Result<()> {
             cookies
                 .verify_readback_at(&readback, now)
                 .map_err(anyhow::Error::msg)?;
+            let (rb_total, rb_session, rb_persistent) =
+                CookieSnapshot::from_cdp_result(&readback)
+                    .map(|s| s.counts())
+                    .unwrap_or((0, 0, 0));
+            eprintln!(
+                "NEXUSBRO_SUPER_RESTART phase=restore_readback_jar engine={} context_ordinal={} legacy={} total={} session={} persistent={}",
+                restore.generation, ordinal, a.legacy, rb_total, rb_session, rb_persistent
+            );
             if let Some(host) = a.browser.host() {
                 host.close_browser(1);
             }

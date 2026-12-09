@@ -226,6 +226,9 @@ impl Registry {
     pub fn key_for_browser(&self, browser: i32) -> Option<String> {
         self.browser_routes.get(&browser).cloned()
     }
+    pub fn is_legacy(&self, key: &str) -> bool {
+        key == self.legacy_key
+    }
     pub fn descriptor(&self, choice: &RouteChoice) -> Option<NativeRoute> {
         if *choice == RouteChoice::Inherit {
             return Some(self.bootstrap.inherit.clone());

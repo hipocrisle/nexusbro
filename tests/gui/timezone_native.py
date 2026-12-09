@@ -140,6 +140,17 @@ def restart_log_events(cef_text, parent_text, owner):
             r'^NEXUSBRO_SUPER_RESTART phase=capture_refused engine=(\d{1,20})(?!\d) stage=(preflight_anchor|preflight_cookie_request|preflight_cookie_reply|preflight_cookie_schema|drain|anchor_load|shared_workers|service_workers|cookie_request|cookie_reply|cookie_schema|cookie_seal|cookie_flush|cookie_flush_wait|snapshot_export|parent_custody_ack|carrier_close) context_ordinal=(\d{1,3})(?!\d)\s*$', cef_text, re.M):
         if int(engine) < 2 ** 64 and int(ordinal) <= 256:
             cef.append({'phase': 'capture_refused', 'engine': int(engine), 'stage': stage, 'context_ordinal': int(ordinal)})
+    for phase, engine, ordinal, legacy, total, session, persistent in re.findall(
+            r'^NEXUSBRO_SUPER_RESTART phase=(preflight_jar|final_jar|restore_readback_jar) engine=(\d{1,20})(?!\d) context_ordinal=(\d{1,3})(?!\d) legacy=(true|false) total=(\d{1,5})(?!\d) session=(\d{1,5})(?!\d) persistent=(\d{1,5})(?!\d)\s*$', cef_text, re.M):
+        if int(engine) < 2 ** 64 and int(ordinal) <= 256 and max(int(total), int(session), int(persistent)) <= 4096:
+            cef.append({'phase': phase, 'engine': int(engine), 'context_ordinal': int(ordinal), 'legacy': legacy == 'true',
+                        'total': int(total), 'session': int(session), 'persistent': int(persistent)})
+    for engine, ordinal, legacy, exp_total, exp_session, total, session, persistent in re.findall(
+            r'^NEXUSBRO_SUPER_RESTART phase=restore_pre_jar engine=(\d{1,20})(?!\d) context_ordinal=(\d{1,3})(?!\d) legacy=(true|false) expected_total=(\d{1,5})(?!\d) expected_session=(\d{1,5})(?!\d) total=(\d{1,5})(?!\d) session=(\d{1,5})(?!\d) persistent=(\d{1,5})(?!\d)\s*$', cef_text, re.M):
+        if int(engine) < 2 ** 64 and int(ordinal) <= 256 and max(int(exp_total), int(exp_session), int(total), int(session), int(persistent)) <= 4096:
+            cef.append({'phase': 'restore_pre_jar', 'engine': int(engine), 'context_ordinal': int(ordinal), 'legacy': legacy == 'true',
+                        'expected_total': int(exp_total), 'expected_session': int(exp_session),
+                        'total': int(total), 'session': int(session), 'persistent': int(persistent)})
     parent = []
     for marker, name in (('сохранение входов перед изменением', 'cookie_custody_begin'),
                          ('входы сохранены, CEF завершён и дерево процессов освобождено', 'owned_exit_and_custody_confirmed')):
@@ -147,7 +158,7 @@ def restart_log_events(cef_text, parent_text, owner):
                                      + r', поколение (\d{1,20})(?!\d)', parent_text, re.M):
             if int(generation) < 2 ** 64:
                 parent.append({'marker': name, 'engine': int(generation)})
-    return {'cef': cef[-32:], 'parent': parent[-32:]}
+    return {'cef': cef[-64:], 'parent': parent[-32:]}
 
 
 class RestartTrace:
@@ -176,7 +187,7 @@ class RestartTrace:
                 for item in events:
                     if item not in self.events[kind]:
                         self.events[kind].append(item)
-                self.events[kind] = self.events[kind][-32:]
+                self.events[kind] = self.events[kind][-64:]
 
     def start(self):
         self.sample()
@@ -819,10 +830,9 @@ def run(args):
                         owner=wintypes.DWORD();u.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
                         if owner.value!=pid:return True
                         name=ctypes.create_unicode_buffer(80);u.GetClassNameW(hwnd,name,80)
-                        if name.value!='CefBrowserWindow':return True
                         rect=wintypes.RECT();u.GetClientRect(hwnd,ctypes.byref(rect))
-                        if (rect.right,rect.bottom)==(1,1):candidates.append(hwnd)
-                        elif rect.right>32 and rect.bottom>32 and u.IsWindowVisible(hwnd):visible_pages.append(hwnd)
+                        if name.value=='CefBrowserWindow' and (rect.right,rect.bottom)==(1,1):candidates.append(hwnd)
+                        elif name.value in ('CefBrowserWindow','Chrome_WidgetWin_1') and rect.right>32 and rect.bottom>32 and u.IsWindowVisible(hwnd):visible_pages.append(hwnd)
                         return True
                     u.EnumChildWindows(wintypes.HWND(fault_root),examine,0)
                     if candidates and visible_pages:
@@ -1072,6 +1082,12 @@ def self_test():
         'NEXUSBRO_SUPER_RESTART phase=capture_refused engine=123 stage=cookie_reply context_ordinal=999\n', '', OWNERS[0])
     require(refused['cef'] == [{'phase': 'capture_refused', 'engine': 123, 'stage': 'cookie_reply', 'context_ordinal': 1}]
             and 'private-canary' not in json.dumps(refused), 'Restart refusal trace accepted arbitrary stages or unbounded context ordinals')
+    jar_counts = restart_log_events(
+        'NEXUSBRO_SUPER_RESTART phase=preflight_jar engine=123 context_ordinal=1 legacy=true total=2 session=1 persistent=1\n'
+        'NEXUSBRO_SUPER_RESTART phase=restore_pre_jar engine=124 context_ordinal=2 legacy=false expected_total=2 expected_session=1 total=1 session=0 persistent=1\n'
+        'NEXUSBRO_SUPER_RESTART phase=final_jar engine=123 context_ordinal=1 legacy=private-canary total=2 session=1 persistent=1\n', '', OWNERS[0])
+    require(len(jar_counts['cef']) == 2 and jar_counts['cef'][0]['session'] == 1 and jar_counts['cef'][1]['expected_session'] == 1
+            and 'private-canary' not in json.dumps(jar_counts), 'Restart jar count trace accepted invalid fields or lost numeric counts')
     import tempfile
     with tempfile.TemporaryDirectory(prefix='timezone-restart-trace-') as folder:
         data = pathlib.Path(folder)

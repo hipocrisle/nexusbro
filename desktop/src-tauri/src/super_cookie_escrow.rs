@@ -535,6 +535,20 @@ impl CookieSnapshot {
     pub fn canonical_bytes(&self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new(self.canonical.to_vec())
     }
+    /// Safe aggregate counts only: (total, session, persistent). Never exposes
+    /// cookie names, values, domains, paths or any secret payload.
+    pub fn counts(&self) -> (usize, usize, usize) {
+        let Ok(clear) = serde_json::from_slice::<Strict>(&self.canonical) else {
+            return (0, 0, 0);
+        };
+        let clear = Clear(clear.0);
+        let Some(cookies) = clear.0.get("cookies").and_then(Value::as_array) else {
+            return (0, 0, 0);
+        };
+        let total = cookies.len();
+        let session = cookies.iter().filter(|c| c["session"] == true).count();
+        (total, session, total.saturating_sub(session))
+    }
     /// Wire JSON array of session CookieParam objects, NOT a CDP request envelope.
     pub fn session_params(&self) -> Result<Zeroizing<Vec<u8>>> {
         let clear = Clear(serde_json::from_slice(&self.canonical).map_err(|_| ERROR)?);
