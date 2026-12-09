@@ -411,8 +411,7 @@ jobs:
       - name: Install packaged .deb on runner
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          debs=(.dev-check/pkg-linux/*.deb)
+          mapfile -t debs < <(find .dev-check/pkg-linux -maxdepth 5 -type f -name '*.deb')
           test "${#debs[@]}" -eq 1
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo dpkg -i "${debs[0]}"
@@ -509,7 +508,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exes = @(Get-ChildItem .dev-check/pkg-win/*.exe)
+          $exes = @(Get-ChildItem -Path .dev-check/pkg-win -Recurse -Filter '*.exe')
           if ($exes.Count -ne 1) { throw 'Expected exactly one installer' }
           7z x -y $exes[0].FullName "-o.dev-check/installed" | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -602,9 +601,9 @@ jobs:
           VERSION="${TAG#v}"
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           DIR=/tmp/publish
-          EXE=$(find "$DIR" -maxdepth 2 -name '*.exe' | head -1)
-          DEB=$(find "$DIR" -maxdepth 2 -name '*.deb' | head -1)
-          RPM=$(find "$DIR" -maxdepth 2 -name '*.rpm' | head -1)
+          EXE=$(find "$DIR" -maxdepth 5 -type f -name '*.exe' | head -1)
+          DEB=$(find "$DIR" -maxdepth 5 -type f -name '*.deb' | head -1)
+          RPM=$(find "$DIR" -maxdepth 5 -type f -name '*.rpm' | head -1)
           for f in "$EXE" "$DEB" "$RPM"; do
             test -s "$f" && test -s "${f}.sig"
             mv "$f" "$DIR/$(basename "$f")" 2>/dev/null || true
