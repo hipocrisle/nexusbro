@@ -510,7 +510,14 @@ async fn proverit_marshrut(ssylka: &str) -> anyhow::Result<u128> {
     let client = reqwest::Client::builder().no_proxy()
         .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}",proxy.port))?)
         .timeout(std::time::Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build()?;
-    let custom = if std::env::var_os("NEXUSBRO_TEST_DATA").is_some() { std::env::var("NEXUSBRO_TEST_CONNECTIVITY_URL").ok() } else { None };
+    let custom = if (cfg!(debug_assertions)
+        || std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true"))
+        && std::env::var_os("NEXUSBRO_TEST_DATA").is_some()
+    {
+        std::env::var("NEXUSBRO_TEST_CONNECTIVITY_URL").ok()
+    } else {
+        None
+    };
     let urls = custom.map(|u| vec![u]).unwrap_or_else(|| vec!["https://www.gstatic.com/generate_204".into(), "https://www.cloudflare.com/cdn-cgi/trace".into()]);
     let mut result = None;
     for url in urls {

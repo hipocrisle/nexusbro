@@ -506,8 +506,12 @@ fn sozdat_brauzer_routed_choice(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobyti
     let roditel = k.okno as sys::cef_window_handle_t;
     // Alloy's popup renderer cannot initialize under browser-target pause
     // (CEF #4308). Use the supported Chrome child-window path for the complete
-    // opener/popup chain only when early timezone protection is required.
-    let style = if crate::cef_timezone::desired().is_ok_and(|zone| !zone.is_empty()) {
+    // opener/popup chain only when early timezone protection is required,
+    // keeping inert about:blank hibernation carriers in Alloy so they stay out
+    // of Chromium's profile window lifecycle.
+    let style = if id != cef_super_hibernation::ANCHOR
+        && crate::cef_timezone::desired().is_ok_and(|zone| !zone.is_empty())
+    {
         RuntimeStyle::CHROME
     } else {
         RuntimeStyle::ALLOY

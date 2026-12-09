@@ -211,18 +211,9 @@ fn sohranit_spisok(v: &[Nastrojki]) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    if let Ok(s) = serde_json::to_string_pretty(&v) {
-        let _ = std::fs::write(f, s);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&v) {
+        let _ = sessiya::durable_replace(&f, &bytes);
     }
-}
-
-fn sohranit_sohranennye(v: &[Nastrojki]) -> Result<(), String> {
-    let f = fajl_sohranennyh();
-    let d = f.parent().ok_or_else(|| "Нет каталога профилей".to_string())?;
-    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    let tmp = f.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(tmp, f).map_err(|e| e.to_string())
 }
 
 struct Vkladka {
@@ -300,11 +291,15 @@ fn zapisat_v_zhurnal(sobytie: String) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(brauzer::papka_profilej().parent().unwrap_or(std::path::Path::new(".")).join("zhurnal.log"))
-    {
+    let log_path = brauzer::papka_profilej()
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("zhurnal.log");
+    const MAX_ZHURNAL_BYTES: u64 = 2 * 1024 * 1024;
+    if std::fs::metadata(&log_path).map(|m| m.len() >= MAX_ZHURNAL_BYTES).unwrap_or(false) {
+        let _ = std::fs::rename(&log_path, log_path.with_extension("log.1"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
         use std::io::Write;
         let _ = writeln!(f, "{secs} {sobytie}");
     }
@@ -607,7 +602,11 @@ async fn podgotovit_dvizhok(
         bindings: Vec::new(),
     };
     let profile=brauzer::papka_profilya(id);
-    if std::fs::create_dir_all(&profile).is_err(){return net("Не удалось открыть профиль");}
+    if std::fs::create_dir_all(&profile).is_err(){
+        nash.ostanovit();
+        if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}
+        return net("Не удалось открыть профиль");
+    }
     let lease=match super_process_owner::ProfileLease::acquire(&profile){
         Ok(lease)=>lease,
         Err(_)=>{if let Some(v)=s.vkladki.lock().unwrap().get_mut(id).filter(|v|v.zapusk_id==zapusk_id){v.hibernate.lease_failed(zapusk_id);} nash.ostanovit(); if let Some(mut t)=tunnel{let _=t.kill();let _=t.wait();}return net("Предыдущий движок ещё использует профиль");}
@@ -1417,25 +1416,41 @@ async fn diagnostika(app: tauri::AppHandle, s: State<'_, Sostoyanie>) -> Result<
             out.push_str(&format!("+{secs}s {m}\n"));
         }
     }
+    fn read_tail_lines(path: &std::path::Path, max_lines: usize) -> Vec<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(path) else {
+            return Vec::new();
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        const TAIL_WINDOW: u64 = 32 * 1024;
+        if len > TAIL_WINDOW {
+            let _ = f.seek(SeekFrom::End(-(TAIL_WINDOW as i64)));
+        }
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_err() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let mut lines: Vec<String> = text.lines().rev().take(max_lines).map(str::to_owned).collect();
+        lines.reverse();
+        lines
+    }
     out.push_str("\n--- zhurnal.log (живой журнал с диска, хвост) ---\n");
     {
         let f = brauzer::papka_profilej().parent().unwrap_or(std::path::Path::new(".")).join("zhurnal.log");
-        if let Ok(soderzhimoe) = std::fs::read_to_string(&f) {
-            let hvost: Vec<&str> = soderzhimoe.lines().rev().take(15).collect();
-            for stroka in hvost.iter().rev() {
-                out.push_str(&format!("  {stroka}\n"));
-            }
+        for stroka in read_tail_lines(&f, 15) {
+            out.push_str(&format!("  {stroka}\n"));
         }
     }
     out.push_str("\n--- cef.log (хвосты, процессы движка) ---\n");
     {
-        let v = s.vkladki.lock().unwrap();
-        for (id, _) in v.iter() {
-            let log = brauzer::papka_profilej().join(id).join("cef.log");
-            if let Ok(soderzhimoe) = std::fs::read_to_string(&log) {
-                let hvost: Vec<&str> = soderzhimoe.lines().rev().take(8).collect();
+        let ids: Vec<_> = s.vkladki.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            let log = brauzer::papka_profilej().join(&id).join("cef.log");
+            let hvost = read_tail_lines(&log, 8);
+            if !hvost.is_empty() {
                 out.push_str(&format!("[{id}] {}\n", log.display()));
-                for stroka in hvost.iter().rev() {
+                for stroka in hvost {
                     out.push_str(&format!("  {stroka}\n"));
                 }
             }
@@ -1445,24 +1460,11 @@ async fn diagnostika(app: tauri::AppHandle, s: State<'_, Sostoyanie>) -> Result<
     let ids: Vec<_> = s.vkladki.lock().unwrap().keys().cloned().collect();
     for id in ids {
         let log = brauzer::papka_profilej().join(&id).join("cef-engine.log");
-        if let Ok(text) = std::fs::read_to_string(log) {
+        let hvost = read_tail_lines(&log, 15);
+        if !hvost.is_empty() {
             out.push_str(&format!("[{id}]\n"));
-            for line in text.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev() {
+            for line in hvost {
                 out.push_str(&format!("  {line}\n"));
-            }
-        }
-    }
-    out.push_str("\n--- engine.log (старый Chromium, может быть от прошлой версии) ---\n");
-    {
-        let v = s.vkladki.lock().unwrap();
-        for (id, _) in v.iter() {
-            let log = brauzer::papka_profilej().join(id).join("engine.log");
-            if let Ok(soderzhimoe) = std::fs::read_to_string(&log) {
-                let hvost: Vec<&str> = soderzhimoe.lines().rev().take(5).collect();
-                out.push_str(&format!("[{id}]\n"));
-                for stroka in hvost.iter().rev() {
-                    out.push_str(&format!("  {stroka}\n"));
-                }
             }
         }
     }

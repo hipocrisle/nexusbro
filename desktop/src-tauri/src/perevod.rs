@@ -158,7 +158,15 @@ async fn perevesti(client:&reqwest::Client,text:&str)->Result<String,String>{
     if !chunk.is_empty(){chunks.push(chunk);}
     let mut out=String::new();
     for chunk in chunks {
-        let endpoint=if std::env::var_os("NEXUSBRO_TEST_DATA").is_some(){std::env::var("NEXUSBRO_TEST_TRANSLATE_URL").unwrap_or_else(|_|"https://translate.googleapis.com/translate_a/single".into())}else{"https://translate.googleapis.com/translate_a/single".into()};
+        let endpoint = if (cfg!(debug_assertions)
+            || std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true"))
+            && std::env::var_os("NEXUSBRO_TEST_DATA").is_some()
+        {
+            std::env::var("NEXUSBRO_TEST_TRANSLATE_URL")
+                .unwrap_or_else(|_| "https://translate.googleapis.com/translate_a/single".into())
+        } else {
+            "https://translate.googleapis.com/translate_a/single".into()
+        };
         let mut answer=None;let mut last="Нет ответа от сервиса перевода через выбранный выход".to_owned();
         for attempt in 0..2 {
             match client.get(&endpoint).query(&[("client","dict-chrome-ex"),("sl","auto"),("tl","ru"),("dt","t"),("q",chunk.as_str())]).send().await{

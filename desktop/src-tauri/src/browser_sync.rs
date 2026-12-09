@@ -811,7 +811,10 @@ pub async fn security_account(
     if action == "default_server" {
         // Explicit isolated test mode only; normal installations always use the
         // separate browser service, never a server inferred from another product.
-        if std::env::var_os("NEXUSBRO_TEST_DATA").is_some() {
+        if (cfg!(debug_assertions)
+            || std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true"))
+            && std::env::var_os("NEXUSBRO_TEST_DATA").is_some()
+        {
             if let Ok(candidate) = std::env::var("NEXUSBRO_TEST_SYNC_URL") {
                 let url = reqwest::Url::parse(&candidate).map_err(|_| "Неверный тестовый адрес")?;
                 if url.scheme() != "http"

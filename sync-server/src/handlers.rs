@@ -22,6 +22,27 @@ const SESSION_TTL_SECS: i64 = 30 * 24 * 60 * 60; // 30 days
 const RECOVERY_CODE_COUNT: usize = 10;
 const TOTP_ISSUER: &str = "NexusBro";
 
+async fn hash_auth_async(auth_hash: &str) -> ApiResult<String> {
+    let owned = auth_hash.to_owned();
+    tokio::task::spawn_blocking(move || crypto::hash_auth(&owned))
+        .await
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "hash task error"))?
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "hash error"))
+}
+
+async fn verify_auth_async(auth_hash: &str, stored: &str) -> bool {
+    let a = auth_hash.to_owned();
+    let s = stored.to_owned();
+    tokio::task::spawn_blocking(move || crypto::verify_auth(&a, &s))
+        .await
+        .unwrap_or(false)
+}
+
+async fn dummy_verify_async(auth_hash: &str) {
+    let a = auth_hash.to_owned();
+    let _ = tokio::task::spawn_blocking(move || crypto::dummy_verify(&a)).await;
+}
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -246,14 +267,10 @@ pub async fn register(
     }
 
     // Wrap the client auth_hash with a fresh random salt (server never stores it raw).
-    let server_hash = crypto::hash_auth(&req.auth_hash)
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "hash error"))?;
+    let server_hash = hash_auth_async(&req.auth_hash).await?;
     // Same for the recovery-key auth hash, if the client provided one.
     let recovery_hash = match req.recovery_auth_hash.as_deref().filter(|h| !h.is_empty()) {
-        Some(h) => Some(
-            crypto::hash_auth(h)
-                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "hash error"))?,
-        ),
+        Some(h) => Some(hash_auth_async(h).await?),
         None => None,
     };
     let user_id = crypto::new_uuid();
@@ -502,14 +519,14 @@ pub async fn login(
     let Some(user) = user else {
         // Burn the same Argon2 verify time as a real login so a missing account
         // isn't measurably faster (username enumeration). Same generic message.
-        crypto::dummy_verify(&req.auth_hash);
+        dummy_verify_async(&req.auth_hash).await;
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "invalid credentials",
         ));
     };
 
-    if !crypto::verify_auth(&req.auth_hash, &user.server_hash) {
+    if !verify_auth_async(&req.auth_hash, &user.server_hash).await {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "invalid credentials",
@@ -891,13 +908,13 @@ pub async fn recovery_login(
     let Some((user_id, account_salt, kdf_params, Some(recovery_hash), Some(recovery_wrapped))) =
         row
     else {
-        crypto::dummy_verify(&req.recovery_auth_hash);
+        dummy_verify_async(&req.recovery_auth_hash).await;
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "invalid recovery key",
         ));
     };
-    if !crypto::verify_auth(&req.recovery_auth_hash, &recovery_hash) {
+    if !verify_auth_async(&req.recovery_auth_hash, &recovery_hash).await {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "invalid recovery key",
@@ -979,13 +996,9 @@ pub async fn update_credentials(
     {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "missing fields"));
     }
-    let server_hash = crypto::hash_auth(&req.auth_hash)
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "hash error"))?;
+    let server_hash = hash_auth_async(&req.auth_hash).await?;
     let recovery_hash = match req.recovery_auth_hash.as_deref().filter(|h| !h.is_empty()) {
-        Some(h) => Some(
-            crypto::hash_auth(h)
-                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "hash error"))?,
-        ),
+        Some(h) => Some(hash_auth_async(h).await?),
         None => None,
     };
 

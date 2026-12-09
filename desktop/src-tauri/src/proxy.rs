@@ -178,17 +178,77 @@ mod route_shutdown_tests {
         let closed = tokio::time::timeout(std::time::Duration::from_secs(2), server.read(&mut byte)).await.unwrap();
         assert!(matches!(closed, Ok(0)) || closed.is_err());
     }
+
+    #[test]
+    fn plain_http_proxy_forces_connection_close_and_keeps_body() {
+        let raw = b"POST http://example.com/a HTTP/1.1\r\nHost: example.com\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\nContent-Length: 4\r\n\r\nbody";
+        let end = find_header_end(raw).expect("header terminator");
+        let rewritten = rewrite_plain_http_close(raw, end);
+        let text = String::from_utf8(rewritten).unwrap();
+        assert!(!text.to_ascii_lowercase().contains("keep-alive"));
+        assert!(text.contains("Connection: close\r\n\r\nbody"));
+    }
 }
 #[cfg(test)]
 fn reklama(host: &str) -> bool { pravilo_reklamy(host).is_some() }
 
-async fn obsluzhit(mut klient: TcpStream, n: Nastrojka, s: Arc<Schet>) -> anyhow::Result<()> {
-    let mut bufer = vec![0u8; 8192];
-    let prochli = klient.read(&mut bufer).await?;
-    if prochli == 0 {
-        return Ok(());
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
+}
+
+/// Strip keep-alive headers and force `Connection: close` on plain HTTP proxy
+/// requests so subsequent requests on the same socket cannot bypass adblock.
+fn rewrite_plain_http_close(raw: &[u8], header_end: usize) -> Vec<u8> {
+    let head = String::from_utf8_lossy(&raw[..header_end]);
+    let mut out = String::with_capacity(header_end + 24);
+    let mut lines = head.split("\r\n");
+    if let Some(first) = lines.next() {
+        out.push_str(first);
+        out.push_str("\r\n");
     }
-    let zagolovok = String::from_utf8_lossy(&bufer[..prochli]).to_string();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("connection:") || lower.starts_with("proxy-connection:") {
+            continue;
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("Connection: close\r\n\r\n");
+    let mut bytes = out.into_bytes();
+    bytes.extend_from_slice(&raw[header_end..]);
+    bytes
+}
+
+async fn obsluzhit(mut klient: TcpStream, n: Nastrojka, s: Arc<Schet>) -> anyhow::Result<()> {
+    let mut bufer = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let prochli = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            klient.read(&mut chunk),
+        )
+        .await??;
+        if prochli == 0 {
+            return Ok(());
+        }
+        bufer.extend_from_slice(&chunk[..prochli]);
+        if let Some(end) = find_header_end(&bufer) {
+            break end;
+        }
+        if bufer.len() >= MAX_HEADER_BYTES {
+            let _ = klient
+                .write_all(b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n")
+                .await;
+            return Ok(());
+        }
+    };
+    let zagolovok = String::from_utf8_lossy(&bufer[..header_end]).to_string();
     let pervaya = zagolovok.lines().next().unwrap_or("").to_string();
     let mut chasti = pervaya.split_whitespace();
     let metod = chasti.next().unwrap_or("");
@@ -234,9 +294,12 @@ async fn obsluzhit(mut klient: TcpStream, n: Nastrojka, s: Arc<Schet>) -> anyhow
 
     if metod.eq_ignore_ascii_case("CONNECT") {
         klient.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
+        if bufer.len() > header_end {
+            naruzhu.write_all(&bufer[header_end..]).await?;
+        }
     } else {
-        // обычный http — отдаём наружу то, что уже прочитали
-        naruzhu.write_all(&bufer[..prochli]).await?;
+        let rewritten = rewrite_plain_http_close(&bufer, header_end);
+        naruzhu.write_all(&rewritten).await?;
     }
     let _ = tokio::io::copy_bidirectional(&mut klient, &mut naruzhu).await;
     Ok(())

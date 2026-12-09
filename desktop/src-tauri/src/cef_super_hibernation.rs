@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
-const ANCHOR: u64 = u64::MAX;
+pub(super) const ANCHOR: u64 = u64::MAX;
 const DEADLINE: Duration = Duration::from_secs(25);
 thread_local! {static SHUTDOWN:std::cell::RefCell<Option<Token>>=Default::default();}
 pub fn take_shutdown() -> Option<Token> {
