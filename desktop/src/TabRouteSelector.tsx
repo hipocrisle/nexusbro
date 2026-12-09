@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {type CSSProperties,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {invoke} from '@tauri-apps/api/core';
 import {listenWindow} from './windowEvents';
@@ -26,7 +26,7 @@ export function TabRouteButton({tab,choices,onOpen}:{tab:TabRouteTarget|undefine
  const label=routeLabel(tab?.route,choices);
  const detail=state==='pending'?'Применяем путь. Подтверждённый: '+label:tab?.route_error?'Путь не применён. '+tab.route_error+' Подтверждённый: '+label:label;
  return <button type="button" className="tab-route-button" data-route-state={state} aria-label="Сеть вкладки" aria-busy={!!tab?.route_pending} title={'Сеть вкладки: '+detail} disabled={!known||!!tab?.memory_pending||!!tab?.route_pending} onClick={onOpen}>
-  <Icon name="globe" size={17}/><i aria-hidden="true"/>
+  <i aria-hidden="true"/><Icon name="globe" size={16}/><span className="tab-route-label">{label}</span>
  </button>;
 }
 
@@ -53,6 +53,7 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
  onApply:(route:SelectableTabRoute,expectedGeneration:number)=>Promise<void>;onClose:()=>void;onError:(message:string)=>void;
 }){
  const [ready,setReady]=useState(false),[draft,setDraft]=useState(routeKey(tab.route));
+ const [popoverStyle,setPopoverStyle]=useState<CSSProperties|undefined>(undefined);
  const [applying,setApplying]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [checking,setChecking]=useState(false),[exit,setExit]=useState<{ip:string;country?:string|null;ms:number;checked:number}|null>(null),[exitError,setExitError]=useState('');
  const probe=useRef(0);
@@ -89,6 +90,19 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
    }));
   };
  },[owner,tab.id]);
+ useLayoutEffect(()=>{
+  if(!ready)return;
+  const place=()=>{
+   const rect=document.querySelector('.tab-route-button')?.getBoundingClientRect();
+   const top=rect?Math.max(8,Math.min(Math.round(rect.bottom+6),window.innerHeight-200)):90;
+   const right=rect?Math.max(10,Math.round(window.innerWidth-rect.right)):12;
+   const maxHeight=Math.max(220,window.innerHeight-top-14);
+   setPopoverStyle({top,right,maxHeight});
+  };
+  place();
+  window.addEventListener('resize',place);
+  return()=>window.removeEventListener('resize',place);
+ },[ready]);
  useEffect(()=>{if(ready)cancel.current?.focus();},[ready]);
  const chosen=routeFromKey(draft);
  const choiceAvailable=!!chosen&&(chosen.kind!=='connection'||!!choices?.connections.some(value=>value.id===chosen.id));
@@ -101,8 +115,8 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
  }
  if(!ready)return null;
  const missing=draft.startsWith('connection:')&&!choices?.connections.some(value=>'connection:'+value.id===draft);
- return createPortal(<div className="zatemnenie" data-tab-route-root="true" onClick={()=>{if(!busy)onClose();}}>
-  <section className="dialog tab-route-dialog" ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Сеть вкладки" aria-describedby={draft!==routeKey(tab.route)?"tab-route-profile-warning":undefined} onClick={event=>event.stopPropagation()} onKeyDown={event=>{
+ return createPortal(<div className="zatemnenie tab-route-backdrop" data-tab-route-root="true" onClick={()=>{if(!busy)onClose();}}>
+  <section className="dialog tab-route-dialog" style={popoverStyle} ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Сеть вкладки" aria-describedby={draft!==routeKey(tab.route)?"tab-route-profile-warning":undefined} onClick={event=>event.stopPropagation()} onKeyDown={event=>{
    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(!busy)onClose();}
    if(event.key==='Tab'){
     const controls=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[tabindex="0"]'));

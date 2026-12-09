@@ -30,6 +30,20 @@ const superIcons = [
 ];
 function superIcon(value?:string){return superIcons.some(([name])=>name===value)?(value??""):"";}
 function superColor(value?:string){return superColors.some(c=>c.value===value)?value:undefined;}
+function superNetLabel(v: { proxy?: string; zapushchena: boolean }): string {
+  const raw = (v.proxy || "").trim();
+  let kind = "Прямое";
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (lower.startsWith("vless://")) kind = "VLESS";
+    else if (lower.startsWith("socks")) kind = "SOCKS5";
+    else if (/^https?:\/\/[^/]+\/.+/i.test(raw)) kind = "Подписка";
+    else if (lower.startsWith("http://") || lower.startsWith("https://")) kind = "HTTP";
+    else if (raw.startsWith("{")) kind = "Xray";
+    else kind = "Прокси";
+  }
+  return v.zapushchena ? kind : `${kind} · Спит`;
+}
 
 type Nastrojki = {
   id: string;
@@ -165,7 +179,7 @@ export default function App() {
   const [progress, setProgress] = useState<{ polucheno: number; vsego: number } | null>(null);
   async function runUpdate(force:boolean){
     if(force)setObnovlenie("Проверяю…");
-    try{await proverit_obnovlenie(force,!force,message=>{setObnovlenie(message);},(polucheno,vsego)=>setProgress({polucheno,vsego}));}
+    try{await proverit_obnovlenie(force,!force,message=>{setObnovlenie(message);},(polucheno,vsego)=>{setProgress({polucheno,vsego});setNastroykiOtkryty(open=>{if(open)void restoreModalContent().catch(()=>{});return false;});});}
     finally{setProgress(null);setObnovlenie(current=>current==="Проверяю…"?"":current);}
   }
 
@@ -438,11 +452,20 @@ export default function App() {
               }}
               data-super-hint={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "") + " · " + cloud.label(v.id,v.privatnaya) + (v.sohranena ? " · Есть в сохранённых" : "")}
             >
-              <span
-                className={"tochka" + (v.zapushchena ? "" : " spit")}
-                data-pryamo={v.proxy ? "net" : "da"}
-              />
-              <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span><span className="imya">{v.nazvanie}</span>{v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.7"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 9.5v1.5"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}<span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
+              <span className="super-avatar">
+                <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
+                <span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
+                <span
+                  className={"tochka" + (v.zapushchena ? "" : " spit")}
+                  data-pryamo={v.proxy ? "net" : "da"}
+                  aria-hidden="true"
+                />
+              </span>
+              <span className="super-meta">
+                <span className="imya">{v.nazvanie}</span>
+                <span className="super-subtitle">{superNetLabel(v)}</span>
+              </span>
+              {v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.7"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 9.5v1.5"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}
               <span className="krest" aria-label="Закрыть" onClick={(e) => zakrytVkladku(v.id, v.nazvanie, e)}>
                 ×
               </span>
@@ -472,11 +495,14 @@ export default function App() {
           onLostPointerCapture={() => { setTyanem(false); void sohranitNastrojki(nastrojkiRef.current).catch((e) => setOshibka(String(e))); void skrytiePriPeretaskivanii.current.catch(() => {}).then(() => invoke("pokazat_dvizhki", { vidno: true })).catch((e) => setOshibka(String(e))); }}
           onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }} />}
         <div className="niz">
-          <button className="plyus" aria-label="Новая супер-вкладка" title="Новая супер-вкладка" onClick={() => otkrytDialog()} disabled={zanyat}>
-            <Icon name="plus" />
+          <button type="button" className="plyus plyus-primary" aria-label="Новая супер-вкладка" title="Новая супер-вкладка" onClick={() => otkrytDialog()} disabled={zanyat}>
+            <Icon name="plus" size={16} />
+            <span className="plyus-label">Новая</span>
           </button>
           <button
+            type="button"
             className="plyus"
+            aria-label="Сохранённые супер-вкладки"
             title="Сохранённые супер-вкладки"
             disabled={zanyat}
             onClick={async () => {
@@ -488,31 +514,11 @@ export default function App() {
               }
             }}
           >
-            <Icon name="archive" />
+            <Icon name="archive" size={16} />
           </button>
-          <button
-            className="plyus"
-            title="Проверить обновления"
-            onClick={async () => {
-              await runUpdate(true);
-            }}
-          >
-            <Icon name="reload" />
-          </button>
-          <button
-            className="plyus"
-            title="Диагностика"
-            onClick={async () => {
-              const tekst = await invoke<string>("diagnostika");
-              await invoke("pokazat_dvizhki", { vidno: false });
-              setDiagnostika(tekst);
-            }}
-          >
-            <Icon name="code" />
-          </button>
-          <button className="plyus" title="Настройки NexusBro" onClick={async () => {
+          <button type="button" className="plyus" aria-label="Настройки NexusBro" title="Настройки NexusBro" onClick={async () => {
             await invoke("pokazat_dvizhki", { vidno: false }); setNastroykiOtkryty(true);
-          }}><Icon name="settings" /></button>
+          }}><Icon name="settings" size={16} /></button>
         </div>
         <Biblioteka superId={aktivnaya} superName={vkladki.find(v=>v.id===aktivnaya)?.nazvanie??aktivnaya??""}/>
         <div className="rail-footer"><div className="versiya-app" title={"NexusBro " + (versiya || "…")}><img src="/nexusbro.png" width="23" height="23" alt="NexusBro"/><span className="footer-brand">NexusBro <small>v{versiya || "…"}</small></span></div><button className="svernut-panel" aria-label={nastrojki.panel_svernuta?"Развернуть левую панель":"Свернуть левую панель"} onClick={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_svernuta:!nastrojkiRef.current.panel_svernuta}).catch(e=>setOshibka(String(e)));}}><Icon name={nastrojki.panel_svernuta?"panelExpand":"panelCollapse"} size={16}/></button></div>
@@ -521,10 +527,16 @@ export default function App() {
       <div className="kolonka">
         {/* Тонкая полоса сверху: имя активной супер-вкладки и счётчики.
             Здесь же позже появятся обычные вкладки активной супер-вкладки. */}
-        <ObychnyeVkladki panelZakladok={!!nastrojki.panel_zakladok} onToggleBookmarks={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_zakladok:!nastrojkiRef.current.panel_zakladok}).catch(e=>setOshibka(String(e)));}} poleKontenta={mesto} novayaStranica={nastrojki.novaya_stranica} poisk={nastrojki.poisk} id={aktivnaya} nazvanie={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""}>
+        <ObychnyeVkladki panelZakladok={!!nastrojki.panel_zakladok} masshtabStranic={nastrojki.masshtab_stranic} onToggleBookmarks={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_zakladok:!nastrojkiRef.current.panel_zakladok}).catch(e=>setOshibka(String(e)));}} poleKontenta={mesto} novayaStranica={nastrojki.novaya_stranica} poisk={nastrojki.poisk} id={aktivnaya} nazvanie={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""}>
           {obnovlenie && <span className="schet" title="Обновление">{obnovlenie}</span>}
-          {aktivnaya && <button type="button" className="schet protection-button" title={"Защита · Заблокировано: "+zarezano} aria-label="Защита супер-вкладки" onClick={() => void otkrytZashchitu()}><Icon name="shield" size={18} /></button>}
+          {aktivnaya && <button type="button" className="schet protection-button" title={"Защита · Заблокировано: "+zarezano} aria-label="Защита супер-вкладки" onClick={() => void otkrytZashchitu()}><Icon name="shield" size={17} /><span className="protection-count">{zarezano}</span></button>}
         </ObychnyeVkladki>
+        {oshibka && !dialog && (
+          <div className="oshibka app-error-banner" role="alert">
+            <span>{oshibka}</span>
+            <button type="button" aria-label="Скрыть ошибку" onClick={() => setOshibka("")}>×</button>
+          </div>
+        )}
         {progress && (
           <div className="polosa-progress">
             <div className="progress-liniya">
@@ -567,14 +579,19 @@ export default function App() {
               )}
             </div>
           )}
-          {oshibka && <div className="oshibka">{oshibka}</div>}
         </div>
       </div>
 
       {backupOpen&&<BackupDialog onClose={()=>{setBackupOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {tasksOpen&&<BrowserTasks onClose={()=>{setTasksOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {securityOpen&&<SecuritySettings onClose={()=>{setSecurityOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
-      {nastroykiOtkryty && <div hidden={securityOpen}><NastrojkiOkno value={nastrojki} onSave={sohranitNastrojki} onClose={() => {
+      {nastroykiOtkryty && <div hidden={securityOpen}><NastrojkiOkno value={nastrojki} onSave={sohranitNastrojki} updateStatus={obnovlenie} onCheckUpdate={() => runUpdate(true)} onOpenDiagnostics={async () => {
+        try {
+          const tekst = await invoke<string>("diagnostika");
+          await invoke("pokazat_dvizhki", { vidno: false });
+          setDiagnostika(tekst);
+        } catch (e) { setOshibka(String(e)); }
+      }} onClose={() => {
         setNastroykiOtkryty(false); void restoreModalContent().catch(e=>setOshibka(String(e)));
       }} /></div>}
       {dialog && (
@@ -628,7 +645,7 @@ export default function App() {
       )}
       {zashchita && <Blokirovki journal={zashchita} name={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""} onClose={() => { setZashchita(null); void invoke("pokazat_dvizhki", { vidno: true }); }} />}
       {diagnostika !== null && (
-        <div className="zatemnenie">
+        <div className="zatemnenie diagnostika-overlay">
           <div className="dialog diagnostika-okno" onClick={(e) => e.stopPropagation()}>
             <h2>Диагностика</h2>
             <pre>{diagnostika}</pre>
@@ -644,7 +661,7 @@ export default function App() {
                 className="glavnaya"
                 onClick={async () => {
                   setDiagnostika(null);
-                  await invoke("pokazat_dvizhki", { vidno: true });
+                  if (!nastroykiOtkryty) await invoke("pokazat_dvizhki", { vidno: true });
                 }}
               >
                 Закрыть

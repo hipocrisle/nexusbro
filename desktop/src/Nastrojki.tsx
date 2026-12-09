@@ -1,6 +1,6 @@
 import Vybor from "./Vybor";
 import UzlyPodpiski from "./UzlyPodpiski";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useSettingsAutosave } from "./useSettingsAutosave";
 import "./settingsWorkspace.css";
 import { getVersion } from "@tauri-apps/api/app";
@@ -18,9 +18,19 @@ export const poUmolchaniyu: NastrojkiApp = {
   panel_shirina: 180, panel_svernuta: false, panel_zakladok: false, novaya_stranica: "about:blank", poisk: "duckduckgo", avtoobnovleniya: true, apparatnoe_uskorenie: false,
 };
 export const shrifty: Record<string, string> = { system: 'system-ui, "Segoe UI", sans-serif', segoe: '"Segoe UI", system-ui, sans-serif', arial: 'Arial, sans-serif', verdana: 'Verdana, sans-serif', georgia: 'Georgia, serif', consolas: 'Consolas, "Liberation Mono", monospace' };
-const temy = [{ id: "temnaya", name: "Полночь", color: "#4f9df8" }, { id: "svetlaya", name: "Светлая", color: "#ecf0f7" }, { id: "grafit", name: "Графит", color: "#8593a8" }, { id: "nexus", name: "Nexus", color: "#53d6a0" }, { id: "okean", name: "Океан", color: "#50bfe8" }, { id: "sliva", name: "Слива", color: "#bc91ec" }, { id: "pesok", name: "Песок", color: "#e5c291" }, { id: "sistemnaya", name: "Как в системе", color: "linear-gradient(135deg,#263040 50%,#ecf0f7 50%)" }];
+type ThemePreview = { id: string; name: string; rail: string; bg: string; tab: string; accent: string; border: string; split?: boolean };
+const temy: ThemePreview[] = [
+  { id: "temnaya", name: "Полночь", rail: "#1a1b1e", bg: "#202124", tab: "#34363d", accent: "#87d9a0", border: "#3c3e45" },
+  { id: "svetlaya", name: "Светлая", rail: "#eef0f4", bg: "#f8f9fb", tab: "#ffffff", accent: "#237b52", border: "#c7cdd7" },
+  { id: "grafit", name: "Графит", rail: "#1d1f22", bg: "#25272a", tab: "#3b3e45", accent: "#bbcaf0", border: "#484c53" },
+  { id: "nexus", name: "Nexus", rail: "#191c1e", bg: "#202324", tab: "#343e3b", accent: "#7eddab", border: "#40494a" },
+  { id: "okean", name: "Океан", rail: "#192027", bg: "#20272e", tab: "#354653", accent: "#8ed4ef", border: "#435361" },
+  { id: "sliva", name: "Слива", rail: "#211d25", bg: "#29242e", tab: "#46394f", accent: "#d5b3f1", border: "#53475e" },
+  { id: "pesok", name: "Песок", rail: "#eee9df", bg: "#faf7f1", tab: "#fffdf9", accent: "#865c2e", border: "#c8beae" },
+  { id: "sistemnaya", name: "Как в системе", rail: "#1a1b1e", bg: "#f8f9fb", tab: "#34363d", accent: "#87d9a0", border: "#7a8594", split: true },
+];
 type Section = "vid" | "vkladki" | "set" | "privacy" | "about";
-export default function Nastrojki({ value, onSave, onClose }: { value: NastrojkiApp; onSave: (n: NastrojkiApp) => Promise<void>; onClose: () => void }) {
+export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updateStatus, onOpenDiagnostics }: { value: NastrojkiApp; onSave: (n: NastrojkiApp) => Promise<void>; onClose: () => void; onCheckUpdate?: () => void | Promise<void>; updateStatus?: string; onOpenDiagnostics?: () => void | Promise<void> }) {
   const { settings: n, field, flush, busy, error } = useSettingsAutosave(value, onSave);
   const [section, setSection] = useState<Section>("vid");
   const [version, setVersion] = useState("");
@@ -110,7 +120,14 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
         <small className="settings-version">NexusBro {version || "…"}</small>
       </nav><div className="settings-content">
         {section === "vid" && <><h3>Ваше рабочее пространство</h3><p className="muted">Тема, шрифт и плотность интерфейса.</p>
-          <div className="theme-grid">{temy.map((t) => <button type="button" key={t.id} className={"theme-option" + (n.tema === t.id ? " selected" : "")} aria-pressed={n.tema === t.id} onClick={() => field("tema", t.id)}><span className="theme-swatch" style={{ background: t.color }} /><span>{t.name}</span>{n.tema === t.id && <Icon name="check" size={14} />}</button>)}</div>
+          <div className="theme-grid">{temy.map((t) => <button type="button" key={t.id} className={"theme-option" + (n.tema === t.id ? " selected" : "")} aria-pressed={n.tema === t.id} onClick={() => field("tema", t.id)}>
+            <span className={"theme-swatch theme-mockup" + (t.split ? " theme-mockup-split" : "")} aria-hidden="true" style={{ "--m-rail": t.rail, "--m-bg": t.bg, "--m-tab": t.tab, "--m-accent": t.accent, "--m-border": t.border } as CSSProperties}>
+              <span className="tm-rail"><i className="tm-dot active" /><i className="tm-dot" /><i className="tm-cta" /></span>
+              <span className="tm-main"><span className="tm-top"><i className="tm-tab active" /><i className="tm-tab" /></span><span className="tm-canvas"><i className="tm-bar" /><i className="tm-accent" /></span></span>
+            </span>
+            <span>{t.name}</span>
+            {n.tema === t.id && <Icon name="check" size={14} />}
+          </button>)}</div>
           <label>Шрифт интерфейса<Vybor aria-label="Шрифт интерфейса" value={n.shrift} onChange={(e) => field("shrift", e.target.value)}>{Object.keys(shrifty).map((id) => <option key={id} value={id}>{({ system: "Системный", segoe: "Segoe UI", arial: "Arial", verdana: "Verdana", georgia: "Georgia", consolas: "Consolas" } as Record<string, string>)[id]}</option>)}</Vybor><small>Если шрифт не установлен, используется системная замена.</small></label>
           <div className="settings-pair"><label>Размер текста<Vybor aria-label="Размер текста" value={n.razmer_shrifta} onChange={(e) => field("razmer_shrifta", Number(e.target.value))}>{[12,13,14,15,16,18,20].map((v) => <option key={v} value={v}>{v} px</option>)}</Vybor></label>
           <label>Плотность<Vybor aria-label="Плотность интерфейса" value={n.plotnost} onChange={(e) => field("plotnost", e.target.value)}><option value="udobno">Удобная</option><option value="kompaktno">Компактная</option></Vybor></label></div>
@@ -123,7 +140,7 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
           <label className="galka"><input type="checkbox" checked={!!n.panel_zakladok} onChange={e=>field("panel_zakladok",e.target.checked)}/><span>Показывать панель закладок<small>Также переключается через Ctrl+Shift+B.</small></span></label>
           <label className="galka"><input type="checkbox" aria-label="Экономить память неактивных вкладок" checked={n.memory_saver} onChange={e=>field("memory_saver",e.target.checked)}/><span>Экономить память неактивных вкладок<small>Не выгружать вкладки с медиа, звонками, вводом и загрузками. Страница восстановится при открытии.</small></span></label>
           {n.memory_saver&&<label>Выгружать после бездействия<Vybor aria-label="Выгружать после бездействия" value={n.memory_saver_minutes} onChange={e=>field("memory_saver_minutes",Number(e.target.value))}>{[[15,"15 минут"],[30,"30 минут"],[60,"1 час"],[120,"2 часа"],[240,"4 часа"]].map(([minutes,label])=><option key={minutes} value={minutes}>{label}</option>)}</Vybor></label>}
-          <div className="shortcut-list"><span>Новая вкладка<kbd>Ctrl T</kbd></span><span>Закрыть вкладку<kbd>Ctrl W</kbd></span><span>Переключить вкладку<kbd>Ctrl Tab</kbd></span><span>Адресная строка<kbd>Ctrl L</kbd></span><span>Обновить страницу<kbd>F5</kbd></span><span>Обновить без кеша<kbd>Ctrl F5</kbd></span><span>Инструменты разработчика<kbd>F12</kbd></span><span>Исходный код<kbd>Ctrl U</kbd></span></div>
+          <div className="shortcut-list"><span>Новая вкладка<kbd>Ctrl T</kbd></span><span>Закрыть вкладку<kbd>Ctrl W</kbd></span><span>Переключить вкладку<kbd>Ctrl Tab / Ctrl 1–9</kbd></span><span>Адресная строка<kbd>Ctrl L</kbd></span><span>Назад / Вперёд<kbd>Alt ← / →</kbd></span><span>Поиск на странице<kbd>Ctrl F / F3</kbd></span><span>Поиск по вкладкам<kbd>Ctrl Shift A</kbd></span><span>Масштаб страницы<kbd>Ctrl + / − / 0</kbd></span><span>Обновить страницу<kbd>F5</kbd></span><span>Обновить без кеша<kbd>Ctrl F5</kbd></span><span>На весь экран<kbd>F11</kbd></span><span>Блокировка браузера<kbd>Ctrl Shift L</kbd></span><span>Инструменты разработчика<kbd>F12</kbd></span><span>Исходный код<kbd>Ctrl U</kbd></span></div>
         </>}
         {section === "set" && <><h3>Подключения для супер-вкладок</h3><p className="muted">Сохраните свои подписки и прокси. У каждой супер-вкладки можно выбрать отдельное подключение и узел.</p>
           <div className="connection-list">{n.vyhody.map((v) => <div className="connection-record" key={v.id}><div className="connection-item"><Icon name="network" /><div><strong>{v.nazvanie}</strong><small>{v.adres.startsWith("socks") ? "SOCKS5-прокси" : v.adres.startsWith("vless:") ? "VLESS-узел" : "Подписка / прокси"}</small></div><button type="button" className="icon-button" aria-label={"Удалить подключение «"+v.nazvanie+"»"} onClick={() => field("vyhody", n.vyhody.filter((x) => x.id !== v.id))}><Icon name="close" size={16} /></button></div><UzlyPodpiski key={v.adres} adres={v.adres} /></div>)}{n.vyhody.length === 0 && <p className="settings-tip">Пока сохранённых подключений нет.</p>}</div>
@@ -133,7 +150,7 @@ export default function Nastrojki({ value, onSave, onClose }: { value: Nastrojki
         {section === "privacy" && <><h3>Профили и защита</h3><div className="info-card"><Icon name="shield" size={24} /><div><strong>Своя среда для каждой супер-вкладки</strong><p>Входы на сайты и обычные вкладки разделены по профилям. Подключение к сети выбирается отдельно.</p></div></div><p>Блокировку рекламы включайте в настройках супер-вкладки. Кнопка «Защита» рядом с адресной строкой показывает заблокированные домены и сработавшие правила.</p><p className="settings-tip">Блокируются рекламные домены и адреса ресурсов, убираются рекламные элементы страницы. Прокси не расшифровывает HTTPS. Полное удаление видеорекламы на обычном YouTube не гарантируется.</p>
           <label className="galka"><input type="checkbox" checked={n.apparatnoe_uskorenie} onChange={(e) => field("apparatnoe_uskorenie", e.target.checked)} /><span>Аппаратное ускорение страниц<small>Применится после перезапуска супер-вкладки. При проблемах с изображением отключите.</small></span></label>
         </>}
-        {section === "about" && <><div className="about-brand"><img src="/nexusbro.png" width="48" height="48" alt=""/><h3>NexusBro</h3><span className="version-chip">Версия {version || "…"}</span></div><p className="muted">Супер-вкладки для отдельных профилей и подключений. Обычные вкладки — для повседневной работы.</p><label className="galka"><input type="checkbox" checked={n.avtoobnovleniya} onChange={(e) => field("avtoobnovleniya", e.target.checked)} /><span>Проверять обновления при запуске<small>Установка всегда требует подтверждения. Проверить вручную можно кнопкой обновления в левой панели.</small></span></label></>}
+        {section === "about" && <><div className="about-brand"><img src="/nexusbro.png" width="48" height="48" alt=""/><h3>NexusBro</h3><span className="version-chip">Версия {version || "…"}</span></div><p className="muted">Супер-вкладки для отдельных профилей и подключений. Обычные вкладки — для повседневной работы.</p><label className="galka"><input type="checkbox" checked={n.avtoobnovleniya} onChange={(e) => field("avtoobnovleniya", e.target.checked)} /><span>Проверять обновления при запуске<small>Установка всегда требует подтверждения. Проверить вручную можно кнопкой ниже.</small></span></label><div className="about-actions"><button type="button" title="Проверить обновления" onClick={() => void onCheckUpdate?.()}><Icon name="reload" size={15} /><span>Проверить обновления</span></button><button type="button" title="Диагностика" onClick={() => void onOpenDiagnostics?.()}><Icon name="code" size={15} /><span>Диагностика</span></button>{updateStatus && <span className="about-update-status" role="status">{updateStatus}</span>}</div></>}
       </div></div>
       <footer className="settings-footer settings-autosave-footer"><span role="status" aria-live="polite">{busy ? "Применяем изменения…" : error ? "Есть неприменённые изменения" : "Изменения применяются автоматически"}</span>{error && <div className="settings-save-error"><span role="alert">{error}</span><button type="button" disabled={busy} onClick={() => { void flush(); }}>Повторить</button></div>}</footer>
     </form>

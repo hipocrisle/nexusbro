@@ -12,15 +12,16 @@ export default function BrowserGuard({children}:{children:ReactNode}){
  const [status,setStatus]=useState<LockStatus|null>(null),[error,setError]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[hint,setHint]=useState('');
  const [mode,setMode]=useState<'unlock'|'reset'|'restore'>('unlock'),[newPassword,setNewPassword]=useState(''),[repeat,setRepeat]=useState(''),[confirmation,setConfirmation]=useState(''),[backups,setBackups]=useState<VaultBackup[]>([]),[backupId,setBackupId]=useState('');
  const alive=useRef(true),unlocking=useRef(false),recoveryQuery=useRef(0);
- const apply=useCallback((next:LockStatus)=>{if(!alive.current)return;setStatus(previous=>!previous||next.revision>=previous.revision?next:previous);},[]);
+ const apply=useCallback((next:LockStatus)=>{if(!alive.current)return;if(next.locked)window.dispatchEvent(new Event('nexusbro-vault-locked'));setStatus(previous=>!previous||next.revision>=previous.revision?next:previous);},[]);
  const refresh=useCallback(async()=>{const next=await invoke<LockStatus>('browser_lock_status');apply(next);},[apply]);
  useEffect(()=>{
   alive.current=true;
   const off=getCurrentWindow().listen<LockStatus>('browser-lock-changed',event=>apply(event.payload));
   const unavailable=getCurrentWindow().listen<string>('browser-lock-unavailable',event=>{if(alive.current){setHint(event.payload);window.dispatchEvent(new Event('nexusbro-security'));}});
   void Promise.all([off,unavailable]).then(()=>refresh()).catch(e=>{if(alive.current)setError(String(e));});
-  const timer=setInterval(()=>{void refresh().catch(()=>{});},2000);
-  return()=>{alive.current=false;clearInterval(timer);void off.then(stop=>stop());void unavailable.then(stop=>stop());};
+  const onVisible=()=>{if(document.visibilityState==='visible')void refresh().catch(()=>{});};
+  document.addEventListener('visibilitychange',onVisible);
+  return()=>{alive.current=false;document.removeEventListener('visibilitychange',onVisible);void off.then(stop=>stop());void unavailable.then(stop=>stop());};
  },[apply,refresh]);
  useEffect(()=>{recoveryQuery.current++;setPassword('');setNewPassword('');setRepeat('');setConfirmation('');setMode('unlock');setBackups([]);setBackupId('');if(status?.locked){setHint('');setError('');}},[status?.locked]);
  useEffect(()=>{

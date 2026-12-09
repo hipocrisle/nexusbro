@@ -54,7 +54,7 @@ try:
    field.fill('synthetic-master-fixture');page.get_by_role('button',name='Разблокировать браузер',exact=True).click()
    page.wait_for_function('window.__race.unlockPending')
    page.evaluate('window.__race.emit(false,11)')
-   expect(page.get_by_title('Проверить обновления',exact=True)).to_be_visible()
+   expect(page.get_by_title('Настройки NexusBro',exact=True)).to_be_visible()
    page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');page.wait_for_timeout(100)
    page.keyboard.down('Control');page.keyboard.down('Shift');page.keyboard.down('L');page.keyboard.down('L')
    page.keyboard.up('L');page.keyboard.up('Shift');page.keyboard.up('Control')

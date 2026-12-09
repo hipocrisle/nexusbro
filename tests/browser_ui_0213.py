@@ -33,8 +33,8 @@ try:
   assert page.locator('.library-shortcuts').count()==0
   network=page.get_by_role('button',name='Сеть вкладки',exact=True);expect(network).to_have_class('tab-route-button')
   buttons=[network,page.get_by_role('button',name='Защита супер-вкладки',exact=True),page.get_by_role('button',name='Меню NexusBro',exact=True)]
-  boxes=[b.bounding_box() for b in buttons];assert all(b['width']==32 and b['height']==32 for b in boxes),boxes;assert boxes[0]['x']<boxes[1]['x']<boxes[2]['x'],boxes
-  assert network.inner_text()==''
+  boxes=[b.bounding_box() for b in buttons];assert all(b['width']>=32 and b['height']==32 for b in boxes),boxes;assert boxes[0]['x']<boxes[1]['x']<boxes[2]['x'],boxes
+  expect(page.locator('.protection-button .protection-count')).to_have_text('0')
   assert page.locator('.network-button').count()==0
 
   page.evaluate("""()=>window.__callbacks[window.__events['obychnye-izmenilis']]({payload:{id:'layout',sessiya:{aktivnaya:1,vkladki:[{id:1,adres:'https://example.test/word/next',zagolovok:'Fixture',privatnaya:true}]}}})""")

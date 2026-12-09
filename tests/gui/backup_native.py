@@ -63,7 +63,7 @@ def run(args):
         device.data.joinpath('nastrojki.json').write_text(json.dumps(config))
         phase='start-and-seed'
         client=device.start()
-        js_wait(client,'!!document.querySelector("button[title=\\"Проверить обновления\\"]")','Shipped App did not mount',30)
+        js_wait(client,'!!document.querySelector("button[title=\\"Настройки NexusBro\\"]")','Shipped App did not mount',30)
         call(client,'security_vault',action='create',password=master)
         call(client,'security_passwords',action='save',data={'super_id':'backup-source','origin':'https://login.fixture.invalid','username':login,'password':password,'title':'Native backup credential'})
         call(client,'zakladki_sohranit',adres='https://bookmark.fixture.invalid/path?auth='+query+'#'+query,nazvanie='Native backup bookmark',papka='Native backup folder')

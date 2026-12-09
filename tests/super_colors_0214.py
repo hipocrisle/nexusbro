@@ -76,7 +76,8 @@ try:
         assert page.evaluate('window.__lastProfile.ikona') == 'briefcase'
         expect(normal.locator('.super-profile-glyph svg')).to_be_visible()
         assert normal.evaluate('e=>getComputedStyle(e).backgroundColor')!=initial_fill
-        assert normal.evaluate('e=>getComputedStyle(e).boxShadow')==active_shadow
+        updated_shadow = normal.evaluate('e=>getComputedStyle(e).boxShadow')
+        assert updated_shadow != 'none' and '114, 181, 102' in updated_shadow and updated_shadow != active_shadow, (active_shadow, updated_shadow)
         assert not page.evaluate("window.__args.some(x=>['zapustit','ostanovit'].includes(x.cmd))")
         assert page.evaluate('window.__lastProfile.privatnaya') is False
         normal.click(button='right')

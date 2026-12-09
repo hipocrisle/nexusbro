@@ -55,7 +55,7 @@ try:
   page.get_by_label('Новый мастер-пароль',exact=True).fill('new-synthetic-master-26')
   page.get_by_label('Повторите новый мастер-пароль',exact=True).fill('new-synthetic-master-26')
   page.get_by_label('Подтверждение сброса',exact=True).fill('СБРОСИТЬ');submit.click()
-  expect(page.get_by_title('Проверить обновления',exact=True)).to_be_visible();assert page.evaluate('window.__recovery.resets===1')
+  expect(page.get_by_title('Настройки NexusBro',exact=True)).to_be_visible();assert page.evaluate('window.__recovery.resets===1')
   page.keyboard.press('Control+Shift+L');expect(locked).to_be_visible()
   page.get_by_role('button',name='Восстановить из копии',exact=True).click()
   restore=page.get_by_role('button',name='Восстановить хранилище',exact=True)
@@ -64,7 +64,7 @@ try:
   expect(page.get_by_role('alert')).to_contain_text('Неверный мастер-пароль')
   expect(old).to_be_visible();expect(old).to_have_value('');assert page.evaluate('window.__browserLock.locked')
   old.fill('old-synthetic-master-26');restore.click()
-  expect(page.get_by_title('Проверить обновления',exact=True)).to_be_visible()
+  expect(page.get_by_title('Настройки NexusBro',exact=True)).to_be_visible()
   assert page.evaluate('window.__recovery.restores===2')
   assert not errors,errors
   browser.close()

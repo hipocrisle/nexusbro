@@ -70,7 +70,7 @@ try:
         page.on('request',lambda r:external.append(r.url) if r.url.startswith(('http://','https://')) and not r.url.startswith(f'http://127.0.0.1:{server.server_port}/') else None)
         page.add_init_script(mock)
         page.goto(f'http://127.0.0.1:{server.server_port}/')
-        expect(page.get_by_role('button',name='Проверить обновления',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='Настройки NexusBro',exact=True)).to_be_visible()
         def open_dialog():
             page.evaluate('window.dispatchEvent(new Event("nexusbro-backup"))')
             dialog=page.get_by_role('dialog',name='Резервные копии NexusBro',exact=True)

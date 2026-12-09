@@ -1,6 +1,6 @@
-.vkladka.super-colored,.vkladka.super-colored.aktivna { background:color-mix(in srgb,var(--super-color) 32%,var(--fon2)); color:var(--tekst); }
-.vkladka.super-colored:hover { background:color-mix(in srgb,var(--super-color) 42%,var(--fon2)); }
-.vkladka.super-colored.aktivna { border-color:var(--kraj); box-shadow:inset 3px 0 0 var(--akcent); }
+.vkladka.super-colored,.vkladka.super-colored.aktivna { background:color-mix(in srgb,var(--super-color) 28%,var(--fon2)); color:var(--tekst); }
+.vkladka.super-colored:hover { background:color-mix(in srgb,var(--super-color) 36%,var(--fon2)); }
+.vkladka.super-colored.aktivna { border-color:color-mix(in srgb,var(--super-color) 48%,transparent); box-shadow:inset 3px 0 0 var(--super-color); }
 .vkladka.super-colored .kratkoe-imya { color:var(--tekst); }
 .vkladka.super-private { position:relative; }
 .super-private-badge { display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; width:20px; height:20px; border-radius:6px; color:var(--tekst); background:var(--fon); border:1px solid var(--kraj); }

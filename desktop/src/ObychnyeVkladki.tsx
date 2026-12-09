@@ -15,15 +15,31 @@ import {TabRouteButton,TabRouteDialog,useTabRouteChoices} from "./TabRouteSelect
 import {routeLabel,routeStateKnown,type SelectableTabRoute,type TabRouteState} from "./tabRouteTypes";
 import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {listenWindow as listen} from "./windowEvents";
 import Icon from "./Icons";
 import { createPortal } from "react-dom";
 
-type Vkladka = TabRouteState & { browser_id?:number; memory_pending?: boolean; id: number; adres: string; zagolovok: string; zakreplena: boolean; zagruzka: boolean; nazad: boolean; vpered: boolean; otlozhena?: boolean; ikonka?: string | null; privatnaya?: boolean };
-type Sessiya = { vkladki: Vkladka[]; aktivnaya: number; zakrytye?: Vkladka[] };
-type Komanda = { deystvie: string;enabled?:boolean; id?: number; adres?: string; zakreplena?: boolean; sprava?: boolean; pered?: number | null; procent?: number; text?: string; vpered?: boolean; dalshe?: boolean };
+const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+const OVERLAY_GUARD = ".zatemnenie,.protection-workspace-backdrop,.site-info-overlay,[role='dialog'],[role='alertdialog']";
+function parseOmniboxUrl(raw: string): { prefix: string; host: string; rest: string } | null {
+  if (!raw || raw === "about:blank") return null;
+  try {
+    const u = new URL(raw);
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) return null;
+    const port = u.port ? `:${u.port}` : "";
+    const path = u.pathname === "/" && !u.search && !u.hash ? "" : u.pathname;
+    return { prefix: `${u.protocol}//`, host: u.hostname, rest: `${port}${path}${u.search}${u.hash}` };
+  } catch {
+    return null;
+  }
+}
 
-export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica, poisk, poleKontenta,panelZakladok=false,onToggleBookmarks=()=>{} }: {panelZakladok?:boolean;onToggleBookmarks?:()=>void; id: string | null; nazvanie: string; children: ReactNode; novayaStranica: string; poisk: string; poleKontenta: React.RefObject<HTMLDivElement> }) {
+type Vkladka = TabRouteState & { browser_id?:number; memory_pending?: boolean; memory_keep?: boolean; id: number; adres: string; zagolovok: string; zakreplena: boolean; zagruzka: boolean; nazad: boolean; vpered: boolean; otlozhena?: boolean; ikonka?: string | null; privatnaya?: boolean };
+type Sessiya = { vkladki: Vkladka[]; aktivnaya: number; zakrytye?: Vkladka[] };
+type Komanda = { deystvie: string;enabled?:boolean; keep?:boolean; id?: number; adres?: string; zakreplena?: boolean; sprava?: boolean; pered?: number | null; procent?: number; text?: string; vpered?: boolean; dalshe?: boolean };
+
+export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica, poisk, poleKontenta, panelZakladok=false, masshtabStranic=100, onToggleBookmarks=()=>{} }: {panelZakladok?:boolean; masshtabStranic?:number; onToggleBookmarks?:()=>void; id: string | null; nazvanie: string; children: ReactNode; novayaStranica: string; poisk: string; poleKontenta: React.RefObject<HTMLDivElement> }) {
   const [receivedSession,setReceivedSession]=useState<{owner:string|null;data:Sessiya}|null>(null);
   const sessiya=receivedSession?.owner===id?receivedSession.data:null;
   const routeSessionRevision=useRef(0);
@@ -159,10 +175,38 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     return()=>{void off.then(f=>f());};
   },[id,aktivnaya?.id,aktivnaya?.adres]);
   useEffect(()=>{setPasswordOffer(null);const off=listen<{super_id:string;data:{tip:string;id:number;draft_id:string;origin:string;username:string}}>('stranica-ui',e=>{if(e.payload.super_id===id&&e.payload.data.id===aktivnaya?.id&&e.payload.data.tip==='password-offer')setPasswordOffer(e.payload.data);});return()=>{void off.then(f=>f());};},[id,aktivnaya?.id]);
-  const [bookmarked,setBookmarked]=useState(false);
+  const [bookmarkUrls,setBookmarkUrls]=useState<Set<string>>(()=>new Set());
   const [bookmarkMessage,setBookmarkMessage]=useState("");
-  useEffect(()=>{let live=true;const refresh=()=>invoke<{adres:string}[]>("biblioteka_spisok",{razdel:"zakladki"}).then(rows=>{if(live)setBookmarked(rows.some(x=>x.adres===aktivnaya?.adres));}).catch(()=>{});void refresh();const off=listen("zakladki-izmenilis",refresh);return()=>{live=false;void off.then(f=>f());};},[aktivnaya?.adres]);
-  async function toggleBookmark(){if(!aktivnaya)return;try{const added=await invoke<boolean>("zakladki_pereklyuchit",{adres:aktivnaya.adres,nazvanie:aktivnaya.zagolovok});setBookmarked(added);setBookmarkMessage(added?"Закладка добавлена":"Закладка удалена");}catch(e){setOshibka(String(e));}}
+  const [zoomPercent,setZoomPercent]=useState(masshtabStranic||100);
+  useEffect(()=>{setZoomPercent(masshtabStranic||100);},[masshtabStranic,id]);
+  useEffect(()=>{
+    let live=true;
+    const refresh=()=>invoke<{adres:string}[]>("biblioteka_spisok",{razdel:"zakladki"}).then(rows=>{
+      if(live)setBookmarkUrls(new Set(Array.isArray(rows)?rows.map(x=>x.adres):[]));
+    }).catch(()=>{});
+    void refresh();
+    const off=listen("zakladki-izmenilis",refresh);
+    return()=>{live=false;void off.then(f=>f());};
+  },[]);
+  const bookmarked=!!aktivnaya?.adres&&bookmarkUrls.has(aktivnaya.adres);
+  async function toggleBookmark(){
+    if(!aktivnaya)return;
+    const targetUrl=aktivnaya.adres;
+    try{
+      const added=await invoke<boolean>("zakladki_pereklyuchit",{adres:targetUrl,nazvanie:aktivnaya.zagolovok});
+      setBookmarkUrls(prev=>{const next=new Set(prev);if(added)next.add(targetUrl);else next.delete(targetUrl);return next;});
+      setBookmarkMessage(added?"Закладка добавлена":"Закладка удалена");
+    }catch(e){setOshibka(String(e));}
+  }
+  function applyZoom(next:number){
+    setZoomPercent(next);
+    void poslat({deystvie:"masshtab",procent:next});
+  }
+  function stepZoom(delta:-1|0|1){
+    if(delta===0){applyZoom(100);return;}
+    const idx=ZOOM_STEPS.reduce((best,val,i)=>Math.abs(val-zoomPercent)<Math.abs(ZOOM_STEPS[best]-zoomPercent)?i:best,5);
+    applyZoom(ZOOM_STEPS[Math.max(0,Math.min(ZOOM_STEPS.length-1,idx+delta))]);
+  }
   useEffect(() => { if (!pravka) setAdres(aktivnaya?.adres ?? ""); }, [aktivnaya?.adres, aktivnaya?.id, pravka]);
   useEffect(()=>{setNetworkFailure(null);},[aktivnaya?.adres,aktivnaya?.id,aktivnaya?.route_generation]);
   useEffect(()=>{if(aktivnaya?.zagruzka)setNetworkFailure(null);},[aktivnaya?.zagruzka]);
@@ -213,6 +257,8 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       ...(youtubeCandidate(v)?[{text:"Открыть в лёгком режиме YouTube",enabled:!youtubeBusy,action:action({deystvie:"youtube_light",id:v.id})}]:[]),
       {text:"Сеть вкладки…",enabled:routeStateKnown(v)&&!v.memory_pending&&!v.route_pending,action:()=>openTabRoute(v)},
       {text:v.zakreplena?"Открепить":"Закрепить",action:action({deystvie:"zakrepit",id:v.id,zakreplena:!v.zakreplena})},
+      ...(v.id!==sessiya?.aktivnaya&&!v.otlozhena&&!v.memory_pending?[{text:"Усыпить вкладку",action:action({deystvie:"usypit",id:v.id})}]:[]),
+      {text:v.memory_keep?"Разрешить выгрузку из памяти":"Не выгружать из памяти",action:action({deystvie:"memory_keep",id:v.id,keep:!v.memory_keep})},
       {text:"Исходный код страницы",action:action({deystvie:"iskhodnik",id:v.id})},
       {text:"Инструменты разработчика",action:action({deystvie:"instrumenty",id:v.id})},null,
       {text:"Закрыть вкладку",action:action({deystvie:"zakryt",id:v.id})},
@@ -235,14 +281,48 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     const focusAddress = () => { void invoke("fokus_obolochke").then(() => { pole.current?.focus(); pole.current?.select(); }); };
     const unlisten = listen<string>("adres-vvesti", (e) => { if (e.payload === id) focusAddress(); });
     const key = (e: KeyboardEvent) => {
-      if(e.altKey)return;
-      if((e.ctrlKey||e.metaKey)&&e.shiftKey&&shortcutKey(e)==="b"){e.preventDefault();onToggleBookmarks();return;}
       const k = shortcutKey(e);
       const ctrl = e.ctrlKey || e.metaKey;
+      if (e.altKey && !ctrl && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        if (document.querySelector(OVERLAY_GUARD) || !id || !aktivnaya) return;
+        e.preventDefault();
+        void poslat({ deystvie: e.key === "ArrowLeft" ? "nazad" : "vpered", id: aktivnaya.id });
+        return;
+      }
+      if(e.altKey)return;
+      if(ctrl&&e.shiftKey&&k==="b"){e.preventDefault();onToggleBookmarks();return;}
+      if(e.key==="F11"&&!ctrl&&!e.shiftKey){
+        e.preventDefault();
+        if(document.querySelector(OVERLAY_GUARD))return;
+        try{const w=getCurrentWindow();void w.isFullscreen().then(fs=>w.setFullscreen(!fs)).catch(()=>{});}catch{}
+        return;
+      }
+      if((e.key==="F3"&&!ctrl)||(ctrl&&k==="g")){
+        e.preventDefault();
+        if(document.querySelector(OVERLAY_GUARD))return;
+        if(findOpen&&findText)runFind(!e.shiftKey,true); else openFind();
+        return;
+      }
+      if(ctrl&&!e.shiftKey&&["=","+","-","_","0"].includes(e.key)){
+        if(document.querySelector(OVERLAY_GUARD)||!id||!aktivnaya)return;
+        e.preventDefault();
+        if(e.key==="0")stepZoom(0);
+        else if(e.key==="-"||e.key==="_")stepZoom(-1);
+        else stepZoom(1);
+        return;
+      }
+      if(ctrl&&!e.shiftKey&&/^[1-9]$/.test(e.key)&&sessiya?.vkladki.length){
+        if(document.querySelector(OVERLAY_GUARD))return;
+        e.preventDefault();
+        const n=Number(e.key);
+        const target=n===9?sessiya.vkladki[sessiya.vkladki.length-1]:sessiya.vkladki[n-1];
+        if(target)void poslat({deystvie:"vybrat",id:target.id});
+        return;
+      }
       // F5 и Ctrl+F5 обязаны работать как в любом браузере, а не только ⟳.
       if (k !== "f12" && k !== "f5" && !(ctrl && ["t", "w", "l", "u", "r", "tab", "i", "f", "d", "n", "s"].includes(k))) return;
       e.preventDefault();
-      if (document.querySelector(".zatemnenie")) return;
+      if (document.querySelector(OVERLAY_GUARD)) return;
       if (ctrl && k === "n") {void invoke("novoe_okno",{id,privatnaya:e.shiftKey}).catch(e=>setOshibka(String(e)));return;}
       if (ctrl && k === "d") {void toggleBookmark();return;}
       if (ctrl && k === "f") { openFind(); return; }
@@ -263,7 +343,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     };
     document.addEventListener("keydown", key, true);
     return () => { document.removeEventListener("keydown", key, true); void unlisten.then((f) => f()); };
-  }, [id, aktivnaya?.id, skolko, aktivnaya?.adres, novayaStranica,onToggleBookmarks]);
+  }, [id, aktivnaya?.id, skolko, aktivnaya?.adres, novayaStranica, onToggleBookmarks, findOpen, findText, zoomPercent]);
   function openFind() {
     setFindOpen(true);
     void invoke("fokus_obolochke").then(() => requestAnimationFrame(() => {findInput.current?.focus();findInput.current?.select();}));
@@ -360,25 +440,43 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       <button type="button" title="Назад" disabled={!aktivnaya?.nazad||!!aktivnaya.memory_pending} onClick={() => void poslat({ deystvie: "nazad", id: aktivnaya?.id })}><Icon name="back" size={17} /></button>
       <button type="button" title="Вперёд" disabled={!aktivnaya?.vpered||!!aktivnaya.memory_pending} onClick={() => void poslat({ deystvie: "vpered", id: aktivnaya?.id })}><Icon name="forward" size={17} /></button>
       <button type="button" title="Обновить страницу" disabled={!aktivnaya||aktivnaya.memory_pending} onClick={() => void poslat({ deystvie: "obnovit", id: aktivnaya?.id })}><Icon name="reload" size={17} /></button>
-      <SiteInfoButton owner={id} tab={aktivnaya} onError={setOshibka}/>
-      <input ref={pole} aria-label="Адрес страницы" placeholder="Введите адрес" disabled={!aktivnaya||aktivnaya.memory_pending} role="combobox" aria-autocomplete="both" aria-controls="address-history" aria-expanded={pravka&&suggestions.length>0} aria-activedescendant={suggestionIndex>=0?`address-option-${suggestionIndex}`:undefined} autoComplete="off" spellCheck={false}
-        value={adres}
-        onPointerDown={e=>{addressPointer.current=addressDown(e.currentTarget,e.button,e.clientX,e.clientY);}}
-        onFocus={()=>setPravka(true)}
-        onKeyDown={e=>{
-          if(e.ctrlKey||e.altKey||e.metaKey)return;
-          if((e.key==='ArrowDown'||e.key==='ArrowUp')&&suggestions.length){
-            e.preventDefault();
-            setSuggestionIndex(previous=>e.key==='ArrowDown'?(previous+1)%suggestions.length:(previous<=0?suggestions.length-1:previous-1));
-          }else if(e.key==='Escape'){e.preventDefault();setSuggestions([]);setSuggestionIndex(-1);setPravka(false);}
-        }}
-        onMouseUp={e=>{if(addressUp(e.currentTarget,addressPointer.current,e.clientX,e.clientY,e.detail))e.preventDefault();addressPointer.current=null;}}
-        onPointerCancel={()=>{addressPointer.current=null;}}
-        onContextMenu={e=>e.stopPropagation()}
-        onBlur={()=>{addressPointer.current=null;if(!addressMenuOpen.current)setPravka(false);}}
-        onChange={e=>{setPravka(true);setSuggestionIndex(-1);completedValue.current=null;completionAllowed.current=(e.nativeEvent as InputEvent).inputType==='insertText';setAdres(e.target.value);}} />
-
-      <button type="button" title={(bookmarked?"Удалить закладку":"Добавить в закладки")+" · Ctrl+D"} aria-label={bookmarked?"Удалить закладку":"Добавить в закладки"} aria-pressed={bookmarked} className={bookmarked?"bookmark-star selected":"bookmark-star"} disabled={!aktivnaya} onClick={()=>{void toggleBookmark();}}>{bookmarked?"★":"☆"}</button>
+      {(() => {
+        const formatted = !pravka ? parseOmniboxUrl(adres) : null;
+        return (
+          <div className={"omnibox-shell" + (pravka ? " focused" : "")}>
+            <SiteInfoButton owner={id} tab={aktivnaya} onError={setOshibka}/>
+            <div className="omnibox-input-wrap">
+              <input ref={pole} className={formatted ? "omnibox-input-masked" : undefined} aria-label="Адрес страницы" placeholder="Введите адрес" disabled={!aktivnaya||aktivnaya.memory_pending} role="combobox" aria-autocomplete="both" aria-controls="address-history" aria-expanded={pravka&&suggestions.length>0} aria-activedescendant={suggestionIndex>=0?`address-option-${suggestionIndex}`:undefined} autoComplete="off" spellCheck={false}
+                value={adres}
+                onPointerDown={e=>{addressPointer.current=addressDown(e.currentTarget,e.button,e.clientX,e.clientY);}}
+                onFocus={()=>setPravka(true)}
+                onKeyDown={e=>{
+                  if(e.ctrlKey||e.altKey||e.metaKey)return;
+                  if((e.key==='ArrowDown'||e.key==='ArrowUp')&&suggestions.length){
+                    e.preventDefault();
+                    setSuggestionIndex(previous=>e.key==='ArrowDown'?(previous+1)%suggestions.length:(previous<=0?suggestions.length-1:previous-1));
+                  }else if(e.key==='Escape'){e.preventDefault();setSuggestions([]);setSuggestionIndex(-1);setPravka(false);}
+                }}
+                onMouseUp={e=>{if(addressUp(e.currentTarget,addressPointer.current,e.clientX,e.clientY,e.detail))e.preventDefault();addressPointer.current=null;}}
+                onPointerCancel={()=>{addressPointer.current=null;}}
+                onContextMenu={e=>e.stopPropagation()}
+                onBlur={()=>{addressPointer.current=null;if(!addressMenuOpen.current)setPravka(false);}}
+                onChange={e=>{setPravka(true);setSuggestionIndex(-1);completedValue.current=null;completionAllowed.current=(e.nativeEvent as InputEvent).inputType==='insertText';setAdres(e.target.value);}} />
+              {formatted && (
+                <div className="omnibox-formatted" aria-hidden="true">
+                  <span className="omnibox-muted omnibox-scheme">{formatted.prefix}</span>
+                  <span className="omnibox-host">{formatted.host}</span>
+                  {formatted.rest && <span className="omnibox-muted omnibox-path">{formatted.rest}</span>}
+                </div>
+              )}
+            </div>
+            {zoomPercent !== 100 && (
+              <button type="button" className="zoom-pill" title="Сбросить масштаб · Ctrl+0" aria-label={`Масштаб ${zoomPercent}%. Сбросить`} onClick={() => stepZoom(0)}>{zoomPercent}%</button>
+            )}
+            <button type="button" title={(bookmarked?"Удалить закладку":"Добавить в закладки")+" · Ctrl+D"} aria-label={bookmarked?"Удалить закладку":"Добавить в закладки"} aria-pressed={bookmarked} className={bookmarked?"bookmark-star selected":"bookmark-star"} disabled={!aktivnaya} onClick={()=>{void toggleBookmark();}}>{bookmarked?"★":"☆"}</button>
+          </div>
+        );
+      })()}
       <DownloadStatusButton superId={id}/><TabRouteButton tab={aktivnaya} choices={routeOptions.choices} onOpen={()=>{if(aktivnaya)openTabRoute(aktivnaya);}}/>{children}<BrowserMenu label="Меню NexusBro" items={[
        ...(youtubeCandidate(aktivnaya)?[{label:"Открыть в лёгком режиме YouTube",disabled:youtubeBusy,action:()=>poslat({deystvie:"youtube_light",id:aktivnaya!.id})},null]:[]),
        {label:`Удалить данные супер-вкладки «${nazvanie}»…`,shortcut:"Ctrl+Shift+Delete",keepsHidden:true,action:()=>{window.dispatchEvent(new CustomEvent("nexusbro-clear-data"));}},null,

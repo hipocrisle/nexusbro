@@ -113,6 +113,10 @@ def verify_updater(client, device, visible_cef, checks):
         xid=subprocess.check_output(['xdotool','search','--onlyvisible','--name','^'+re.escape(title)+'$'],env=env,text=True).splitlines()[0]
         client.command('fokus_obolochke')
         subprocess.run(['xdotool','windowfocus','--sync',xid],env=env,check=True,timeout=5)
+        client.click('button[title="Настройки NexusBro"]')
+        client.wait('!!document.querySelector("button[title=\\"Обновления и версия\\"]")', timeout=10)
+        client.click('button[title="Обновления и версия"]')
+        client.wait('!!document.querySelector("button[title=\\"Проверить обновления\\"]")', timeout=10)
         client.click('button[title="Проверить обновления"]')
         client.wait('window.__updaterNative.received>window.__updaterNative.total*.25&&!window.__updaterNative.install&&!!document.querySelector(".polosa-progress")', timeout=10)
         client.js('window.__updaterPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.__updaterPainted=true));true')
