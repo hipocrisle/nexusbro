@@ -310,10 +310,10 @@ mod proverki {
 
     #[test]
     fn reklamnye_puti_rezhem_dokumenty_ne_trogaem() {
-        // Трекер-картинка у узла-сети Яндекса: домен-сеть + рекламный путь.
+        // Трекер-картинка у узла-сети Яндекса: домен + рекламный путь.
         assert_eq!(
             zarezannyj_resurs("https://yabs.yandex.ru/promo/p.gif", false),
-            Some("домен-сеть")
+            Some("домен")
         );
         // ⛔ Главная опасность — зарезать сам поиск. `yandex.ru` не должен
         // попасть ни под «домен» (он есть в SPISOK), ни под «домен-сеть»
