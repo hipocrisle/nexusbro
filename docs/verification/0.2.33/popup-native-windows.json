@@ -1,0 +1,1108 @@
+{
+  "schema": 1,
+  "completed": true,
+  "stage": "privacy-normal-owned-exit",
+  "checks": [
+    {
+      "scenario": "blank",
+      "lane": "Direct",
+      "private": false,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "scenario": "reuse",
+      "lane": "Direct",
+      "private": false,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "scenario": "post",
+      "lane": "Direct",
+      "private": false,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "scenario": "payment",
+      "lane": "Direct",
+      "private": false,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "scenario": "cross",
+      "lane": "Direct",
+      "private": false,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "scenario": "blank",
+      "lane": "Socks",
+      "private": false,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "scenario": "blank",
+      "lane": "Socks",
+      "private": true,
+      "native_surface": "adopted_native_tab",
+      "distinct_browser": true,
+      "first_script_and_opener": true,
+      "new_os_windows": 0,
+      "ordinary_tab_count_restored": true,
+      "closed_by_original_script": true
+    },
+    {
+      "unavailable_proxy_no_direct_fallback": true,
+      "observation_seconds": 3,
+      "native_tab_still_owned": true,
+      "new_os_windows": 0
+    }
+  ],
+  "diagnostic_only": false,
+  "system_timezone": false,
+  "custom_timezone_acceptance": true,
+  "native_window_observations": [
+    {
+      "stage": "blank-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 4,
+      "current_count": 3,
+      "added": [],
+      "missing": [
+        {
+          "pid": 1568,
+          "x": 128,
+          "y": 147,
+          "width": 86,
+          "height": 25,
+          "style": 2516582400,
+          "exstyle": 136314920,
+          "parent": 131424,
+          "root": 66092,
+          "root_owner": 131424,
+          "owner": 131424,
+          "class": "Chrome_WidgetWin_1"
+        }
+      ]
+    },
+    {
+      "stage": "blank-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 4,
+      "current_count": 3,
+      "added": [],
+      "missing": [
+        {
+          "pid": 1568,
+          "x": 128,
+          "y": 147,
+          "width": 86,
+          "height": 25,
+          "style": 2516582400,
+          "exstyle": 136314920,
+          "parent": 131424,
+          "root": 66092,
+          "root_owner": 131424,
+          "owner": 131424,
+          "class": "Chrome_WidgetWin_1"
+        }
+      ]
+    },
+    {
+      "stage": "blank-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 4,
+      "current_count": 3,
+      "added": [],
+      "missing": [
+        {
+          "pid": 1568,
+          "x": 128,
+          "y": 147,
+          "width": 86,
+          "height": 25,
+          "style": 2516582400,
+          "exstyle": 136314920,
+          "parent": 131424,
+          "root": 66092,
+          "root_owner": 131424,
+          "owner": 131424,
+          "class": "Chrome_WidgetWin_1"
+        }
+      ]
+    },
+    {
+      "stage": "reuse-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "reuse-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "reuse-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "reuse-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "post-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "post-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "post-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "payment-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "payment-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "payment-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "payment-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "cross-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "cross-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "cross-Direct",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "blank-Socks",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "blank-Socks",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "blank-Socks",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "blank-Socks-private",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "blank-Socks-private",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "blank-Socks-private",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    },
+    {
+      "stage": "socks-unavailable-no-direct-fallback",
+      "no_new_owned_top_level": true,
+      "baseline_count": 3,
+      "current_count": 3,
+      "added": [],
+      "missing": []
+    }
+  ],
+  "owned_exit": {
+    "parent_normal_exit": true,
+    "native_members_observed": 6,
+    "os_identities_observed": 13,
+    "all_known_native_executions_exited": true,
+    "native_members_complete": true,
+    "tracker_seconds": 0.02,
+    "scope": "bounded_owned_fixture_not_universal_noescape_proof",
+    "harness_kill_used_for_acceptance": false,
+    "clean_shutdown_receipt_verified": true,
+    "actual_app_identity_bound": true,
+    "launcher_is_actual_app": true,
+    "actual_app_execution_exited": true,
+    "launcher_exit_zero": true
+  },
+  "app_shutdown_receipt": {
+    "schema": 1,
+    "prepared_update": false,
+    "parent_pid": 9120,
+    "owners": 1,
+    "clean": 1,
+    "forced": 0,
+    "unacknowledged": 0,
+    "unclean": 0,
+    "pending_starts": 0,
+    "complete": true
+  },
+  "first_script_facts": [
+    {
+      "scenario": "blank",
+      "lane": "Direct",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    },
+    {
+      "scenario": "reuse",
+      "lane": "Direct",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    },
+    {
+      "scenario": "post",
+      "lane": "Direct",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    },
+    {
+      "scenario": "payment",
+      "lane": "Direct",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    },
+    {
+      "scenario": "cross",
+      "lane": "Direct",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    },
+    {
+      "scenario": "blank",
+      "lane": "Socks",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    },
+    {
+      "scenario": "blank",
+      "lane": "Socks",
+      "first": {
+        "zone": "Asia/Almaty",
+        "offset": -300,
+        "opener": true,
+        "width": 786,
+        "height": 580
+      }
+    }
+  ],
+  "window_proxy_facts": [
+    {
+      "scenario": "blank",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "reuse",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "reuse",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "reuse",
+      "kind": "reused",
+      "value": {
+        "trusted": true,
+        "nonnull": null,
+        "same": true,
+        "same_document": true,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": false,
+        "again_nonnull": true,
+        "again_closed": false,
+        "again_named": true,
+        "original_named": true
+      }
+    },
+    {
+      "scenario": "reuse",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "post",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "post",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "post",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "payment",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "payment",
+      "kind": "payment_submitted",
+      "value": {
+        "trusted": true,
+        "nonnull": null,
+        "same": true,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "payment",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "payment",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "cross",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "cross",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "cross",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "opened",
+      "value": {
+        "trusted": true,
+        "nonnull": true,
+        "same": null,
+        "same_document": null,
+        "source_matches": null,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "opener_message",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": true,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    },
+    {
+      "scenario": "blank",
+      "kind": "closing",
+      "value": {
+        "trusted": null,
+        "nonnull": null,
+        "same": null,
+        "same_document": null,
+        "source_matches": true,
+        "origin_matches": null,
+        "original_closed": null,
+        "again_nonnull": null,
+        "again_closed": null,
+        "again_named": null,
+        "original_named": null
+      }
+    }
+  ],
+  "native_lifecycle": [
+    {
+      "profile": "popup-native",
+      "lines": [
+        "cef: initialize\u00e2\u20ac\u00a6",
+        "cef: initialized, \u00d0\u00b2\u00d0\u00b5\u00d1\u20ac\u00d1\ufffd\u00d0\u00b8\u00d1\ufffd 0.2.33, native_loop=true",
+        "NEXUSBRO_POPUP_BROWSER browser=1 native=false chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=1",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=1 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=1",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=1 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=1 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=1 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=discovery ready=true",
+        "NEXUSBRO_POPUP_GATE stage=global_arm ready=true",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=false",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=1 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=1 registered=true safety=early",
+        "NEXUSBRO_POPUP_BROWSER browser=2 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=2",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=2 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=2",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=2 success=true",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=2 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=2 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE browser=2 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=2 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=3 native=true chrome=true",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=3",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=3 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=3",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=3 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=3 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=3 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=3 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=3 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=4 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=4",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=4 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=4",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=4 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=4 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=4 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=4 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=4 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=5 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=5",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=5 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=5",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=5 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=5 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=5 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=5 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=5 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=6 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=6",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=6 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=6",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=6 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=6 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=6 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=6 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=6 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=7 native=false chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=7",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=7 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=7",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=7 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=7 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=7 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=normal_attach_queued browser=7 queued=true",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=false",
+        "NEXUSBRO_POPUP_GATE stage=normal_attach_ack browser=7 ready=true",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=7 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=7 registered=true safety=early",
+        "NEXUSBRO_POPUP_BROWSER browser=8 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=8",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=8 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=8",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=8 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=8 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=8 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=8 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=8 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=9 native=false chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=9",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=9 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=9",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=9 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=9 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=9 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=normal_attach_queued browser=9 queued=true",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=false",
+        "NEXUSBRO_POPUP_GATE stage=normal_attach_ack browser=9 ready=true",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=9 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=9 registered=true safety=early",
+        "NEXUSBRO_POPUP_BROWSER browser=10 native=false chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=10",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=10 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=10",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=10 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=10 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=10 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=normal_attach_queued browser=10 queued=true",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=false",
+        "NEXUSBRO_POPUP_GATE stage=normal_attach_ack browser=10 ready=true",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=10 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=10 registered=true safety=early",
+        "NEXUSBRO_POPUP_BROWSER browser=11 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=11",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=11 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=11",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=11 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=11 success=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=11 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_POPUP_GATE browser=11 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=11 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed",
+        "NEXUSBRO_POPUP_BROWSER browser=12 native=true chrome=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=observer_ready browser=12",
+        "NEXUSBRO_POPUP_GATE stage=page_attached waiting=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=page_enable browser=12 success=true",
+        "NEXUSBRO_TIMEZONE stage=autoattach browser=12",
+        "NEXUSBRO_TIMEZONE stage=autoattach_ack browser=12 success=true",
+        "NEXUSBRO_TIMEZONE stage=ack browser=12 success=true",
+        "NEXUSBRO_POPUP_GATE stage=private_timezone_ack ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP stage=method_result browser=12 success=true identifier_present=true error_code=0",
+        "NEXUSBRO_POPUP_GATE browser=12 ready=true",
+        "NEXUSBRO_MEMORY_BOOTSTRAP browser=12 registered=true safety=early",
+        "NEXUSBRO_POPUP_GATE stage=renderer_resumed"
+      ]
+    }
+  ]
+}
