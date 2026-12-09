@@ -395,6 +395,17 @@ jobs:
         run: |
           python3 tools/ci_install_linux_deps.py
           python3 -m pip install --break-system-packages Pillow psutil websocket-client cryptography
+      - name: Install desktop devDependencies for native QR check
+        if: matrix.shard == 'security-media'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install locked desktop node_modules (jsqr)
+        if: matrix.shard == 'security-media'
+        working-directory: desktop
+        run: npm ci
       - uses: actions/download-artifact@v4
         with:
           name: nexusbro-linux
