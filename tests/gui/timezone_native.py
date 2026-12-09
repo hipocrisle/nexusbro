@@ -819,9 +819,9 @@ def run(args):
                         owner=wintypes.DWORD();u.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
                         if owner.value!=pid:return True
                         name=ctypes.create_unicode_buffer(80);u.GetClassNameW(hwnd,name,80)
-                        if name.value not in ('CefBrowserWindow','Chrome_WidgetWin_1'):return True
+                        if name.value!='CefBrowserWindow':return True
                         rect=wintypes.RECT();u.GetClientRect(hwnd,ctypes.byref(rect))
-                        if (rect.right,rect.bottom)==(1,1) and not u.IsWindowVisible(hwnd):candidates.append(hwnd)
+                        if (rect.right,rect.bottom)==(1,1):candidates.append(hwnd)
                         elif rect.right>32 and rect.bottom>32 and u.IsWindowVisible(hwnd):visible_pages.append(hwnd)
                         return True
                     u.EnumChildWindows(wintypes.HWND(fault_root),examine,0)
