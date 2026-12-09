@@ -1383,7 +1383,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Fetch controlled media for exact Windows package acceptance
-        if: ${{ !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        if: ${{ always() && !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        id: windows-runtime-controlled-media
         uses: actions/download-artifact@v4
         with:
           name: youtube-controlled-media
@@ -1398,7 +1399,7 @@ jobs:
           python tests/gui/browser_essentials_native.py --exe .dev-check/installed/nexusbro.exe --cef .dev-check/installed --out .dev-check/browser-essentials
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows prepare-update drains engines before runtime
-        if: ${{ always() && !inputs.runtime_memory_only && !inputs.runtime_baseline }}
+        if: ${{ always() && steps.windows-runtime-controlled-media.outcome == 'success' }}
         timeout-minutes: 5
         shell: pwsh
         env:
