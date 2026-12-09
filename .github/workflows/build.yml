@@ -471,11 +471,20 @@ jobs:
           NEXUSBRO_TEST_COLD_CEF=1 python3 tests/gui/youtube_download_native.py --exe "$BIN" --cef "$CEF" --components /usr/lib/NexusBro/binaries/youtube-light --out .dev-check/youtube-download --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm
           NEXUSBRO_TEST_COLD_CEF=1 python3 tests/gui/youtube_features_native.py --exe "$BIN" --cef "$CEF" --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm --video-high-webm .dev-check/youtube-media-fixture/video-high.webm --out .dev-check/youtube-features
           NEXUSBRO_TEST_COLD_CEF=1 python3 tests/gui/youtube_resume_native.py --exe "$BIN" --cef "$CEF" --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm --out .dev-check/youtube-resume
+      - name: Print Linux GUI result summaries on failure
+        if: failure()
+        run: |
+          for f in .dev-check/*/result.json; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            cat "$f"
+          done
       - name: Preserve Linux GUI logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: gui-linux-${{ matrix.shard }}-failure
+          include-hidden-files: true
           path: |
             .dev-check/*/*.json
             .dev-check/*/*.png
@@ -562,11 +571,20 @@ jobs:
           python tests/gui/youtube_download_native.py --exe $BIN --cef $CEF --components .dev-check/installed/binaries/youtube-light --out .dev-check/youtube-download --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm; if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/gui/youtube_features_native.py --exe $BIN --cef $CEF --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm --video-high-webm .dev-check/youtube-media-fixture/video-high.webm --out .dev-check/youtube-features; if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/gui/youtube_resume_native.py --exe $BIN --cef $CEF --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm --out .dev-check/youtube-resume; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Print Windows GUI result summaries on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path .dev-check -Filter result.json -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName
+          }
       - name: Preserve Windows GUI logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: gui-windows-${{ matrix.shard }}-failure
+          include-hidden-files: true
           path: |
             .dev-check/*/*.json
             .dev-check/*/*.png
