@@ -168,6 +168,16 @@ fn process_supertab(main_args: &MainArgs, _komandnaya_stroka: &CommandLine) -> i
     // Every Browser uses an explicit guarded context. Keep root (Windows key
     // material), leave global disk cache empty, reopen actual old Default unchanged.
     nastrojki.cache_path = CefString::default();
+    // ChromeBrowserMainExtraPartsCef::PostProfileInit registers the initial
+    // Default profile using global CefSettings before per-route contexts are
+    // created. Match normal custom-timezone Chrome session retention here so
+    // Default does not inherit persist_session_cookies=0 and purge session
+    // cookies when its last embedded Chrome tab closes.
+    nastrojki.persist_session_cookies = i32::from(persist_global_chrome_sessions(
+        cookie_probe,
+        crate::privatnost::process_privatnyj(),
+        crate::cef_timezone::desired().is_ok_and(|zone| !zone.is_empty()),
+    ));
     let bootstrap = (|| -> anyhow::Result<crate::tab_routes::RouteBootstrap> {
         let path=znachenie("--nb-route-bootstrap=").ok_or_else(||anyhow::anyhow!("Нет начальных маршрутов"))?;
         let file=std::fs::File::open(path)?;
@@ -417,4 +427,21 @@ pub fn kanal_komand_bootstrap(
         }
     });
     tx
+}
+
+fn persist_global_chrome_sessions(cookie_probe: bool, private: bool, custom_timezone: bool) -> bool {
+    !cookie_probe && !private && custom_timezone
+}
+
+#[cfg(test)]
+mod tests {
+    use super::persist_global_chrome_sessions;
+
+    #[test]
+    fn global_chrome_session_retention_excludes_private_probe_and_system_zone() {
+        assert!(persist_global_chrome_sessions(false, false, true));
+        assert!(!persist_global_chrome_sessions(true, false, true));
+        assert!(!persist_global_chrome_sessions(false, true, true));
+        assert!(!persist_global_chrome_sessions(false, false, false));
+    }
 }
