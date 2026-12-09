@@ -1826,8 +1826,6 @@ jobs:
       - name: Native Linux custom-timezone quality subtitles and real fullscreen acceptance
         if: ${{ !inputs.linux_memory_diagnostic && steps.producer_request.outputs.probe != 'official_embed' }}
         timeout-minutes: 10
-        env:
-          NEXUSBRO_TEST_COLD_CEF: '1'
         run: |
           set -euo pipefail
           test "$GITHUB_ACTIONS" = "true"
