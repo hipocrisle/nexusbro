@@ -566,6 +566,12 @@ pub fn poll(pages_closed: bool) -> bool {
  let work=(||->anyhow::Result<bool>{
   anyhow::ensure!(s.started.is_some_and(|t|t.elapsed()<DEADLINE),"restart cookie timeout");
   if !pages_closed{return Ok(false);}
+  // OnBeforeClose invalidates a Chrome carrier's bootstrap approval.
+  // After custody is acknowledged, only its actual close callback matters.
+  if s.closing {
+   failure_phase="carrier_close";
+   return Ok(s.anchors.iter().all(|a|a.closed.load(Ordering::Acquire)));
+  }
   failure_phase="anchor_load";
   if let Some((index,_))=s.anchors.iter().enumerate().find(|(_,a)|!a.ready()){ordinal=index+1;return Ok(false);}
   if !s.loaded_logged{eprintln!("NEXUSBRO_SUPER_RESTART phase=carriers_loaded engine={} normal_contexts={}",s.prepare.as_ref().unwrap().request.engine,s.anchors.len());s.loaded_logged=true;}
