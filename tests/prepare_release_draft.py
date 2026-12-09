@@ -8,7 +8,9 @@ import hashlib,json,math,os,pathlib,re,subprocess,tempfile,time
 
 def gh(*args):
     result=subprocess.run(['gh',*map(str,args)],capture_output=True,text=True)
-    if result.returncode:raise RuntimeError('GitHub request failed (exit '+str(result.returncode)+')')
+    if result.returncode:
+        detail=' '.join(result.stderr.strip().splitlines())[:240]
+        raise RuntimeError('GitHub request failed (exit '+str(result.returncode)+'): '+detail)
     return result.stdout
 
 
