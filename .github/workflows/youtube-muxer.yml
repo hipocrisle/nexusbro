@@ -36,31 +36,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore cached minimal muxer bundle
+        id: muxer_cache
+        uses: actions/cache@v4
+        with:
+          path: .dev-check/muxer-build
+          key: youtube-muxer-${{ matrix.platform }}-${{ inputs.source_sha256 }}-${{ hashFiles('tools/build_youtube_muxer.py', '.github/workflows/youtube-muxer.yml') }}
       - name: Offline build receipt parser regression checks
         run: python tools/build_youtube_muxer.py self-test
       - uses: actions/download-artifact@v4
+        if: steps.muxer_cache.outputs.cache-hit != 'true'
         with:
           name: ${{ inputs.media_artifact }}
           path: .dev-check/youtube-media-fixture
       - name: Fetch exact source and record bootstrap SHA before parsing
+        if: steps.muxer_cache.outputs.cache-hit != 'true'
         env:
           SOURCE_SHA256: ${{ inputs.source_sha256 }}
         run: python tools/build_youtube_muxer.py fetch --source-sha256 "$SOURCE_SHA256"
         shell: bash
       - name: Prepare MSVC environment
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.muxer_cache.outputs.cache-hit != 'true'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - name: Prepare official supported MSYS2 build shell (tools only)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.muxer_cache.outputs.cache-hit != 'true'
         uses: msys2/setup-msys2@v2
         with:
           update: false
           install: make diffutils pkgconf
           path-type: inherit
       - name: Native Windows MSVC shared build, no assembly or external libraries
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.muxer_cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -78,7 +86,7 @@ jobs:
           make -j2 > ../../make.log 2>&1
           make install > ../../install.log 2>&1
       - name: Native Linux shared build, no assembly or external libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.muxer_cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -88,7 +96,7 @@ jobs:
           make -j2 > ../../make.log 2>&1
           make install > ../../install.log 2>&1
       - name: Inspect Windows import closure
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.muxer_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -99,7 +107,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'dependency_inspection_failed' }
           }
       - name: Package own libraries and prove real local stream-copy and protocol refusal
+        if: steps.muxer_cache.outputs.cache-hit != 'true'
         run: python tools/build_youtube_muxer.py package --platform ${{ matrix.platform }}
+      - name: Verify cached or newly built muxer manifest
+        shell: bash
+        run: test -s .dev-check/muxer-build/package/components.json
       - name: Preserve source, corresponding build recipe, logs and native receipts
         if: always()
         uses: actions/upload-artifact@v4

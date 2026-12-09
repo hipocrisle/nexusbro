@@ -13,9 +13,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore cached source notice inventory
+        id: sources_cache
+        uses: actions/cache@v4
+        with:
+          path: .dev-check/youtube-source-inventory
+          key: youtube-sources-${{ hashFiles('tools/collect_youtube_sources.py', 'docs/YOUTUBE-SOURCE-PINS.json', '.github/workflows/youtube-sources.yml') }}
       - name: Offline adversarial archive and path checks
         run: python tools/collect_youtube_sources.py --self-test
       - name: Collect pinned source archives, actual notices and explicit gaps
+        if: steps.sources_cache.outputs.cache-hit != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python tools/collect_youtube_sources.py
