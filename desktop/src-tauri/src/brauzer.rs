@@ -225,9 +225,7 @@ pub fn najti_xray() -> Option<PathBuf> {
         }
     }
     #[cfg(target_os = "windows")]
-    {
-        None
-    }
+    { None }
     #[cfg(not(target_os = "windows"))]
     {
         let sistemnyj = Path::new("/usr/bin/xray");

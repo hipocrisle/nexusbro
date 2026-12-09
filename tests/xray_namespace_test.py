@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as temporary:
     else:raise AssertionError('Generic image output must be rejected')
     assert source.read_bytes()==data,'Rejected namespace must not change source'
 resolver=(ROOT/'desktop/src-tauri/src/brauzer.rs').read_text(encoding="utf-8")
-resolver=resolver[resolver.index('pub fn najti_xray()'):resolver.index('#[cfg(test)]',resolver.index('pub fn najti_xray()'))]
+resolver=resolver[resolver.index('pub fn najti_xray()'):].split('#[cfg(test)]')[0]
 assert '"nexusbro-tunnel.exe"' in resolver and '"xray.exe"' not in resolver
 assert '#[cfg(target_os = "windows")]\n    { None }' in resolver
 workflow=(ROOT/'.github/workflows/build.yml').read_text(encoding="utf-8")
