@@ -216,6 +216,14 @@ fn sohranit_spisok(v: &[Nastrojki]) {
     }
 }
 
+pub(crate) fn sohranit_sohranennye(v: &[Nastrojki]) -> Result<(), String> {
+    let f = fajl_sohranennyh();
+    let d = f.parent().ok_or_else(|| "Нет каталога профилей".to_string())?;
+    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+    sessiya::durable_replace(&f, &bytes).map_err(|e| e.to_string())
+}
+
 struct Vkladka {
     nastrojki: Nastrojki,
     /// Свой прокси этой вкладки: режет рекламу и уводит в нужный выход.
