@@ -1,0 +1,26 @@
+{
+  "version": "0.2.33",
+  "packages": [
+    {
+      "file": "NexusBro_0.2.33_x64-setup.exe",
+      "bytes": 213947959,
+      "sha256": "dfc96f0264abbb675fa8b8c35a5a24c06f7fff4cc8d92ba8ccbc84c34edde439",
+      "ed25519_payload_and_comment_verified": true,
+      "manifest_signature_matches": true
+    },
+    {
+      "file": "NexusBro_0.2.33_amd64.deb",
+      "bytes": 491900128,
+      "sha256": "33a12039f7fa4f2edcc3e094d302f2d53c11c36df023458ef45bea0ff1ec3d8b",
+      "ed25519_payload_and_comment_verified": true,
+      "manifest_signature_matches": true
+    },
+    {
+      "file": "NexusBro-0.2.33-1.x86_64.rpm",
+      "bytes": 492007170,
+      "sha256": "0b7eb9108d0235c40ef3cc60540fccf216dd7efbe9d9b4ae070a8c12c84f925c",
+      "ed25519_payload_and_comment_verified": true,
+      "manifest_signature_matches": true
+    }
+  ]
+}

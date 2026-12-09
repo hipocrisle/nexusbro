@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.2.33",
-  "published": false,
-  "machine_acceptance_complete": false,
+  "published": true,
+  "machine_acceptance_complete": true,
   "candidate": {
-    "status": "native_both_os_verified_publication_pending",
+    "status": "published_public_updater_crypto_verified",
     "source": "bd54fdc05f0203b32ebcac6af0b0aad9c584c344",
     "build_run": "48288389577"
   },
@@ -29,9 +29,7 @@
     "playback_accepted": false,
     "status": "deferred_by_owner_for_unchanged_media_release"
   },
-  "blockers": [
-    "public_updater_crypto_verification"
-  ],
+  "blockers": [],
   "owner_publication_authorization": {
     "authorized": true,
     "condition": "Deliver verified 0.2.33 auto-update after native Linux+Windows popup, timezone, cookie continuity and Windows carrier fault acceptance",
@@ -71,5 +69,13 @@
       "job": "148251892820",
       "conclusion": "success"
     }
+  },
+  "publication": {
+    "run": "48306357054",
+    "job": "148314927618",
+    "conclusion": "success",
+    "public_updater_verified": true,
+    "crypto_verified_packages": 3,
+    "proof": "release-public.json"
   }
 }
