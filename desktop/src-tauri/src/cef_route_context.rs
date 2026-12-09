@@ -127,6 +127,7 @@ struct Entry {
 pub struct Registry {
     root: PathBuf,
     private: bool,
+    keep_chrome_sessions: bool,
     legacy_key: String,
     bootstrap: RouteBootstrap,
     entries: HashMap<(String, bool), Entry>,
@@ -181,6 +182,8 @@ impl Registry {
         Ok(Self {
             root: root.into(),
             private,
+            keep_chrome_sessions: !private
+                && crate::cef_timezone::desired().is_ok_and(|zone| !zone.is_empty()),
             legacy_key,
             bootstrap,
             entries: HashMap::new(),
@@ -249,6 +252,9 @@ impl Registry {
             if !private {
                 let path=profile_paths::create_profile(&self.root,&route.key,&self.legacy_key)?;
                 settings.cache_path = CefString::from(path.to_string_lossy().as_ref());
+                // Chromium sees each embedded Chrome-style tab as a window.
+                // Closing the last one must not end the live Super session.
+                settings.persist_session_cookies = i32::from(self.keep_chrome_sessions);
             }
             let state = Arc::new(AtomicU8::new(0));
             let context = request_context_create_context(
@@ -343,6 +349,7 @@ impl Registry {
             let state = Arc::new(AtomicU8::new(0));
             let mut settings = RequestContextSettings::default();
             settings.cache_path = CefString::from(path.to_string_lossy().as_ref());
+            settings.persist_session_cookies = i32::from(self.keep_chrome_sessions);
             let context = request_context_create_context(
                 Some(&settings),
                 Some(&mut Initialized::new(state.clone(), String::new(), false)),
