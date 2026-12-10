@@ -31,8 +31,9 @@ const superIcons = [
 ];
 function superIcon(value?:string){return superIcons.some(([name])=>name===value)?(value??""):"";}
 function superColor(value?:string){return superColors.some(c=>c.value===value)?value:undefined;}
-function superNetLabel(v: { proxy?: string; zapushchena: boolean }): string {
+function superNetLabel(v: { proxy?: string; proxy_trebuetsya?: boolean; zapushchena: boolean }): string {
   const raw = (v.proxy || "").trim();
+  if (!raw && v.proxy_trebuetsya) return "Нужен VPN!";
   let kind = "Прямое";
   if (raw) {
     const lower = raw.toLowerCase();
@@ -57,6 +58,7 @@ type Nastrojki = {
   rezat_reklamu: boolean;
   pustaya: boolean;
   privatnaya?: boolean;
+  proxy_trebuetsya?: boolean;
   cvet?: string;
   ikona?: string;
 };
@@ -487,7 +489,7 @@ export default function App() {
                 <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
                 <span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
                 <span
-                  className={"tochka" + (v.zapushchena ? "" : " spit")}
+                  className={"tochka" + (v.proxy_trebuetsya && !v.proxy ? " route-required" : v.zapushchena ? "" : " spit")}
                   data-pryamo={v.proxy ? "net" : "da"}
                   aria-hidden="true"
                 />
@@ -752,6 +754,11 @@ export function Dialog(props: {
       <div className="dialog super-editor" role="dialog" aria-modal="true" aria-label={props.pravka?"Настройки супер-вкладки":"Новая супер-вкладка"} onClick={(e) => e.stopPropagation()}>
         <h2>{props.pravka ? "Настройки супер-вкладки" : "Новая супер-вкладка"}</h2>
         <div className="super-editor-body">
+        {props.pravka?.proxy_trebuetsya && !props.pravka.proxy && (
+          <p className="oshibka-nastroek" role="alert">
+            На другом устройстве у этой супер-вкладки был настроен VPN/прокси. Выберите подключение ниже (или сохраните «Прямое соединение»), чтобы разрешить запуск без риска утечки IP.
+          </p>
+        )}
         {props.oshibka && <p className="oshibka-nastroek" role="alert">{props.oshibka}</p>}
         <label>
           Название

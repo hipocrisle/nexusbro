@@ -167,6 +167,11 @@ pub struct Nastrojki {
     pub pustaya: bool,
     #[serde(default)]
     pub privatnaya: bool,
+    /// Fail-closed: супер-вкладка пришла из облака с пометкой VPN/прокси,
+    /// но сам маршрут ещё не назначен на этом устройстве. Запуск запрещён до
+    /// явного выбора подключения (или подтверждения прямого выхода).
+    #[serde(default)]
+    pub proxy_trebuetsya: bool,
 }
 
 fn da_po_umolchaniyu() -> bool {
@@ -509,6 +514,9 @@ async fn zapustit_s_aktivaciej(app: &tauri::AppHandle, s: &State<'_, Sostoyanie>
             drop(v);
             if aktivirovat {pereklyuchit_vnutri(app,s, id);}
             return da();
+        }
+        if vk.nastrojki.proxy_trebuetsya && vk.nastrojki.proxy.trim().is_empty() {
+            return net("Для этой супер-вкладки на другом устройстве был настроен VPN/прокси. Откройте её настройки (ПКМ → Настройки) и выберите подключение, чтобы не раскрыть реальный IP.");
         }
         vk.zapusk_id=match vk.hibernate.begin_start(){Ok(generation)=>generation,Err(_)=>return net("Предыдущий движок ещё завершает работу")};
         vk.zapusk_idet = true;
@@ -999,10 +1007,11 @@ async fn ostanovit_vnutri(app:&tauri::AppHandle,s: &State<'_, Sostoyanie>, id: &
 /// с новыми настройками (прокси и резка рекламы задаются на запуск),
 /// остановленную просто перезаписываем.
 #[tauri::command]
-async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, nastrojki: Nastrojki) -> Result<Otvet, String> {
+async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, mut nastrojki: Nastrojki) -> Result<Otvet, String> {
     if !timezone_protocol::valid_id(&nastrojki.timezone){return Ok(net("Неизвестный часовой пояс"));}
     if !supervkladki::ikona_dopustima(&nastrojki.ikona){return Ok(net("Неизвестный значок супер-вкладки"));}
     if !supervkladki::cvet_dopustim(&nastrojki.cvet){return Ok(net("Неизвестный цвет супер-вкладки"));}
+    nastrojki.proxy_trebuetsya = false;
     v_zhurnal_granica("izmenit", &nastrojki.id, "вход");
     let Some(_edit_guard)=SuperEditGuard::acquire(&nastrojki.id)else{return Ok(net("Изменение этой супервкладки уже выполняется. Дождитесь результата."));};
     let staraya = {
@@ -1656,6 +1665,7 @@ pub fn run() {
                         rezat_reklamu: true,
                         pustaya: true,
                         privatnaya: false,
+                        proxy_trebuetsya: false,
                     };
                     let o = tauri::async_runtime::block_on(otkryt(h.clone(), h.get_webview_window("main").expect("main"), s, n))
                         .unwrap_or_else(|e| net(e));
@@ -1675,6 +1685,7 @@ pub fn run() {
                             rezat_reklamu: true,
                             pustaya: true,
                             privatnaya: false,
+                            proxy_trebuetsya: false,
                         };
                         let s2: tauri::State<Sostoyanie> = h.state();
                         let o2 = tauri::async_runtime::block_on(otkryt(h.clone(), h.get_webview_window("main").expect("main"), s2, n2))

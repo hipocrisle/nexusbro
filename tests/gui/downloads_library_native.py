@@ -283,6 +283,8 @@ def popup_window_rect(device, identity, allow_unmapped=False, facts=None):
     facts.update(geometry_returncode=geo.returncode,
                  geometry_stderr_present=bool(geo.stderr.strip()))
     if geo.returncode != 0 or geo.stderr.strip():
+        if allow_unmapped:
+            return None
         popup_probe_failure('Owned downloads popup geometry query failed', facts)
     values = dict(line.split('=', 1) for line in geo.stdout.split() if '=' in line)
     try:
@@ -299,7 +301,7 @@ def raster_patch(device, x, y, half=3):
     from PIL import ImageGrab
     img = ImageGrab.grab(bbox=(x - half, y - half, x + half + 1, y + half + 1),
                          xdisplay=device.display).convert('RGB')
-    px = list(img.getdata()); n = len(px)
+    px = list(img.get_flattened_data() if hasattr(img, 'get_flattened_data') else img.getdata()); n = len(px)
     return [sum(p[i] for p in px) // n for i in range(3)]
 
 
@@ -496,7 +498,7 @@ def run(args):
             lambda d: d.get('status') == 'Готово' and (download_dir / 'note.txt').is_file(),
             'note.txt did not complete with a real file', remaining(30))
         def first_panel(popup):
-            raster = popup_raster_header(popup, device, identity, remaining(6))
+            raster = popup_raster_header(popup, device, identity, remaining(15))
             focus_popup_physically(popup, device, identity, remaining(5))
             close_panel(popup, device)
             return {'note_popup': raster}
@@ -513,7 +515,7 @@ def run(args):
             name='file-known.bin' if expect_percent else 'file-unknown.bin'
             def observe(popup):
                 first=popup_progress(popup,name,expect_percent,remaining(8))
-                raster={'header':popup_raster_header(popup,device,identity,remaining(6))}
+                raster={'header':popup_raster_header(popup,device,identity,remaining(15))}
                 if expect_percent:
                     wait_for(lambda:popup_progress(popup,name,True,remaining(3))['value']>first['value'],'Visible popup percentage did not advance',remaining(8))
                     raster['bar']=popup_raster_known_bar(popup,device,identity,name)

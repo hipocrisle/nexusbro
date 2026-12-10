@@ -214,7 +214,18 @@ def foreground(device):
         owner_pid = windows[0].process_id()
     else:
         env = {**os.environ, 'DISPLAY': device.display}
-        native = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '^' + re.escape(title) + '$'], env=env, text=True).splitlines()
+        native = None
+        last_search_err = None
+        for _ in range(5):
+            try:
+                native = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '^' + re.escape(title) + '$'], env=env, text=True).splitlines()
+                break
+            except subprocess.CalledProcessError as err:
+                # Transient X11 BadWindow while a sibling CEF window is closing.
+                last_search_err = err
+                time.sleep(0.15)
+        if native is None:
+            raise last_search_err
         # xdotool search is recursive: the embedded CEF about:blank window
         # can have the same title as GTK. Only the root-level owned shell is
         # the intended native owner on this window-manager-free Xvfb desktop.

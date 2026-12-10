@@ -25,6 +25,8 @@ pub struct SyncState {
 pub struct Selection {
     settings: bool,
     bookmarks: bool,
+    #[serde(default)]
+    routes: bool,
     supers: Vec<String>,
     passwords: Vec<String>,
 }
@@ -65,6 +67,9 @@ const SETTINGS: &[&str] = &[
     "novaya_stranica",
     "poisk",
     "yazyk_perevoda",
+    "reklama_uroven",
+    "reklama_isklyucheniya",
+    "reklama_chernyj",
 ];
 fn hash(value: &str) -> String {
     Sha256::digest(value.as_bytes())
@@ -119,6 +124,12 @@ fn selected(s: &Selection, id: &str) -> bool {
     match kind {
         "settings" => s.settings,
         "bookmark" => s.bookmarks,
+        "connection" => s.routes,
+        "route" => {
+            s.routes
+                && !crate::privatnost::eto_id(id)
+                && (s.supers.iter().any(|n| n == "*" || n == id))
+        }
         "super" => !crate::privatnost::eto_id(id) && (s.supers.iter().any(|n| n == "*" || n == id)),
         "password" => s.passwords.iter().any(|n| n == "*" || n == id),
         _ => false,
@@ -128,7 +139,10 @@ fn id(kind: &str, key: &str) -> String {
     format!("nexusbro.v1/{kind}/{key}")
 }
 fn portable_super(n: &crate::Nastrojki) -> Value {
-    json!({"id":n.id,"nazvanie":n.nazvanie,"cvet":n.cvet,"ikona":n.ikona,"timezone":n.timezone,"adres":n.adres,"rezat_reklamu":n.rezat_reklamu,"pustaya":n.pustaya,"poryadok":n.poryadok})
+    json!({"id":n.id,"nazvanie":n.nazvanie,"cvet":n.cvet,"ikona":n.ikona,"timezone":n.timezone,"adres":n.adres,"rezat_reklamu":n.rezat_reklamu,"pustaya":n.pustaya,"poryadok":n.poryadok,"trebuet_proxy":!n.proxy.trim().is_empty()||n.proxy_trebuetsya})
+}
+fn portable_route(n: &crate::Nastrojki) -> Value {
+    json!({"super_id":n.id,"proxy":n.proxy,"proxy_uzel":n.proxy_uzel})
 }
 pub(crate) static HISTORY: Mutex<()> = Mutex::new(());
 fn history_load(v: &VaultState) -> Result<sync_history::History, String> {
@@ -275,11 +289,27 @@ fn gather(
             );
         }
     }
+    if selection.routes {
+        for vyh in crate::nastrojki::sync_connections()? {
+            let key = id("connection", &vyh.id);
+            if identity(&key).is_ok() {
+                out.insert(
+                    key,
+                    serde_json::to_string(&vyh).map_err(|_| "Ошибка подключения".to_string())?,
+                );
+            }
+        }
+    }
     for (key, n) in all_supers(s)? {
-        let key = id("super", &key);
-        if selected(selection, &key) {
-            identity(&key)?;
-            out.insert(key, portable_super(&n).to_string());
+        let super_key = id("super", &key);
+        if selected(selection, &super_key) {
+            identity(&super_key)?;
+            out.insert(super_key, portable_super(&n).to_string());
+        }
+        let route_key = id("route", &key);
+        if selected(selection, &route_key) && !n.proxy_trebuetsya {
+            identity(&route_key)?;
+            out.insert(route_key, portable_route(&n).to_string());
         }
     }
     for key in v.keys("password/")? {
@@ -444,8 +474,126 @@ async fn apply(
                 let _ = channel.try_send(crate::sessiya::Komanda::Masshtab {
                     procent: n.masshtab_stranic,
                 });
+                let _ = channel.try_send(crate::sessiya::Komanda::ReklamaNastroyki {
+                    uroven: n.reklama_uroven.clone(),
+                    isklyucheniya: n.reklama_isklyucheniya.clone(),
+                    chernyj: n.reklama_chernyj.clone(),
+                });
             }
             let _ = app.emit("nastrojki-izmenilis", &n);
+        }
+        "connection" => {
+            let entry = if item.deleted {
+                None
+            } else {
+                let vyh: crate::nastrojki::Vyhod =
+                    serde_json::from_value(value).map_err(|_| "Некорректное подключение")?;
+                if vyh.id != key
+                    || vyh.nazvanie.trim().is_empty()
+                    || vyh.nazvanie.chars().count() > 120
+                    || vyh.adres.trim().is_empty()
+                    || vyh.adres.len() > 32768
+                    || vyh.adres.contains('\0')
+                    || vyh.proxy_uzel.len() > 4096
+                    || vyh.proxy_uzel.contains('\0')
+                {
+                    return Err("Небезопасное подключение".into());
+                }
+                if !crate::vpn::eto_podpiska(&vyh.adres)
+                    && crate::proxy::razobrat_vyhod(&vyh.adres).is_err()
+                {
+                    return Err("Некорректный адрес подключения".into());
+                }
+                Some(vyh)
+            };
+            let key_owned = key.to_string();
+            let expected_owned = expected.map(str::to_owned);
+            let saved = tauri::async_runtime::spawn_blocking(move || {
+                crate::nastrojki::sync_apply_connection(&key_owned, entry, expected_owned.as_deref())
+            })
+            .await
+            .map_err(|_| "Ошибка применения подключения")??;
+            let _ = app.emit("nastrojki-izmenilis", &saved);
+        }
+        "route" => {
+            if crate::privatnost::eto_id(key) {
+                return Err("Приватные супер-вкладки не синхронизируются".into());
+            }
+            if item.deleted {
+                return Ok(());
+            }
+            if value["super_id"].as_str() != Some(key) {
+                return Err("Некорректный маршрут супер-вкладки".into());
+            }
+            let proxy = value["proxy"].as_str().unwrap_or("").trim().to_string();
+            let proxy_uzel = value["proxy_uzel"].as_str().unwrap_or("").trim().to_string();
+            if proxy.len() > 32768
+                || proxy.contains('\0')
+                || proxy_uzel.len() > 4096
+                || proxy_uzel.contains('\0')
+            {
+                return Err("Некорректные параметры маршрута".into());
+            }
+            if !proxy.is_empty()
+                && !crate::vpn::eto_podpiska(&proxy)
+                && crate::proxy::razobrat_vyhod(&proxy).is_err()
+            {
+                return Err("Некорректный адрес маршрута супер-вкладки".into());
+            }
+            let mut map = s.vkladki.lock().unwrap();
+            let _saved_guard = crate::supervkladki::SOHRANENNYE
+                .lock()
+                .map_err(|_| "Сохранённые супер-вкладки заняты")?;
+            let mut saved = match std::fs::read(crate::fajl_sohranennyh()) {
+                Ok(raw) => serde_json::from_slice::<Vec<crate::Nastrojki>>(&raw)
+                    .map_err(|_| "Повреждён список сохранённых супер-вкладок")?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+                Err(_) => return Err("Не удалось прочитать супер-вкладки".into()),
+            };
+            let existing = map
+                .get(key)
+                .map(|v| v.nastrojki.clone())
+                .or_else(|| saved.iter().find(|n| n.id == key).cloned());
+            let Some(mut n) = existing else {
+                return Ok(());
+            };
+            let current_route = if n.proxy_trebuetsya {
+                None
+            } else {
+                Some(portable_route(&n).to_string())
+            };
+            if current_route.as_deref() != expected {
+                return Err("Маршрут супер-вкладки изменился во время синхронизации".into());
+            }
+            if (n.proxy != proxy || n.proxy_uzel != proxy_uzel)
+                && map
+                    .get(key)
+                    .is_some_and(|v| v.proc.is_some() || v.zapusk_idet)
+            {
+                return Err(
+                    "Закройте супервкладку перед синхронизацией изменённого подключения".into(),
+                );
+            }
+            if n.proxy != proxy || n.proxy_uzel != proxy_uzel || n.proxy_trebuetsya {
+                archive_super(v, &n, "cloud_change")?;
+            }
+            n.proxy = proxy;
+            n.proxy_uzel = proxy_uzel;
+            n.proxy_trebuetsya = false;
+            if let Some(slot) = saved.iter_mut().find(|old| old.id == key) {
+                *slot = n.clone();
+                crate::sohranit_sohranennye(&saved)?;
+            }
+            if let Some(old) = map.get_mut(key) {
+                old.nastrojki = n.clone();
+                let all: Vec<_> = map.values().map(|x| x.nastrojki.clone()).collect();
+                atomic(
+                    &crate::fajl_spiska(),
+                    &serde_json::to_vec(&all).map_err(|_| "Ошибка записи")?,
+                )?;
+            }
+            drop(map);
+            let _ = app.emit("vkladki-izmenilis", key);
         }
         "bookmark" => {
             let bookmark = if item.deleted {
@@ -534,6 +682,7 @@ async fn apply(
                 }
                 let address = value["adres"].as_str().unwrap_or("about:blank");
                 if address != "about:blank"
+                    && !crate::cef_start_page::is_start_url(address)
                     && reqwest::Url::parse(address)
                         .ok()
                         .is_none_or(|u| !matches!(u.scheme(), "http" | "https"))
@@ -571,6 +720,8 @@ async fn apply(
                         archive_super(v, previous, "cloud_change")?;
                     }
                 }
+                let remote_needs_proxy = value["trebuet_proxy"].as_bool().unwrap_or(false);
+                let is_new = existing.is_none();
                 let mut n = existing.unwrap_or(crate::Nastrojki {
                     id: key.into(),
                     nazvanie: name.into(),
@@ -583,8 +734,12 @@ async fn apply(
                     rezat_reklamu: true,
                     pustaya: false,
                     privatnaya: false,
+                    proxy_trebuetsya: false,
                     poryadok: 0,
                 });
+                if is_new && remote_needs_proxy && n.proxy.trim().is_empty() {
+                    n.proxy_trebuetsya = true;
+                }
                 n.nazvanie = name.into();
                 n.cvet = color.into();
                 n.ikona = icon.into();
@@ -1081,7 +1236,17 @@ pub async fn security_sync(
                 conflicts: exchange.conflicts,
                 errors: vec![],
             };
-            for item in exchange.remote {
+            let mut remote = exchange.remote;
+            // Apply connections and super-tabs before routes so a new device
+            // receives both super metadata and its encrypted route in one run.
+            remote.sort_by_key(|item| match identity(&item.id).map(|(k, _)| k) {
+                Ok("connection") => 0u8,
+                Ok("super") => 1u8,
+                Ok("route") => 2u8,
+                _ => 3u8,
+            });
+            let mut just_created_supers = std::collections::HashSet::<String>::new();
+            for item in remote {
                 if let Ok((kind, id)) = identity(&item.id) {
                     if kind == "super" && !crate::privatnost::eto_id(id) {
                         // Even while opted out, a verified remote change makes
@@ -1119,14 +1284,17 @@ pub async fn security_sync(
                     continue;
                 }
                 let current = gather(&vault, &state, &local.selection)?;
-                if current.get(&item.id) != initial.get(&item.id) {
+                let route_for_new_super = identity(&item.id)
+                    .ok()
+                    .is_some_and(|(k, id)| k == "route" && just_created_supers.contains(id));
+                if !route_for_new_super && current.get(&item.id) != initial.get(&item.id) {
                     report.errors.push(
                         "Локальные данные изменились во время передачи; повторите синхронизацию"
                             .into(),
                     );
                     continue;
                 }
-                if current.get(&item.id) == Some(&item.value) && !item.deleted {
+                if !route_for_new_super && current.get(&item.id) == Some(&item.value) && !item.deleted {
                     if !report.conflicts.contains(&item.id) {
                         remember_super_ack(&mut local, &item);
                     }
@@ -1149,6 +1317,11 @@ pub async fn security_sync(
                 .await
                 {
                     Ok(()) => {
+                        if !item.deleted && !initial.contains_key(&item.id) {
+                            if let Ok(("super", sid)) = identity(&item.id) {
+                                just_created_supers.insert(sid.to_string());
+                            }
+                        }
                         if !report.conflicts.contains(&item.id) {
                             remember_super_ack(&mut local, &item);
                         }
@@ -1186,5 +1359,57 @@ pub async fn security_sync(
             Ok(serde_json::to_value(&local.report).map_err(|_| "Ошибка отчёта")?)
         }
         _ => Err("Неизвестное действие синхронизации".into()),
+    }
+}
+
+#[cfg(test)]
+mod route_sync_tests {
+    use super::*;
+
+    #[test]
+    fn route_selection_gates_connections_and_super_routes() {
+        let mut sel = Selection {
+            settings: true,
+            bookmarks: false,
+            routes: false,
+            supers: vec!["kz".into()],
+            passwords: vec![],
+        };
+        assert!(!selected(&sel, "nexusbro.v1/connection/vpn1"));
+        assert!(!selected(&sel, "nexusbro.v1/route/kz"));
+        assert!(selected(&sel, "nexusbro.v1/super/kz"));
+
+        sel.routes = true;
+        assert!(selected(&sel, "nexusbro.v1/connection/vpn1"));
+        assert!(selected(&sel, "nexusbro.v1/route/kz"));
+        assert!(!selected(&sel, "nexusbro.v1/route/other"));
+        assert!(!selected(&sel, "nexusbro.v1/route/pvt-secret"));
+    }
+
+    #[test]
+    fn portable_super_records_proxy_requirement_without_leaking_proxy_url() {
+        let n = crate::Nastrojki {
+            id: "kz".into(),
+            nazvanie: "KZ".into(),
+            cvet: String::new(),
+            ikona: String::new(),
+            timezone: "Asia/Almaty".into(),
+            poryadok: 0,
+            proxy: "vless://secret-key@1.2.3.4:443".into(),
+            proxy_uzel: "node-1".into(),
+            adres: "about:blank".into(),
+            rezat_reklamu: true,
+            pustaya: false,
+            privatnaya: false,
+            proxy_trebuetsya: false,
+        };
+        let meta = portable_super(&n);
+        assert_eq!(meta["trebuet_proxy"], Value::Bool(true));
+        assert!(!meta.to_string().contains("secret-key"));
+
+        let route = portable_route(&n);
+        assert_eq!(route["super_id"], "kz");
+        assert_eq!(route["proxy"], "vless://secret-key@1.2.3.4:443");
+        assert_eq!(route["proxy_uzel"], "node-1");
     }
 }

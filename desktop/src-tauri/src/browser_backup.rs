@@ -969,6 +969,7 @@ fn run(
                 rezat_reklamu: s.block_ads,
                 pustaya: s.empty,
                 privatnaya: false,
+                proxy_trebuetsya: false,
             });
         }
         let mut bookmarks: Vec<crate::biblioteka::Zapis> =
