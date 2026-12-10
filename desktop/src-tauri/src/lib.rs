@@ -717,8 +717,8 @@ async fn podgotovit_dvizhok(
                 return;
             }
             if matches!(data["tip"].as_str(),Some("okno-session"|"okno-closed"|"okno-ready")){youtube_fullscreen_parent::reconcile(&h_ui);}
-            if data["tip"]=="download"{zagruzki::obnovit(&id_ui,&data);zagruzki::signal(&h_ui,&data);return;}
-            if data["tip"]=="private-ended"{zagruzki::ochistit_privatnye(&id_ui);zagruzki::signal(&h_ui,&serde_json::json!({"status":"Отменена"}));let s:State<Sostoyanie>=h_ui.state();if let Some(p)=s.vkladki.lock().unwrap().get(&id_ui).and_then(|v|v.nash_proxy.as_ref().map(|p|p.schet.clone())){p.ochistit();}return;}
+            if data["tip"]=="download"{let changed=zagruzki::obnovit(&id_ui,&data);zagruzki::signal(&h_ui,&data,changed);return;}
+            if data["tip"]=="private-ended"{zagruzki::ochistit_privatnye(&id_ui);zagruzki::signal(&h_ui,&serde_json::json!({"status":"Отменена"}),true);let s:State<Sostoyanie>=h_ui.state();if let Some(p)=s.vkladki.lock().unwrap().get(&id_ui).and_then(|v|v.nash_proxy.as_ref().map(|p|p.schet.clone())){p.ochistit();}return;}
             if data["tip"]=="perevod-otmena" {
                 if let Some(id)=data["id"].as_u64(){perevod::otmenit(&id_ui,id);}
             }

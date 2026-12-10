@@ -30,22 +30,23 @@ export default function Biblioteka({superId,superName}:{superId:string|null;supe
  const [importOpen,setImportOpen]=useState(false),[clearOpen,setClearOpen]=useState(false);
  const [query,setQuery]=useState(''),[error,setError]=useState(''),[info,setInfo]=useState('');
  const input=useRef<HTMLInputElement>(null);
- const current=useRef<Razdel|null>(null),request=useRef(0),opening=useRef(0),inflight=useRef<number|null>(null);
+ const current=useRef<Razdel|null>(null),request=useRef(0),opening=useRef(0),inflight=useRef<number|null>(null),pendingRefresh=useRef(false);
  const [loading,setLoading]=useState(false),[removing,setRemoving]=useState<string|null>(null);
- function select(section:Razdel){opening.current++;if(current.current===section){setQuery('');return;}current.current=section;request.current++;inflight.current=null;setItems([]);setDownloads([]);setQuery('');setError('');setInfo('');setImportOpen(false);setLoading(true);setRemoving(null);setOpen(section);}
+ function select(section:Razdel){opening.current++;if(current.current===section){setQuery('');return;}current.current=section;request.current++;inflight.current=null;pendingRefresh.current=false;setItems([]);setDownloads([]);setQuery('');setError('');setInfo('');setImportOpen(false);setLoading(true);setRemoving(null);setOpen(section);}
  async function show(section:Razdel){
   if(!Object.prototype.hasOwnProperty.call(titles,section)||!claimModal("library",".library-panel,.clear-data-panel",{replacePending:true}))return;
   const token=++opening.current;try{await invoke('pokazat_dvizhki',{vidno:false});await invoke('fokus_obolochke');}catch(e){if(opening.current===token){settleModal('library');setError(String(e));}return;}if(opening.current!==token)return;setClearOpen(false);select(section);renderedModal("library");
  }
- async function close(){settleModal("library");opening.current++;current.current=null;request.current++;inflight.current=null;setOpen(null);setItems([]);setDownloads([]);await restoreModalContent();}
+ async function close(){settleModal("library");opening.current++;current.current=null;request.current++;inflight.current=null;pendingRefresh.current=false;setOpen(null);setItems([]);setDownloads([]);await restoreModalContent();}
  async function showClear(){
   if(!claimModal("library",".library-panel,.clear-data-panel",{replacePending:true}))return;
   const token=++opening.current;try{await invoke('pokazat_dvizhki',{vidno:false});await invoke('fokus_obolochke');}catch(e){if(opening.current===token){settleModal('library');setError(String(e));}return;}if(opening.current!==token)return;
-  current.current=null;request.current++;inflight.current=null;setOpen(null);setItems([]);setDownloads([]);setClearOpen(true);renderedModal("library");
+  current.current=null;request.current++;inflight.current=null;pendingRefresh.current=false;setOpen(null);setItems([]);setDownloads([]);setClearOpen(true);renderedModal("library");
  }
  async function closeClear(){settleModal("library");opening.current++;setClearOpen(false);await restoreModalContent();}
  async function refresh(section=current.current){
-  if(!section||current.current!==section||inflight.current!==null)return;
+  if(!section||current.current!==section)return;
+  if(inflight.current!==null){pendingRefresh.current=true;return;}
   const token=++request.current;inflight.current=token;
   try{
    if(section==='zagruzki'){
@@ -56,7 +57,11 @@ export default function Biblioteka({superId,superName}:{superId:string|null;supe
     if(current.current===section&&request.current===token)setItems(result);
    }
   }catch(e){if(current.current===section&&request.current===token)setError(String(e));}
-  finally{if(inflight.current===token)inflight.current=null;if(current.current===section&&request.current===token)setLoading(false);}
+  finally{
+   if(inflight.current===token)inflight.current=null;
+   if(current.current===section&&request.current===token)setLoading(false);
+   if(pendingRefresh.current&&current.current===section){pendingRefresh.current=false;void refresh(section);}
+  }
  }
  useEffect(()=>{const open=(e:Event)=>void show((e as CustomEvent<Razdel>).detail);window.addEventListener('nexusbro-library',open);return()=>window.removeEventListener('nexusbro-library',open);},[]);
  useEffect(()=>{const open=()=>void showClear();window.addEventListener('nexusbro-clear-data',open);return()=>window.removeEventListener('nexusbro-clear-data',open);},[]);

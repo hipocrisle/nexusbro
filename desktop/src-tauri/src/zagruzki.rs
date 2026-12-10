@@ -55,8 +55,8 @@ fn zapisat(m:&HashMap<String,Zapis>){
     let items:Vec<_>=m.values().filter(|i|!i.privatnaya).collect();let path=put();if let Some(p)=path.parent(){let _=std::fs::create_dir_all(p);}let tmp=path.with_extension("tmp");
     if let Ok(b)=serde_json::to_vec(&items){if std::fs::write(&tmp,b).is_ok(){let _=std::fs::rename(tmp,path);}}
 }
-pub fn obnovit(super_id:&str,data:&Value){
-    let mut data=data.clone();let Some(dl)=data["download_id"].as_u64()else{return};let Some(pid)=data["engine_pid"].as_u64()else{return};
+pub fn obnovit(super_id:&str,data:&Value)->bool{
+    let mut data=data.clone();let Some(dl)=data["download_id"].as_u64()else{return false};let Some(pid)=data["engine_pid"].as_u64()else{return false};
     data["super_id"]=json!(super_id);data["id"]=json!(format!("{super_id}:{pid}:{dl}"));
     if let Ok(mut item)=serde_json::from_value::<Zapis>(data){
         let mut m=spisok().lock().unwrap();
@@ -65,8 +65,11 @@ pub fn obnovit(super_id:&str,data:&Value){
         if let Some(name)=std::path::Path::new(&item.path).file_name().filter(|s|!s.is_empty()){
             item.name=name.to_string_lossy().into_owned();
         }else if item.name.is_empty(){item.name=m.get(&item.id).map(|old|old.name.clone()).unwrap_or_default();}
+        let status_changed=m.get(&item.id).is_none_or(|old|old.status!=item.status);
         let persist=!m.contains_key(&item.id)||!["Загружается","Приостановлена"].contains(&item.status.as_str());m.insert(item.id.clone(),item);if persist{zapisat(&m);}
+        return status_changed;
     }
+    false
 }
 /// Уведомление оболочки об изменении загрузок. Payload пуст: ни имён, ни
 /// путей, ни URL — оболочка сама читает zagruzki_spisok. Первое событие
@@ -78,11 +81,11 @@ fn signal_due(last:&mut Option<std::time::Instant>,now:std::time::Instant,immedi
         _=>{*last=Some(now);true}
     }
 }
-pub fn signal(app:&tauri::AppHandle,data:&Value){
+pub fn signal(app:&tauri::AppHandle,data:&Value,status_changed:bool){
     use tauri::Emitter;
     static LAST:OnceLock<Mutex<Option<std::time::Instant>>>=OnceLock::new();
     let status=data["status"].as_str().unwrap_or("");
-    let immediate=status!="Загружается"&&status!="Приостановлена";
+    let immediate=status_changed||status!="Загружается";
     let due=LAST.get_or_init(||Mutex::new(None)).lock().map(|mut last|signal_due(&mut last,std::time::Instant::now(),immediate)).unwrap_or(true);
     if due{let _=app.emit("zagruzki-izmenilis",());}
 }
@@ -96,8 +99,17 @@ mod signal_tests{
         let mut last=None;
         assert!(signal_due(&mut last,start,false),"first event fires at once");
         assert!(!signal_due(&mut last,start+Duration::from_millis(200),false),"progress within 500ms is throttled");
-        assert!(signal_due(&mut last,start+Duration::from_millis(200),true),"terminal status fires immediately");
+        assert!(signal_due(&mut last,start+Duration::from_millis(200),true),"terminal or status transition fires immediately");
         assert!(signal_due(&mut last,start+Duration::from_millis(750),false),"progress after the window fires");
+    }
+    #[test]
+    fn pause_and_resume_transitions_are_not_throttled() {
+        let start = Instant::now();
+        let mut last = Some(start);
+        // Active progress tick within 500ms is throttled, but status transition (pause/resume) fires immediately.
+        assert!(!signal_due(&mut last, start + Duration::from_millis(50), false));
+        assert!(signal_due(&mut last, start + Duration::from_millis(60), true));
+        assert!(signal_due(&mut last, start + Duration::from_millis(90), true));
     }
 }
 pub fn ochistit_privatnye(super_id:&str){let mut m=spisok().lock().unwrap();m.retain(|_,i|!(i.privatnaya&&i.super_id==super_id));}
