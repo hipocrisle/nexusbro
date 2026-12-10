@@ -75,21 +75,36 @@ async function obnovit(
 
     // Скачивание не закрывает браузер: сайты остаются видимыми и доступными.
     // Скрывать движки нужно только перед запуском установщика.
-    soobshchit?.("Скачиваю обновление…");
-    let vsego = 0;
-    let polucheno = 0;
-    await update.download((sobytie) => {
-      if (sobytie.event === "Started" && sobytie.data.contentLength) {
-        vsego = sobytie.data.contentLength;
+    const MAX_DOWNLOAD_ATTEMPTS = 3;
+    const isTransientStreamError = (err: unknown) =>
+      /error decoding response body|connection reset|unexpected eof|broken pipe|timed out|network/i.test(String(err));
+    for (let attempt = 1; attempt <= MAX_DOWNLOAD_ATTEMPTS; attempt++) {
+      soobshchit?.(attempt === 1 ? "Скачиваю обновление…" : `Соединение оборвалось, повторяю скачивание (${attempt}/${MAX_DOWNLOAD_ATTEMPTS})…`);
+      let vsego = 0;
+      let polucheno = 0;
+      try {
+        await update.download((sobytie) => {
+          if (sobytie.event === "Started" && sobytie.data.contentLength) {
+            vsego = sobytie.data.contentLength;
+          }
+          if (sobytie.event === "Progress") {
+            polucheno += sobytie.data.chunkLength;
+            progress?.(polucheno, vsego);
+          }
+          if (sobytie.event === "Finished") {
+            progress?.(vsego || polucheno, vsego || polucheno);
+          }
+        }, { timeout: DOWNLOAD_TIMEOUT_MS });
+        break;
+      } catch (downloadErr) {
+        if (attempt < MAX_DOWNLOAD_ATTEMPTS && isTransientStreamError(downloadErr)) {
+          progress?.(0, vsego);
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          continue;
+        }
+        throw downloadErr;
       }
-      if (sobytie.event === "Progress") {
-        polucheno += sobytie.data.chunkLength;
-        progress?.(polucheno, vsego);
-      }
-      if (sobytie.event === "Finished") {
-        progress?.(vsego || polucheno, vsego || polucheno);
-      }
-    }, { timeout: DOWNLOAD_TIMEOUT_MS });
+    }
     soobshchit?.("Ставлю обновление…");
     await invoke("pokazat_dvizhki", { vidno: false });
     try {

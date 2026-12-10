@@ -31,11 +31,13 @@ const superIcons = [
 ];
 function superIcon(value?:string){return superIcons.some(([name])=>name===value)?(value??""):"";}
 function superColor(value?:string){return superColors.some(c=>c.value===value)?value:undefined;}
-function superNetLabel(v: { proxy?: string; proxy_trebuetsya?: boolean; zapushchena: boolean }): string {
+function superNetBadge(v: { proxy?: string; proxy_trebuetsya?: boolean; zapushchena: boolean; timezone?: string }): { kind: string; extra: string; warn?: boolean; direct?: boolean } {
   const raw = (v.proxy || "").trim();
-  if (!raw && v.proxy_trebuetsya) return "Нужен VPN!";
+  if (!raw && v.proxy_trebuetsya) return { kind: "Нужен VPN!", extra: "", warn: true };
   let kind = "Прямое";
+  let direct = true;
   if (raw) {
+    direct = false;
     const lower = raw.toLowerCase();
     if (lower.startsWith("vless://")) kind = "VLESS";
     else if (lower.startsWith("socks")) kind = "SOCKS5";
@@ -44,7 +46,8 @@ function superNetLabel(v: { proxy?: string; proxy_trebuetsya?: boolean; zapushch
     else if (raw.startsWith("{")) kind = "Xray";
     else kind = "Прокси";
   }
-  return v.zapushchena ? kind : `${kind} · Спит`;
+  const extra = v.timezone ? v.timezone.split("/").pop()?.replace(/_/g, " ") || "" : "";
+  return { kind, extra, direct };
 }
 
 type Nastrojki = {
@@ -458,12 +461,14 @@ export default function App() {
   const localClosed=cloudSaved.filter(v=>!v.privatnaya&&!v.id.startsWith("pvt-")&&!openedIds.has(v.id)&&!cloud.selected(v.id,v.privatnaya));
   const hasCloud=cloudOpen.length+cloudClosed.length>0;
   function syncCloud(){setOshibka("");void cloud.run().catch(error=>setOshibka(String(error)));}
-  function renderSuper(v:Vidno){return (
+  function renderSuper(v:Vidno){
+    const net = superNetBadge(v);
+    return (
             <div className="super-cloud-row" data-super-row={v.id} key={v.id}><button
               type="button"
               data-super-id={v.id}
               data-cloud-state={cloud.state(v.id,v.privatnaya)}
-              className={"vkladka" + (v.id === aktivnaya ? " aktivna" : "") + (dragSuper === v.id ? " drop-before" : "") + (superColor(v.cvet) ? " super-colored" : "") + (v.privatnaya ? " super-private" : "") + (cloud.selected(v.id,v.privatnaya)?" super-cloud-selected":"")}
+              className={"vkladka" + (v.id === aktivnaya ? " aktivna" : "") + (!v.zapushchena ? " is-sleeping" : "") + (dragSuper === v.id ? " drop-before" : "") + (superColor(v.cvet) ? " super-colored" : "") + (v.privatnaya ? " super-private" : "") + (cloud.selected(v.id,v.privatnaya)?" super-cloud-selected":"")}
               style={superColor(v.cvet) ? {"--super-color":v.cvet} as CSSProperties : undefined}
               title={v.nazvanie} aria-label={v.nazvanie + (v.privatnaya ? " — приватная супер-вкладка" : "")}
               draggable
@@ -488,15 +493,14 @@ export default function App() {
               <span className="super-avatar">
                 <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
                 <span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
-                <span
-                  className={"tochka" + (v.proxy_trebuetsya && !v.proxy ? " route-required" : v.zapushchena ? "" : " spit")}
-                  data-pryamo={v.proxy ? "net" : "da"}
-                  aria-hidden="true"
-                />
+                {net.warn && <span className="route-warn-dot" title="Нужен VPN!" aria-hidden="true" />}
               </span>
               <span className="super-meta">
                 <span className="imya">{v.nazvanie}</span>
-                <span className="super-subtitle">{superNetLabel(v)}</span>
+                <span className="super-subtitle">
+                  <span className={"super-net-badge" + (net.warn ? " warn" : net.direct ? " direct" : "")}>{net.kind}</span>
+                  {net.extra && <span className="super-net-extra">{net.extra}</span>}
+                </span>
               </span>
               {v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.7"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 9.5v1.5"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}
               <span className="krest" aria-label="Закрыть" onClick={(e) => zakrytVkladku(v.id, v.nazvanie, e)}>
@@ -507,8 +511,9 @@ export default function App() {
   function renderSaved(v:Nastrojki){return <div className="super-cloud-row super-cloud-row-saved" data-super-row={v.id} key={v.id}><button type="button" data-super-id={v.id} data-cloud-state={cloud.state(v.id)} data-cloud-saved="true" className={"vkladka super-cloud-saved"+(cloud.selected(v.id)?" super-cloud-selected":"")+(superColor(v.cvet)?" super-colored":"")} style={superColor(v.cvet)?{"--super-color":v.cvet} as CSSProperties:undefined} title={v.nazvanie} aria-label={v.nazvanie+" — сохранённая супер-вкладка, открыть"} data-super-hint={v.nazvanie+" · Сохранена на устройстве; открыть · "+cloud.label(v.id)} onClick={()=>void otkrytSohranennuyu(v.id)}>
     <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span><span className="super-cloud-saved-name"><span className="imya">{v.nazvanie}</span><small>Сохранена · открыть</small></span><span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
   </button></div>;}
+  const activeSuperColor = superColor(vkladki.find(v => v.id === aktivnaya)?.cvet);
   return (
-    <div className={"okno" + (youtubeFullscreen ? " youtube-fullscreen" : "") + (nastrojki.panel_svernuta ? " panel-svernuta" : "") + (tyanem ? " tyanem-panel" : "")} style={{ "--reika-w": (nastrojki.panel_svernuta ? 52 : nastrojki.panel_shirina) + "px" } as CSSProperties} onMouseDownCapture={(e) => { if(e.button!==0||editableTarget(e.target)||(e.target instanceof Element&&e.target.closest(".window-drag-space,.window-controls,.window-resize-edges")))return;void invoke("fokus_obolochke").catch(() => {}); }} onContextMenu={(e) => {if(!editableTarget(e.target))e.preventDefault();}}>
+    <div className={"okno" + (youtubeFullscreen ? " youtube-fullscreen" : "") + (nastrojki.panel_svernuta ? " panel-svernuta" : "") + (tyanem ? " tyanem-panel" : "")} style={{ "--reika-w": (nastrojki.panel_svernuta ? 52 : nastrojki.panel_shirina) + "px", ...(activeSuperColor ? { "--active-super-color": activeSuperColor } : {}) } as CSSProperties} onMouseDownCapture={(e) => { if(e.button!==0||editableTarget(e.target)||(e.target instanceof Element&&e.target.closest(".window-drag-space,.window-controls,.window-resize-edges")))return;void invoke("fokus_obolochke").catch(() => {}); }} onContextMenu={(e) => {if(!editableTarget(e.target))e.preventDefault();}}>
       {/* Рейка супер-вкладок слева — как список серверов в NexusSSH:
           горизонтальная полоса съедала высоту широкоформатников. */}
       <div className="reika">

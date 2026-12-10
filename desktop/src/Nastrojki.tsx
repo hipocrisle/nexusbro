@@ -15,21 +15,21 @@ export type NastrojkiApp = {
 };
 export const poUmolchaniyu: NastrojkiApp = {
   memory_saver: true, memory_saver_minutes: 30,
-  tema: "temnaya", shrift: "system", razmer_shrifta: 14, plotnost: "udobno", masshtab_stranic: 100, vyhody: [],
+  tema: "nexus", shrift: "system", razmer_shrifta: 14, plotnost: "udobno", masshtab_stranic: 100, vyhody: [],
   panel_shirina: 180, panel_svernuta: false, panel_zakladok: false, novaya_stranica: "about:blank", poisk: "duckduckgo", avtoobnovleniya: true, apparatnoe_uskorenie: true,
   reklama_uroven: "standart", reklama_isklyucheniya: [], reklama_chernyj: [],
 };
 export const shrifty: Record<string, string> = { system: 'system-ui, "Segoe UI", sans-serif', segoe: '"Segoe UI", system-ui, sans-serif', arial: 'Arial, sans-serif', verdana: 'Verdana, sans-serif', georgia: 'Georgia, serif', consolas: 'Consolas, "Liberation Mono", monospace' };
 type ThemePreview = { id: string; name: string; rail: string; bg: string; tab: string; accent: string; border: string; split?: boolean };
 const temy: ThemePreview[] = [
+  { id: "nexus", name: "Nexus", rail: "#0a0d11", bg: "#0c1116", tab: "#141e26", accent: "#4be3a6", border: "#1f2e3a" },
   { id: "temnaya", name: "Полночь", rail: "#1a1b1e", bg: "#202124", tab: "#34363d", accent: "#87d9a0", border: "#3c3e45" },
   { id: "svetlaya", name: "Светлая", rail: "#eef0f4", bg: "#f8f9fb", tab: "#ffffff", accent: "#237b52", border: "#c7cdd7" },
   { id: "grafit", name: "Графит", rail: "#1d1f22", bg: "#25272a", tab: "#3b3e45", accent: "#bbcaf0", border: "#484c53" },
-  { id: "nexus", name: "Nexus", rail: "#191c1e", bg: "#202324", tab: "#343e3b", accent: "#7eddab", border: "#40494a" },
   { id: "okean", name: "Океан", rail: "#192027", bg: "#20272e", tab: "#354653", accent: "#8ed4ef", border: "#435361" },
   { id: "sliva", name: "Слива", rail: "#211d25", bg: "#29242e", tab: "#46394f", accent: "#d5b3f1", border: "#53475e" },
   { id: "pesok", name: "Песок", rail: "#eee9df", bg: "#faf7f1", tab: "#fffdf9", accent: "#865c2e", border: "#c8beae" },
-  { id: "sistemnaya", name: "Как в системе", rail: "#1a1b1e", bg: "#f8f9fb", tab: "#34363d", accent: "#87d9a0", border: "#7a8594", split: true },
+  { id: "sistemnaya", name: "Как в системе", rail: "#0a0d11", bg: "#f8f9fb", tab: "#141e26", accent: "#4be3a6", border: "#5f707b", split: true },
 ];
 type Section = "vid" | "vkladki" | "set" | "privacy" | "about";
 export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updateStatus, onOpenDiagnostics }: { value: NastrojkiApp; onSave: (n: NastrojkiApp) => Promise<void>; onClose: () => void; onCheckUpdate?: () => void | Promise<void>; updateStatus?: string; onOpenDiagnostics?: () => void | Promise<void> }) {

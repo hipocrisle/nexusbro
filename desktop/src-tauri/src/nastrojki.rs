@@ -36,7 +36,7 @@ pub struct Nastrojki {
 impl Default for Nastrojki {
     fn default() -> Self {
         Self {
-            tema: "temnaya".into(),
+            tema: "nexus".into(),
             shrift: "system".into(), razmer_shrifta: 14, plotnost: "udobno".into(),
             memory_saver:true,memory_saver_minutes:30,
             masshtab_stranic: 100, vyhody: Vec::new(),

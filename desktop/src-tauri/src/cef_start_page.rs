@@ -90,7 +90,7 @@ fn palette(theme: &str) -> (&'static str, &'static str, &'static str, &'static s
         "svetlaya" => ("#f8f9fb", "#ffffff", "#d0d6e0", "#242830", "#5a6371", "#237b52"),
         "pesok" => ("#faf7f1", "#fffdf9", "#d6cbb8", "#353027", "#716553", "#865c2e"),
         "grafit" => ("#25272a", "#1d1f22", "#43474f", "#eff0f3", "#a9aeb8", "#bbcaf0"),
-        "nexus" => ("#202324", "#181b1d", "#3c4647", "#eef3f1", "#a3b1ad", "#7eddab"),
+        "nexus" => ("#0c1116", "#10161d", "#1d2a34", "#e9f4f0", "#7f9694", "#4be3a6"),
         "okean" => ("#20272e", "#181f26", "#3d4d5b", "#edf3f7", "#9fb4c4", "#8ed4ef"),
         "sliva" => ("#29242e", "#201c24", "#4d4158", "#f3eef7", "#b8a8c6", "#d5b3f1"),
         _ => ("#202124", "#191a1d", "#3a3d45", "#eceef2", "#a6aab6", "#87d9a0"),
@@ -123,8 +123,11 @@ fn render_html() -> Vec<u8> {
 :root{{--bg:{bg};--card:{card};--border:{border};--text:{text};--muted:{muted};--accent:{accent};}}
 *{{box-sizing:border-box}}
 html,body{{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}}
-body{{display:flex;flex-direction:column;align-items:center;padding:56px 24px 36px}}
-.wrap{{width:100%;max-width:760px;display:flex;flex-direction:column;gap:28px}}
+body{{display:flex;flex-direction:column;align-items:center;padding:56px 24px 36px;position:relative;overflow-x:hidden}}
+#nbRain{{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;opacity:.22;z-index:0}}
+.wrap{{position:relative;z-index:1;width:100%;max-width:760px;display:flex;flex-direction:column;gap:28px}}
+.rain-toggle{{position:fixed;right:16px;bottom:14px;z-index:2;padding:5px 10px;border-radius:8px;background:color-mix(in srgb,var(--card) 86%,transparent);border:1px solid var(--border);color:var(--muted);font:inherit;font-size:11px;cursor:pointer}}
+.rain-toggle:hover{{color:var(--text);border-color:var(--accent)}}
 .head{{display:flex;align-items:flex-end;justify-content:space-between;gap:16px}}
 .clock{{font-size:44px;font-weight:600;letter-spacing:-1.2px;line-height:1;font-variant-numeric:tabular-nums}}
 .date{{margin-top:6px;color:var(--muted);font-size:13px}}
@@ -151,6 +154,7 @@ body{{display:flex;flex-direction:column;align-items:center;padding:56px 24px 36
 </style>
 </head>
 <body>
+<canvas id="nbRain" aria-hidden="true"></canvas>
 <main class="wrap">
   <header class="head">
     <div><div class="clock" id="clock"></div><div class="date" id="date"></div></div>
@@ -171,6 +175,7 @@ body{{display:flex;flex-direction:column;align-items:center;padding:56px 24px 36
     <span class="tip"><kbd>Ctrl+P</kbd>Печать / PDF</span>
   </div>
 </main>
+<button type="button" class="rain-toggle" id="rainToggle" hidden>Матричный дождь</button>
 <script>
 const DATA={json};
 const engines={{google:"https://www.google.com/search?q=",yandex:"https://yandex.ru/search/?text=",duckduckgo:"https://duckduckgo.com/?q="}};
@@ -212,6 +217,46 @@ if(DATA.tiles&&DATA.tiles.length){{
   p.textContent=DATA.private_mode?"Приватные вкладки не показывают ваши сохранённые закладки и не пишут историю.":"Добавьте нужные сайты в закладки звёздочкой ★ в адресной строке — они сразу появятся здесь быстрыми плитками.";
   box.append(p);
 }}
+(function(){{
+  const cvs=document.getElementById("nbRain"),btn=document.getElementById("rainToggle");
+  if(!cvs||!btn)return;
+  const reduced=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const isNoir=DATA.theme==="nexus"||DATA.theme==="sistemnaya";
+  let stored=null;try{{stored=localStorage.getItem("nb_start_rain");}}catch{{}}
+  let on=stored!==null?stored==="1":(isNoir&&!reduced);
+  btn.hidden=false;
+  const ctx=cvs.getContext("2d");
+  const glyphs="01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンNEXUS";
+  let drops=[],timer=null;
+  function init(){{
+    cvs.width=Math.max(300,innerWidth);cvs.height=Math.max(300,innerHeight);
+    const cols=Math.floor(cvs.width/18);
+    drops=Array.from({{length:cols}},(_,i)=>(i*17+7)%Math.max(10,Math.floor(cvs.height/18)));
+    ctx.fillStyle="{bg}";ctx.fillRect(0,0,cvs.width,cvs.height);
+  }}
+  function step(){{
+    if(!on||document.hidden)return;
+    ctx.fillStyle="rgba(12,17,22,0.14)";
+    ctx.fillRect(0,0,cvs.width,cvs.height);
+    ctx.font="13px monospace";
+    for(let i=0;i<drops.length;i++){{
+      const ch=glyphs[(i*13+drops[i]*7)%glyphs.length];
+      const y=drops[i]*18;
+      ctx.fillStyle=(drops[i]%7===0)?"rgba(165,255,218,0.82)":"rgba(75,227,166,0.48)";
+      ctx.fillText(ch,i*18+4,y);
+      if(y>cvs.height&&((i*31+drops[i])%11===0))drops[i]=0;else drops[i]++;
+    }}
+  }}
+  function sync(){{
+    btn.textContent=on?"Дождь: Вкл":"Дождь: Выкл";
+    cvs.style.display=on?"block":"none";
+    if(timer){{clearInterval(timer);timer=null;}}
+    if(on){{init();for(let k=0;k<18;k++)step();timer=setInterval(step,75);}}
+  }}
+  btn.addEventListener("click",()=>{{on=!on;try{{localStorage.setItem("nb_start_rain",on?"1":"0");}}catch{{}}sync();}});
+  addEventListener("resize",()=>{{if(on)init();}});
+  sync();
+}})();
 </script>
 </body>
 </html>"#
