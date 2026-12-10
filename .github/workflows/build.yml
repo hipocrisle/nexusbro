@@ -276,15 +276,16 @@ jobs:
           esac
           curl -fSL --retry 3 -o xray.zip "https://github.com/XTLS/Xray-core/releases/latest/download/$ASSET"
           mkdir -p binaries
-          unzip -o -q xray.zip "$BIN" geoip.dat geosite.dat -d binaries
+          PY=$(command -v python3 || command -v python)
+          "$PY" -c "import sys, zipfile; z = zipfile.ZipFile('xray.zip'); [z.extract(n, 'binaries') for n in sys.argv[1:]]" "$BIN" geoip.dat geosite.dat
           test -s binaries/geoip.dat && test -s binaries/geosite.dat
           rm -f xray.zip
           if [ "$BIN" = "xray.exe" ]; then
-            python ../../tests/xray_namespace.py --source binaries/xray.exe --destination binaries/nexusbro-tunnel.exe --receipt binaries/nexusbro-tunnel.sha256.json
+            "$PY" ../../tests/xray_namespace.py --source binaries/xray.exe --destination binaries/nexusbro-tunnel.exe --receipt binaries/nexusbro-tunnel.sha256.json
             BIN=nexusbro-tunnel.exe
           fi
           chmod +x "binaries/$BIN" || true
-          python ../../tests/xray_assets.py --bin "binaries/$BIN"
+          "$PY" ../../tests/xray_assets.py --bin "binaries/$BIN"
       - uses: actions/download-artifact@v4
         with:
           name: youtube-minimal-muxer-${{ runner.os == 'Windows' && 'windows-x64' || 'linux-x64' }}
