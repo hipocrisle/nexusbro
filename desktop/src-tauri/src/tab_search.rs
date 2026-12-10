@@ -600,7 +600,7 @@ mod tests {
         session.zakrytye.push(closed.clone());closed.id=44;closed.privatnaya=true;
         session.zakrytye.push(closed);
         let mut out=Vec::new();
-        rows(&mut out,"super","Super","main",&session,false,1,1,&Default::default(),"guard");
+        rows(&mut out,"super","Super","globe","#5b9ee8","main",&session,false,1,1,&Default::default(),"guard");
         assert_eq!(out.len(),3);
         assert_eq!(out.iter().find(|row|!row.closed&&row.index==0).unwrap().last_active,20);
         assert_eq!(out.iter().find(|row|row.closed).unwrap().last_active,30);

@@ -327,11 +327,11 @@ jobs:
               before_sz="$(stat -c%s "$deb")"
               tmp_dir="$(mktemp -d)"
               dpkg-deb -R "$deb" "$tmp_dir/pkg"
-              dpkg-deb -Zxz -z6 -b "$tmp_dir/pkg" "$tmp_dir/repacked.deb"
+              dpkg-deb -Zxz -z3 -b "$tmp_dir/pkg" "$tmp_dir/repacked.deb"
               mv "$tmp_dir/repacked.deb" "$deb"
               rm -rf "$tmp_dir"
               after_sz="$(stat -c%s "$deb")"
-              echo "Repacked .deb with xz -6: ${before_sz} -> ${after_sz} bytes"
+              echo "Repacked .deb with xz -3: ${before_sz} -> ${after_sz} bytes"
               if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
                 rm -f "${deb}.sig"
                 app_ver="$(node -p "require('./src-tauri/tauri.conf.json').version")"
