@@ -319,6 +319,26 @@ jobs:
         run: |
           rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
           npm run tauri build -- --target ${{ matrix.target }}
+          if [ "${{ matrix.os }}" != "windows-latest" ]; then
+            shopt -s nullglob
+            debs=(src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb)
+            if [ "${#debs[@]}" -eq 1 ]; then
+              deb="${debs[0]}"
+              before_sz="$(stat -c%s "$deb")"
+              tmp_dir="$(mktemp -d)"
+              dpkg-deb -R "$deb" "$tmp_dir/pkg"
+              dpkg-deb -Zxz -z6 -b "$tmp_dir/pkg" "$tmp_dir/repacked.deb"
+              mv "$tmp_dir/repacked.deb" "$deb"
+              rm -rf "$tmp_dir"
+              after_sz="$(stat -c%s "$deb")"
+              echo "Repacked .deb with xz -6: ${before_sz} -> ${after_sz} bytes"
+              if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+                rm -f "${deb}.sig"
+                app_ver="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+                npx tauri signer sign -p "" --app-version "$app_ver" "$deb"
+              fi
+            fi
+          fi
       - name: Run Rust library unit tests
         working-directory: desktop/src-tauri
         shell: bash

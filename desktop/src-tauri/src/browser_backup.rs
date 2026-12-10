@@ -89,7 +89,7 @@ fn bounded(value: &str, max: usize) -> Result<()> {
     }
 }
 fn url(value: &str, blank: bool) -> Result<String> {
-    if blank && value == "about:blank" {
+    if blank && (value == "about:blank" || value == "nb-start://newtab") {
         return Ok(value.into());
     }
     bounded(value, 8192)?;

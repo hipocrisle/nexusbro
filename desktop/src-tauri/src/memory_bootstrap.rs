@@ -148,7 +148,7 @@ impl Bootstrap {
 fn requires_native_host_navigation(target: &str) -> bool {
     reqwest::Url::parse(target)
         .ok()
-        .is_some_and(|u| matches!(u.scheme(), "file" | "nb-lite"))
+        .is_some_and(|u| matches!(u.scheme(), "file" | "nb-lite" | "nb-start"))
 }
 
 fn finish(browser: &Browser, setup: &Arc<Bootstrap>, approved: bool) {
@@ -490,6 +490,7 @@ mod owned_blank_tests {
         assert!(requires_native_host_navigation(
             "nb-lite://player/0123456789abcdef0123456789abcdef0123456789abcdef/player.html"
         ));
+        assert!(requires_native_host_navigation("nb-start://newtab"));
         assert!(!requires_native_host_navigation("https://example.com/"));
         assert!(!requires_native_host_navigation("about:blank"));
     }

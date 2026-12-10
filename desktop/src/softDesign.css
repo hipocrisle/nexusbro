@@ -143,6 +143,8 @@ button:disabled { cursor:default; }
 .navigaciya .browser-menu-button { flex:0 0 32px; width:32px; min-width:32px; height:32px; border-radius:9px; padding:6px; }
 .navigaciya .protection-button { flex:0 0 auto; width:auto; min-width:32px; height:32px; border-radius:9px; padding:0 9px; gap:5px; background:var(--fon); border:1px solid var(--kraj); color:var(--tekst); }
 .navigaciya .protection-button svg { color:var(--akcent); }
+.navigaciya .protection-button.paused svg { color:var(--tiho); opacity:.75; }
+.navigaciya .protection-button.paused { border-style:dashed; }
 .navigaciya .protection-button .protection-count { display:inline; font-size:12px; font-weight:550; font-variant-numeric:tabular-nums; color:var(--tekst); }
 :root[data-tesno="da"] .navigaciya .protection-button { width:32px; padding:6px; gap:0; }
 :root[data-tesno="da"] .navigaciya .protection-button .protection-count { display:none !important; }
@@ -229,6 +231,10 @@ button:disabled { cursor:default; }
 .security-panel input:not([type="checkbox"]) { min-height:38px; border-radius:9px; }
 .tab-search-popup { border-radius:12px; }
 .tab-search-row { border-radius:9px; }
+.tab-audio-btn { flex:none; width:20px; height:20px; padding:0; border:none; border-radius:6px; background:transparent; color:var(--akcent); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+.tab-audio-btn:hover { background:var(--hover); }
+.tab-audio-btn.muted { color:var(--tiho); }
+.obychnaya.zakreplena .tab-audio-btn { position:absolute; right:2px; bottom:2px; width:15px; height:15px; background:var(--fon2); border-radius:4px; }
 :root[data-plotnost="kompaktno"] .vkladka { min-height:36px; padding-block:6px; }
 :root[data-plotnost="kompaktno"] .navigaciya { min-height:42px; padding-block:4px; }
 @media(max-width:850px) {

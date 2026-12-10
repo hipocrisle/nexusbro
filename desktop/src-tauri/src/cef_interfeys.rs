@@ -25,18 +25,36 @@ wrap_keyboard_handler! {
             if e.type_==KeyEventType::CHAR{if let Some(b)=browser.as_ref(){crate::memory_guard::edited(b.identifier());}return 0;}
             if e.type_ != KeyEventType::RAWKEYDOWN && e.type_ != KeyEventType::KEYDOWN { return 0 }
             let ctrl = e.modifiers & (1 << 2) != 0;
-            if ctrl && e.modifiers & (1 << 3) != 0 {if let Some(b)=browser.as_ref(){crate::memory_guard::edited(b.identifier());}return 0;}
+            let alt = e.modifiers & (1 << 3) != 0;
+            if ctrl && alt {if let Some(b)=browser.as_ref(){crate::memory_guard::edited(b.identifier());}return 0;}
             let key=shortcut_code(e);
             let shift = e.modifiers & (1 << 1) != 0;
             // Embedded browsers use Alloy: unlike Chrome runtime, Escape is
             // the embedder's responsibility (CefBrowserHost::ExitFullscreen).
             // A real unmodified key acts only on the event's native browser.
-            if key==27 && !ctrl && !shift && e.modifiers & (1 << 3)==0 {
+            if key==27 && !ctrl && !shift && !alt {
                 if let Some(host)=browser.as_ref().and_then(|b|b.host()) {
                     if host.is_fullscreen()!=0 {host.exit_fullscreen(1);return 1;}
                 }
             }
+            if alt && !ctrl && !shift && key == 37 {
+                let _ = self.tx.send(Sobytie::Komanda(Komanda::Nazad { id: self.id }));
+                return 1;
+            }
+            if alt && !ctrl && !shift && key == 39 {
+                let _ = self.tx.send(Sobytie::Komanda(Komanda::Vpered { id: self.id }));
+                return 1;
+            }
+            if alt {
+                return 0;
+            }
             if !ctrl&&shift&&key==27{let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"browser-tasks","id":self.id})));return 1;}
+            if !ctrl&&!shift&&key==122{let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"toggle-fullscreen","id":self.id})));return 1;}
+            if (!ctrl&&key==114)||(ctrl&&key==71){let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"poisk-next","id":self.id,"vpered":!shift})));return 1;}
+            if ctrl&&matches!(key,187|107){let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"zoom-step","id":self.id,"delta":1})));return 1;}
+            if ctrl&&matches!(key,189|109){let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"zoom-step","id":self.id,"delta":-1})));return 1;}
+            if ctrl&&!shift&&matches!(key,48|96){let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"zoom-step","id":self.id,"delta":0})));return 1;}
+            if ctrl&&!shift&&(49..=57).contains(&key){let _=self.tx.send(Sobytie::Komanda(Komanda::VybratPoIndeksu{indeks:(key-49) as usize,poslednyaya:key==57}));return 1;}
             if ctrl&&shift&&key==65{let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"tab-search","id":self.id})));return 1;}
             if ctrl&&shift&&key==76{let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"browser-lock","id":self.id})));return 1;}
             if ctrl&&shift&&key==46{let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"ochistit-dannye","id":self.id})));return 1;}
@@ -55,6 +73,7 @@ wrap_keyboard_handler! {
                 116 => Some(if ctrl { Komanda::ObnovitBezKesha { id: self.id } } else { Komanda::Obnovit { id: self.id } }),
                 123 => Some(Komanda::Instrumenty { id: self.id }),
                 73 if ctrl && shift => Some(Komanda::Instrumenty { id: self.id }),
+                80 if ctrl && !shift => Some(Komanda::Pechat { id: self.id }),
                 83 if ctrl && !shift => Some(Komanda::SohranitStranitsu { id: self.id }),
                 85 if ctrl => Some(Komanda::Iskhodnik { id: self.id }),
                 87 if ctrl => Some(Komanda::Zakryt { id: self.id }),

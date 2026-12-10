@@ -35,6 +35,7 @@ pub(crate) enum Sobytie {
     Zagolovok(u64, i32, String),
     Adres(u64, i32, String),
     Zagruzka(u64, i32, bool, bool, bool),
+    Zvuk(u64, i32, bool),
     Zakryta(u64, Option<i32>),
     MemoryRefused(u64, i32),
     RouteRefused(u64,i32),
@@ -66,6 +67,10 @@ wrap_display_handler! {
             if let Some(index)=message.and_then(|m|m.to_string().strip_prefix("__NEXUSBRO_LIGHT_CAPTION__:").filter(|s|s.len()<=4).and_then(|s|s.parse::<i32>().ok())) {if let Some(browser)=browser.as_ref(){crate::cef_youtube_captions::select(browser,index,self.tx.clone());}return 1;}
             if message.is_some_and(|m|matches!(m.to_string().as_str(),"__NEXUSBRO_LIGHT_READY__"|"__NEXUSBRO_LIGHT_TICK__")){
                 if let Some(browser)=browser.as_ref(){crate::cef_youtube_resume::on_tick(browser,message.is_some_and(|m|m.to_string()=="__NEXUSBRO_LIGHT_READY__"));}return 1;
+            }
+            if let Some(flag)=message.map(|m|m.to_string()).and_then(|m|m.strip_prefix("__NEXUSBRO_AUDIO__:").map(str::to_owned)).filter(|v|v=="0"||v=="1"){
+                if let Some(browser)=browser.as_ref(){let _=self.tx.send(Sobytie::Zvuk(self.id,browser.identifier(),flag=="1"));}
+                return 1;
             }
             if let Some(data)=message.map(|m|m.to_string()).and_then(|m|m.strip_prefix("__NEXUSBRO_COSMETIC__").map(str::to_owned)).filter(|s|s.len()<16000).and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()){
                 let host=browser.as_ref().and_then(|b|b.main_frame()).and_then(|f|reqwest::Url::parse(&CefString::from(&f.url()).to_string()).ok()).and_then(|u|u.host_str().map(str::to_owned)).unwrap_or_default();
@@ -112,6 +117,15 @@ wrap_load_handler! {
             if self.bootstrap.waiting_for_target(){return;}
             if self.bootstrap.approved(){if let (Some(browser),Some(frame))=(browser.as_ref(),frame.as_ref()){crate::cef_youtube_resume_fixture::loaded(browser,frame);}}
             if frame.as_ref().is_some_and(|f|f.is_main()!=0){if let Some(b)=browser.as_ref(){if !self.bootstrap.native_popup_window(){crate::password_cef::install(b,self.id,self.privatnaya,self.tx.clone());}let _=self.tx.send(Sobytie::MemoryLoaded(self.id,b.identifier(),frame.as_ref().map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default()));}}
+            if frame.as_ref().is_some_and(|f|f.is_main()!=0){
+                if let Some(f)=frame.as_ref(){
+                    let url=CefString::from(&f.url()).to_string();
+                    if url.starts_with("http://")||url.starts_with("https://")||url.starts_with("nb-lite://"){
+                        const AUDIO_OBSERVER:&str=r#"(function(){if(window.__nbAudioObs)return;window.__nbAudioObs=1;let last=false;const active=()=>{for(const m of document.querySelectorAll('audio,video')){if(!m.paused&&!m.ended&&!m.muted&&m.volume>0&&m.readyState>=2)return true;}return false;};const sync=()=>{const cur=active();if(cur!==last){last=cur;console.debug('__NEXUSBRO_AUDIO__:'+(cur?'1':'0'));}};for(const ev of ['play','playing','pause','ended','volumechange','emptied','abort']){document.addEventListener(ev,sync,true);}sync();})();"#;
+                        f.execute_java_script(Some(&CefString::from(AUDIO_OBSERVER)),None,0);
+                    }
+                }
+            }
             if !crate::borba_s_reklamoy::vklyuchena() { return; }
             if let Some(f) = frame {
                 if f.is_main() != 0 {
@@ -1310,7 +1324,7 @@ impl Rabota {
                     Komanda::Perevesti{..} | Komanda::PerevodOriginal{..} |
                     Komanda::PerevodOtvet{..} | Komanda::PerevodAvto{..} | Komanda::FonKonteynera{..} | Komanda::OchistitDannye{..} | Komanda::DannyeStatistika{..} | Komanda::PasswordForm{..} | Komanda::PasswordsEnabled{..} | Komanda::BrowserLocked{..} | Komanda::PageContextChoose{..} | Komanda::Instrumenty{..} |
                     Komanda::Issledovat{..} | Komanda::InstrumentyRazmer{..} |
-                    Komanda::ZagruzkaUpravlenie{..} | Komanda::Masshtab{..}));
+                    Komanda::ZagruzkaUpravlenie{..} | Komanda::Masshtab{..} | Komanda::Pechat{..} | Komanda::ReklamaNastroyki{..}));
             let private_command=matches!(&sobytie,Sobytie::Komanda(Komanda::NovayaPrivatnaya{..}));
             let memory_automatic=matches!(&sobytie,Sobytie::Komanda(Komanda::MemoryAuto{..}));
             match sobytie {
@@ -1911,7 +1925,7 @@ impl Rabota {
                     }
                     sleep_requests.remove(&id);memory_registrations.remove(&id);memory_scroll.remove(&id);memory_last_used.remove(&id);
                     crate::poisk::ochistit(id);
-                    if let Some(mut tab)=s.vkladki.iter().find(|v|v.id==id&&!v.privatnaya&&v.adres!="about:blank").cloned(){tab.closed_at=Sessiya::now();s.zakrytye.push(tab);if s.zakrytye.len()>30{s.zakrytye.remove(0);}}
+                    if let Some(mut tab)=s.vkladki.iter().find(|v|v.id==id&&!v.privatnaya&&v.adres!="about:blank"&&!v.adres.starts_with("nb-start://")).cloned(){tab.closed_at=Sessiya::now();s.zakrytye.push(tab);if s.zakrytye.len()>30{s.zakrytye.remove(0);}}
                     if s.aktivnaya == id {
                         // The close callback can arrive in a later relay tick
                         // than Komanda::Zakryt. Preserve focus for the neighbour.
@@ -1995,6 +2009,50 @@ impl Rabota {
                         fokus_klaviatury = true;
                     }
                 }
+                Sobytie::Komanda(Komanda::VybratPoIndeksu { indeks, poslednyaya }) => {
+                    let target = if poslednyaya {
+                        s.vkladki.last()
+                    } else {
+                        s.vkladki.get(indeks)
+                    };
+                    if let Some(v) = target {
+                        let next_id = v.id;
+                        if s.aktivnaya != next_id {
+                            if let Some(old) = brauzery.get(&s.aktivnaya) {
+                                crate::cef_youtube_fullscreen::leave_browser(old, s.aktivnaya, tx);
+                            }
+                            s.aktivnaya = next_id;
+                            fokus = true;
+                            fokus_klaviatury = true;
+                        }
+                    }
+                }
+                Sobytie::Komanda(Komanda::Pechat { id }) => {
+                    if let Some(h) = brauzery.get(&id).and_then(|b| b.host()) {
+                        h.print();
+                    }
+                }
+                Sobytie::Komanda(Komanda::Zvuk { id, muted }) => {
+                    if let Some(h) = brauzery.get(&id).and_then(|b| b.host()) {
+                        h.set_audio_muted(i32::from(muted));
+                        let actual = h.is_audio_muted() != 0;
+                        if let Some(v) = s.vkladki.iter_mut().find(|v| v.id == id) {
+                            v.bez_zvuka = actual;
+                        }
+                    } else if let Some(v) = s.vkladki.iter_mut().find(|v| v.id == id) {
+                        v.bez_zvuka = muted;
+                    }
+                }
+                Sobytie::Zvuk(id, identity, audible) => {
+                    if !brauzery.get(&id).is_some_and(|b| b.identifier() == identity) { continue; }
+                    if let Some(v) = s.vkladki.iter_mut().find(|v| v.id == id) {
+                        if v.zvuk != audible {
+                            v.zvuk = audible;
+                        } else {
+                            continue;
+                        }
+                    }
+                }
                 Sobytie::Komanda(Komanda::Masshtab { procent }) => {
                     for extra in extras.values(){let _=extra.tx.send(Sobytie::Komanda(Komanda::Masshtab{procent}));}
                     let level = (procent.clamp(50, 200) as f64 / 100.0).ln() / 1.2_f64.ln();
@@ -2036,6 +2094,9 @@ impl Rabota {
                         // restored lazy tabs. A real unlock may resume them.
                         fokus=true;fokus_klaviatury=was_locked&&!brauzery.contains_key(&s.aktivnaya);layout_dirty=true;
                     }
+                }
+                Sobytie::Komanda(Komanda::ReklamaNastroyki { uroven, isklyucheniya, chernyj }) => {
+                    crate::spisok_reklamy::obnovit_pravila(&uroven, &isklyucheniya, &chernyj);
                 }
                 Sobytie::Komanda(Komanda::PasswordsEnabled{enabled})=>{
                     crate::password_cef::enabled(enabled);
@@ -2181,6 +2242,7 @@ impl Rabota {
                         let _=tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"perevod","id":id,"original":!avto_dlya(perevod_avto,id,&u),"auto":avto_dlya(perevod_avto,id,&u),"done":0,"total":0})));
                     }
                     if let Some(v) = s.vkladki.iter_mut().find(|v| v.id == id) {
+                        if changed { v.zvuk = false; }
                         // CEF сообщает underlying URL даже для view-source. Режим
                         // сохраняем для адресной строки и восстановления сессии;
                         // явный Pereyti выше предварительно меняет v.adres.

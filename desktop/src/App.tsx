@@ -12,7 +12,8 @@ import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import Icon from "./Icons";
-import Blokirovki, { Zhurnal } from "./Blokirovki";
+import Blokirovki, { ProtectionRulesPatch, Zhurnal } from "./Blokirovki";
+import { hostMatchesList, normalizeDomainInput } from "./ProtectionRulesTab";
 import {listenWindow as listen} from "./windowEvents";
 import NastrojkiOkno, { NastrojkiApp, poUmolchaniyu, shrifty, Vyhod } from "./Nastrojki";
 import ObychnyeVkladki from "./ObychnyeVkladki";
@@ -69,6 +70,7 @@ export default function App() {
   useEffect(()=>{if(new URLSearchParams(location.search).has("okno"))void invoke("okno_gotovo").catch(e=>setOshibka(String(e)));},[]);
   const [versiya, setVersiya] = useState("");
   const [dragSuper, setDragSuper] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<{ id: number; adres: string } | null>(null);
   const [zashchita, setZashchita] = useState<Zhurnal | null>(null);
   const zhurnalOtkryt = zashchita !== null;
   useEffect(() => {
@@ -223,19 +225,18 @@ export default function App() {
       setAktivnaya(await invoke<string | null>("aktivnaya"));
       soobshchitMesto();
     });
-    // Счётчик резки — редко, раз в три секунды: чаще незачем.
-    const chasy = setInterval(async () => {
-      const id = aktivnayaRef.current;
-      if (!id) return;
-      const [rez] = await invoke<[number, number]>("schet_rezki", { id });
-      setZarezano(rez);
-    }, 3000);
+    // Счётчик резки обновляется по событию из ядра (без фонового поллинга).
+    const otpiskaZashchity = listen<{ id: string; zarezano: number }>("zashchita-izmenilas", (e) => {
+      if (e.payload?.id && e.payload.id === aktivnayaRef.current) {
+        setZarezano(Number(e.payload.zarezano) || 0);
+      }
+    });
     return () => {
       window.removeEventListener("resize", soobshchitMesto);
       observer.disconnect();
       otpiska.then((f) => f());
       otpiskaOshibki.then((f) => f());
-      clearInterval(chasy);
+      otpiskaZashchity.then((f) => f());
     };
   }, [soobshchitMesto]);
 
@@ -403,7 +404,37 @@ export default function App() {
 
   useEffect(() => {
     aktivnayaRef.current = aktivnaya;
+    if (!aktivnaya) { setZarezano(0); return; }
+    let live = true;
+    void invoke<[number, number]>("schet_rezki", { id: aktivnaya }).then(([rez]) => {
+      if (live && aktivnayaRef.current === aktivnaya) setZarezano(rez);
+    }).catch(() => {});
+    return () => { live = false; };
   }, [aktivnaya]);
+
+  const currentHost = (() => {
+    const raw = activeTab?.adres || "";
+    if (!/^https?:\/\//i.test(raw)) return "";
+    try { return normalizeDomainInput(new URL(raw).hostname); } catch { return ""; }
+  })();
+  const currentHostPaused = !!currentHost && hostMatchesList(currentHost, nastrojki.reklama_isklyucheniya ?? []);
+
+  async function updateProtectionRules(patch: ProtectionRulesPatch, reloadCurrent = false) {
+    const next: NastrojkiApp = {
+      ...nastrojkiRef.current,
+      ...(patch.reklama_uroven !== undefined ? { reklama_uroven: patch.reklama_uroven } : {}),
+      ...(patch.reklama_isklyucheniya !== undefined ? { reklama_isklyucheniya: patch.reklama_isklyucheniya } : {}),
+      ...(patch.reklama_chernyj !== undefined ? { reklama_chernyj: patch.reklama_chernyj } : {}),
+    };
+    await sohranitNastrojki(next);
+    const id = aktivnayaRef.current;
+    if (id) {
+      void invoke<Zhurnal>("zhurnal_rezki", { id }).then(setZashchita).catch(() => {});
+      if (reloadCurrent && activeTab?.id) {
+        void invoke("obychnaya_komanda", { id, komanda: { deystvie: "obnovit", id: activeTab.id } }).catch(() => {});
+      }
+    }
+  }
 
   async function otkrytZashchitu() {
     if (!aktivnaya) return;
@@ -527,9 +558,9 @@ export default function App() {
       <div className="kolonka">
         {/* Тонкая полоса сверху: имя активной супер-вкладки и счётчики.
             Здесь же позже появятся обычные вкладки активной супер-вкладки. */}
-        <ObychnyeVkladki panelZakladok={!!nastrojki.panel_zakladok} masshtabStranic={nastrojki.masshtab_stranic} onToggleBookmarks={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_zakladok:!nastrojkiRef.current.panel_zakladok}).catch(e=>setOshibka(String(e)));}} poleKontenta={mesto} novayaStranica={nastrojki.novaya_stranica} poisk={nastrojki.poisk} id={aktivnaya} nazvanie={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""}>
+        <ObychnyeVkladki onActiveTabChange={setActiveTab} panelZakladok={!!nastrojki.panel_zakladok} masshtabStranic={nastrojki.masshtab_stranic} onToggleBookmarks={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_zakladok:!nastrojkiRef.current.panel_zakladok}).catch(e=>setOshibka(String(e)));}} poleKontenta={mesto} novayaStranica={nastrojki.novaya_stranica} poisk={nastrojki.poisk} id={aktivnaya} nazvanie={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""}>
           {obnovlenie && <span className="schet" title="Обновление">{obnovlenie}</span>}
-          {aktivnaya && <button type="button" className="schet protection-button" title={"Защита · Заблокировано: "+zarezano} aria-label="Защита супер-вкладки" onClick={() => void otkrytZashchitu()}><Icon name="shield" size={17} /><span className="protection-count">{zarezano}</span></button>}
+          {aktivnaya && <button type="button" className={"schet protection-button" + (currentHostPaused ? " paused" : "")} title={currentHostPaused ? `Защита на паузе для ${currentHost} · Заблокировано: ${zarezano}` : "Защита · Заблокировано: "+zarezano} aria-label="Защита супер-вкладки" onClick={() => void otkrytZashchitu()}><Icon name="shield" size={17} /><span className="protection-count">{currentHostPaused ? "Пауза" : zarezano}</span></button>}
         </ObychnyeVkladki>
         {oshibka && !dialog && (
           <div className="oshibka app-error-banner" role="alert">
@@ -643,7 +674,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {zashchita && <Blokirovki journal={zashchita} name={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""} onClose={() => { setZashchita(null); void invoke("pokazat_dvizhki", { vidno: true }); }} />}
+      {zashchita && <Blokirovki journal={zashchita} name={vkladki.find((v) => v.id === aktivnaya)?.nazvanie ?? ""} currentHost={currentHost} level={nastrojki.reklama_uroven || "standart"} allowlist={nastrojki.reklama_isklyucheniya ?? []} blocklist={nastrojki.reklama_chernyj ?? []} onUpdateRules={updateProtectionRules} onClose={() => { setZashchita(null); void invoke("pokazat_dvizhki", { vidno: true }); }} />}
       {diagnostika !== null && (
         <div className="zatemnenie diagnostika-overlay">
           <div className="dialog diagnostika-okno" onClick={(e) => e.stopPropagation()}>

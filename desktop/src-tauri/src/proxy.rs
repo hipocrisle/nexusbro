@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::spisok_reklamy::SPISOK;
+use crate::spisok_reklamy::vsego_pravil;
 
 /// Куда уводить трафик вкладки.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,10 +78,31 @@ pub struct Schet {
     pub udaleny_elementy:AtomicU64,
     pub zhurnal: Mutex<VecDeque<Blokirovka>>,
     pub pravila: Mutex<std::collections::HashMap<String, u64>>,
+    on_change: Mutex<Option<(Arc<dyn Fn(u64) + Send + Sync>, Option<std::time::Instant>)>>,
 }
 impl Schet {
+    pub fn set_on_change(&self, cb: Arc<dyn Fn(u64) + Send + Sync>) {
+        if let Ok(mut slot) = self.on_change.lock() {
+            *slot = Some((cb, None));
+        }
+    }
+    fn notify(&self, immediate: bool) {
+        let count = self.zarezano.load(Ordering::Relaxed);
+        let cb = self.on_change.lock().ok().and_then(|mut slot| {
+            let (cb, last) = slot.as_mut()?;
+            let now = std::time::Instant::now();
+            if !immediate && last.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(400)) {
+                return None;
+            }
+            *last = Some(now);
+            Some(cb.clone())
+        });
+        if let Some(cb) = cb {
+            cb(count);
+        }
+    }
     pub fn snimok(&self, vklyuchena: bool) -> ZhurnalRezki {
-        ZhurnalRezki { vklyuchena, udaleny_elementy:self.udaleny_elementy.load(Ordering::Relaxed), pravila_vsego: SPISOK.len(), summy: self.pravila.lock().map(|p| p.iter().map(|(k,v)| (k.clone(),*v)).collect()).unwrap_or_default(), zarezano: self.zarezano.load(Ordering::Relaxed), propushcheno: self.propushcheno.load(Ordering::Relaxed),
+        ZhurnalRezki { vklyuchena, udaleny_elementy:self.udaleny_elementy.load(Ordering::Relaxed), pravila_vsego: vsego_pravil(), summy: self.pravila.lock().map(|p| p.iter().map(|(k,v)| (k.clone(),*v)).collect()).unwrap_or_default(), zarezano: self.zarezano.load(Ordering::Relaxed), propushcheno: self.propushcheno.load(Ordering::Relaxed),
             zapisi: self.zhurnal.lock().map(|v| v.iter().cloned().collect()).unwrap_or_default() }
     }
     pub fn blok(&self, host: &str, pravilo: &str, metod: &str) {
@@ -92,12 +113,14 @@ impl Schet {
                 kolichestvo:1,vremya_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64 });
             v.truncate(200);
         }
+        self.notify(false);
     }
     pub fn kosmetika(&self,host:&str,rule:&str,count:u64){
         self.udaleny_elementy.fetch_add(count,Ordering::Relaxed);
         if let Ok(mut v)=self.zhurnal.lock(){v.push_front(Blokirovka{domen:host.into(),pravilo:rule.into(),metod:"DOM".into(),kolichestvo:count,vremya_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64});v.truncate(200);}
+        self.notify(false);
     }
-    pub fn ochistit(&self){self.zarezano.store(0,Ordering::Relaxed);self.propushcheno.store(0,Ordering::Relaxed);self.udaleny_elementy.store(0,Ordering::Relaxed);if let Ok(mut v)=self.zhurnal.lock(){v.clear();}if let Ok(mut v)=self.pravila.lock(){v.clear();}}
+    pub fn ochistit(&self){self.zarezano.store(0,Ordering::Relaxed);self.propushcheno.store(0,Ordering::Relaxed);self.udaleny_elementy.store(0,Ordering::Relaxed);if let Ok(mut v)=self.zhurnal.lock(){v.clear();}if let Ok(mut v)=self.pravila.lock(){v.clear();}self.notify(true);}
 
 }
 

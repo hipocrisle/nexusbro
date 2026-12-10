@@ -88,13 +88,92 @@ pub async fn novoe_okno(app:tauri::AppHandle,s:tauri::State<'_,Sostoyanie>,id:Op
     if crate::app_shutdown_parent::is_draining(){return Err("Браузер завершает работу".into());}
     create_window(&app,&s,id,privatnaya,None)
 }
+#[tauri::command]
+pub async fn vynesti_vkladku_v_okno(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    s: tauri::State<'_, Sostoyanie>,
+    id: String,
+    tab_id: u64,
+    adres: String,
+    privatnaya: bool,
+) -> Result<(), String> {
+    if crate::browser_lock::locked_global() {
+        return Err("Браузер заблокирован".into());
+    }
+    if crate::app_shutdown_parent::is_draining() {
+        return Err("Браузер завершает работу".into());
+    }
+    let clean_url = if adres.is_empty() {
+        "about:blank".to_string()
+    } else if adres == "about:blank"
+        || crate::cef_start_page::is_start_url(&adres)
+        || reqwest::Url::parse(&adres)
+            .ok()
+            .is_some_and(|u| matches!(u.scheme(), "http" | "https"))
+    {
+        adres
+    } else {
+        return Err("Эту вкладку нельзя перенести в новое окно".into());
+    };
+    let label = window.label().to_owned();
+    let (source_route, tab_count) = if label == "main" {
+        let tabs = s.vkladki.lock().map_err(|_| "Список занят")?;
+        let sess = tabs.get(&id).and_then(|v| v.obychnye.as_ref());
+        let route = sess
+            .and_then(|sess| sess.vkladki.iter().find(|t| t.id == tab_id))
+            .map(|t| t.route.clone())
+            .unwrap_or_default();
+        (route, sess.map(|sess| sess.vkladki.len()).unwrap_or(0))
+    } else {
+        let windows = s.okna.0.lock().map_err(|_| "Список окон занят")?;
+        let sess = windows
+            .get(&label)
+            .filter(|w| w.super_id == id)
+            .and_then(|w| w.sessiya.as_ref());
+        let route = sess
+            .and_then(|sess| sess.vkladki.iter().find(|t| t.id == tab_id))
+            .map(|t| t.route.clone())
+            .unwrap_or_default();
+        (route, sess.map(|sess| sess.vkladki.len()).unwrap_or(0))
+    };
+    let _claim = crate::super_hibernation_parent::ViewClaim::new(&id);
+    crate::super_hibernation_parent::ensure_view_ready(&app, &s, &id).await?;
+    if crate::app_shutdown_parent::is_draining() {
+        return Err("Браузер завершает работу".into());
+    }
+    let mut init = Sessiya::novaya(&clean_url);
+    if let Some(first) = init.vkladki.first_mut() {
+        first.privatnaya = privatnaya;
+        first.route = source_route;
+    }
+    create_window_with_session(&app, &s, id.clone(), privatnaya, None, Some(init))?;
+    if tab_count > 1 {
+        if let Ok(ch) = kanal(&s, &label, &id) {
+            let close = Komanda::Zakryt { id: tab_id };
+            let cmd = if label == "main" {
+                close
+            } else {
+                Komanda::OknoKomanda {
+                    label,
+                    komanda: Box::new(close),
+                }
+            };
+            let _ = ch.try_send(cmd);
+        }
+    }
+    Ok(())
+}
 fn create_window(app:&tauri::AppHandle,s:&Sostoyanie,id:String,privatnaya:bool,recovery:Option<crate::window_recovery::WindowSession>)->Result<(),String>{
+    create_window_with_session(app,s,id,privatnaya,recovery,None)
+}
+fn create_window_with_session(app:&tauri::AppHandle,s:&Sostoyanie,id:String,privatnaya:bool,recovery:Option<crate::window_recovery::WindowSession>,initial:Option<Sessiya>)->Result<(),String>{
     let _claim=crate::super_hibernation_parent::ViewClaim::new(&id);
     static NEXT:AtomicU64=AtomicU64::new(1);
     let label=loop{let label=format!("browser-{}",NEXT.fetch_add(1,Ordering::Relaxed));if app.get_webview_window(&label).is_none(){break label;}};
     let recovering=recovery.is_some();
     let recovery_key=recovery.as_ref().map(|w|w.key.clone()).unwrap_or_else(||format!("window-{}-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));
-    let mut session=None;let mut others=HashMap::new();
+    let mut session=initial;let mut others=HashMap::new();
     if let Some(recovery)=recovery{for view in recovery.views{if view.super_id==id{session=Some(view.session);}else{others.insert(view.super_id,Vid{hwnd:None,sessiya:Some(view.session),engine:0});}}}
     let mut query=reqwest::Url::parse("http://localhost/index.html").map_err(|e|e.to_string())?;
     query.query_pairs_mut().append_pair("okno",&label).append_pair("super",&id);

@@ -10,6 +10,10 @@ use tauri::{Emitter, Manager, State};
 pub struct Entry {
     pub super_id: String,
     pub super_name: String,
+    #[serde(default)]
+    pub super_icon: String,
+    #[serde(default)]
+    pub super_color: String,
     pub window: String,
     pub tab_id: Option<u64>,
     pub title: String,
@@ -79,6 +83,8 @@ fn rows(
     out: &mut Vec<Entry>,
     id: &str,
     name: &str,
+    icon: &str,
+    color: &str,
     label: &str,
     session: &Sessiya,
     cold: bool,
@@ -98,6 +104,8 @@ fn rows(
         out.push(Entry {
             super_id: id.into(),
             super_name: name.into(),
+            super_icon: icon.into(),
+            super_color: color.into(),
             window: label.into(),
             tab_id: Some(t.id),
             title: t.zagolovok.clone(),
@@ -172,6 +180,8 @@ pub async fn tab_search_snapshot(s: State<'_, Sostoyanie>) -> Result<Vec<Entry>,
             &mut out,
             &n.id,
             &n.nazvanie,
+            &n.ikona,
+            &n.cvet,
             "main",
             &session,
             cold,
@@ -191,6 +201,8 @@ pub async fn tab_search_snapshot(s: State<'_, Sostoyanie>) -> Result<Vec<Entry>,
                 id.clone(),
                 (
                     v.nastrojki.nazvanie.clone(),
+                    v.nastrojki.ikona.clone(),
+                    v.nastrojki.cvet.clone(),
                     v.nastrojki.privatnaya,
                     v.zapusk_id,
                     profile_guard(&v.nastrojki),
@@ -224,13 +236,15 @@ pub async fn tab_search_snapshot(s: State<'_, Sostoyanie>) -> Result<Vec<Entry>,
                 if crate::privatnost::eto_id(id) {
                     continue;
                 }
-                if let (Some((name, false, engine, profile)), Some(session)) =
+                if let (Some((name, icon, color, false, engine, profile)), Some(session)) =
                     (names.get(id), session)
                 {
                     rows(
                         &mut out,
                         id,
                         name,
+                        icon,
+                        color,
                         label,
                         session,
                         lazy || !attached || view != *engine,
@@ -251,6 +265,8 @@ pub async fn tab_search_snapshot(s: State<'_, Sostoyanie>) -> Result<Vec<Entry>,
             out.push(Entry {
                 super_id: n.id.clone(),
                 super_name: n.nazvanie.clone(),
+                super_icon: n.ikona.clone(),
+                super_color: n.cvet.clone(),
                 window: "main".into(),
                 tab_id: None,
                 title: n.nazvanie.clone(),
@@ -501,6 +517,8 @@ mod tests {
         let entry = Entry {
             super_id: "super".into(),
             super_name: "Super".into(),
+            super_icon: String::new(),
+            super_color: String::new(),
             window: "main".into(),
             tab_id: Some(row.id),
             title: String::new(),

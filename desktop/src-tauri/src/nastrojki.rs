@@ -26,6 +26,12 @@ pub struct Nastrojki {
     pub apparatnoe_uskorenie: bool,
     /// Язык, на который переводить страницу по правому клику.
     pub yazyk_perevoda: String,
+    /// Уровень фильтрации рекламы/трекеров: "standart" или "strogij".
+    pub reklama_uroven: String,
+    /// Белый список сайтов, на которых блокировка приостановлена.
+    pub reklama_isklyucheniya: Vec<String>,
+    /// Пользовательский чёрный список доменов.
+    pub reklama_chernyj: Vec<String>,
 }
 impl Default for Nastrojki {
     fn default() -> Self {
@@ -40,8 +46,11 @@ impl Default for Nastrojki {
             novaya_stranica: "about:blank".into(),
             poisk: "duckduckgo".into(),
             avtoobnovleniya: true,
-            apparatnoe_uskorenie: false,
+            apparatnoe_uskorenie: true,
             yazyk_perevoda: "ru".into(),
+            reklama_uroven: "standart".into(),
+            reklama_isklyucheniya: Vec::new(),
+            reklama_chernyj: Vec::new(),
         }
     }
 }
@@ -85,10 +94,23 @@ fn proverit(mut n: Nastrojki) -> Result<Nastrojki, String> {
     }
     n.panel_shirina = n.panel_shirina.clamp(140, 400);
     let a = n.novaya_stranica.trim();
-    if !(a == "about:blank" || a.starts_with("https://") || a.starts_with("http://")) {
-        return Err("Для новой вкладки укажите http://, https:// или about:blank".into());
+    if !(a == "about:blank" || a == "nb-start://newtab" || a.starts_with("https://") || a.starts_with("http://")) {
+        return Err("Для новой вкладки укажите http://, https://, about:blank или nb-start://newtab".into());
     }
     n.novaya_stranica = a.into();
+    if !["standart", "strogij"].contains(&n.reklama_uroven.as_str()) {
+        n.reklama_uroven = "standart".into();
+    }
+    let clean_domains = |list: Vec<String>| -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        list.into_iter()
+            .filter_map(|s| crate::spisok_reklamy::normalizovat_domen(&s))
+            .filter(|d| seen.insert(d.clone()))
+            .take(500)
+            .collect()
+    };
+    n.reklama_isklyucheniya = clean_domains(n.reklama_isklyucheniya);
+    n.reklama_chernyj = clean_domains(n.reklama_chernyj);
     Ok(n)
 }
 pub fn sohranit(n:Nastrojki)->Result<Nastrojki,String>{let n=proverit(n)?;let _guard=ZAPIS.lock().map_err(|_|"Настройки заняты")?;zapisat(n)}
@@ -120,6 +142,10 @@ pub async fn nastrojki_sohranit(app: tauri::AppHandle, nastrojki: Nastrojki) -> 
     let state: tauri::State<crate::Sostoyanie> = app.state();
     let queues: Vec<_> = state.vkladki.lock().map_err(|e| e.to_string())?.values().filter_map(|v| v.kanal.clone()).collect();
     let enabled=saved.memory_saver;let minutes=saved.memory_saver_minutes;let scale=saved.masshtab_stranic;
+    let reklama_uroven=saved.reklama_uroven.clone();
+    let reklama_isklyucheniya=saved.reklama_isklyucheniya.clone();
+    let reklama_chernyj=saved.reklama_chernyj.clone();
+    crate::spisok_reklamy::obnovit_pravila(&reklama_uroven,&reklama_isklyucheniya,&reklama_chernyj);
     tauri::async_runtime::spawn_blocking(move||{
         let mut failed=false;
         for q in queues {
@@ -134,6 +160,11 @@ pub async fn nastrojki_sohranit(app: tauri::AppHandle, nastrojki: Nastrojki) -> 
             }
             failed|=!applied;
             let _=q.try_send(crate::sessiya::Komanda::Masshtab{procent:scale});
+            let _=q.try_send(crate::sessiya::Komanda::ReklamaNastroyki{
+                uroven:reklama_uroven.clone(),
+                isklyucheniya:reklama_isklyucheniya.clone(),
+                chernyj:reklama_chernyj.clone(),
+            });
         }
         if failed{Err("Настройки сохранены, но один из движков не принял их. Повторите сохранение.".to_owned())}else{Ok(())}
     }).await.map_err(|e|e.to_string())??;

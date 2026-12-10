@@ -23,7 +23,7 @@ import { createPortal } from "react-dom";
 const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 const OVERLAY_GUARD = ".zatemnenie,.protection-workspace-backdrop,.site-info-overlay,[role='dialog'],[role='alertdialog']";
 function parseOmniboxUrl(raw: string): { prefix: string; host: string; rest: string } | null {
-  if (!raw || raw === "about:blank") return null;
+  if (!raw || raw === "about:blank" || raw.startsWith("nb-start://")) return null;
   try {
     const u = new URL(raw);
     if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) return null;
@@ -35,11 +35,11 @@ function parseOmniboxUrl(raw: string): { prefix: string; host: string; rest: str
   }
 }
 
-type Vkladka = TabRouteState & { browser_id?:number; memory_pending?: boolean; memory_keep?: boolean; id: number; adres: string; zagolovok: string; zakreplena: boolean; zagruzka: boolean; nazad: boolean; vpered: boolean; otlozhena?: boolean; ikonka?: string | null; privatnaya?: boolean };
+type Vkladka = TabRouteState & { browser_id?:number; memory_pending?: boolean; memory_keep?: boolean; zvuk?: boolean; bez_zvuka?: boolean; id: number; adres: string; zagolovok: string; zakreplena: boolean; zagruzka: boolean; nazad: boolean; vpered: boolean; otlozhena?: boolean; ikonka?: string | null; privatnaya?: boolean };
 type Sessiya = { vkladki: Vkladka[]; aktivnaya: number; zakrytye?: Vkladka[] };
-type Komanda = { deystvie: string;enabled?:boolean; keep?:boolean; id?: number; adres?: string; zakreplena?: boolean; sprava?: boolean; pered?: number | null; procent?: number; text?: string; vpered?: boolean; dalshe?: boolean };
+type Komanda = { deystvie: string;enabled?:boolean; keep?:boolean; muted?:boolean; id?: number; adres?: string; zakreplena?: boolean; sprava?: boolean; pered?: number | null; procent?: number; text?: string; vpered?: boolean; dalshe?: boolean };
 
-export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica, poisk, poleKontenta, panelZakladok=false, masshtabStranic=100, onToggleBookmarks=()=>{} }: {panelZakladok?:boolean; masshtabStranic?:number; onToggleBookmarks?:()=>void; id: string | null; nazvanie: string; children: ReactNode; novayaStranica: string; poisk: string; poleKontenta: React.RefObject<HTMLDivElement> }) {
+export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica, poisk, poleKontenta, panelZakladok=false, masshtabStranic=100, onToggleBookmarks=()=>{}, onActiveTabChange }: {panelZakladok?:boolean; masshtabStranic?:number; onToggleBookmarks?:()=>void; onActiveTabChange?:(tab:{id:number;adres:string}|null)=>void; id: string | null; nazvanie: string; children: ReactNode; novayaStranica: string; poisk: string; poleKontenta: React.RefObject<HTMLDivElement> }) {
   const [receivedSession,setReceivedSession]=useState<{owner:string|null;data:Sessiya}|null>(null);
   const sessiya=receivedSession?.owner===id?receivedSession.data:null;
   const routeSessionRevision=useRef(0);
@@ -208,6 +208,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     applyZoom(ZOOM_STEPS[Math.max(0,Math.min(ZOOM_STEPS.length-1,idx+delta))]);
   }
   useEffect(() => { if (!pravka) setAdres(aktivnaya?.adres ?? ""); }, [aktivnaya?.adres, aktivnaya?.id, pravka]);
+  useEffect(() => { onActiveTabChange?.(aktivnaya ? { id: aktivnaya.id, adres: aktivnaya.adres } : null); }, [aktivnaya?.id, aktivnaya?.adres, onActiveTabChange]);
   useEffect(()=>{setNetworkFailure(null);},[aktivnaya?.adres,aktivnaya?.id,aktivnaya?.route_generation]);
   useEffect(()=>{if(aktivnaya?.zagruzka)setNetworkFailure(null);},[aktivnaya?.zagruzka]);
   useEffect(()=>{
@@ -254,8 +255,10 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       {text:"Вернуть закрытую вкладку",enabled:!!sessiya?.zakrytye?.length,action:action({deystvie:"vosstanovit_zakrytuyu"})},
       {text:"Обновить",action:action({deystvie:"obnovit",id:v.id})},
       {text:"Дублировать",action:action({deystvie:"novaya",adres:v.adres})},
+      ...(skolko>1?[{text:"Перенести в новое окно",action:()=>void tearOffTab(v)}]:[]),
       ...(youtubeCandidate(v)?[{text:"Открыть в лёгком режиме YouTube",enabled:!youtubeBusy,action:action({deystvie:"youtube_light",id:v.id})}]:[]),
       {text:"Сеть вкладки…",enabled:routeStateKnown(v)&&!v.memory_pending&&!v.route_pending,action:()=>openTabRoute(v)},
+      {text:v.bez_zvuka?"Включить звук вкладки":"Выключить звук вкладки",action:action({deystvie:"zvuk",id:v.id,muted:!v.bez_zvuka})},
       {text:v.zakreplena?"Открепить":"Закрепить",action:action({deystvie:"zakrepit",id:v.id,zakreplena:!v.zakreplena})},
       ...(v.id!==sessiya?.aktivnaya&&!v.otlozhena&&!v.memory_pending?[{text:"Усыпить вкладку",action:action({deystvie:"usypit",id:v.id})}]:[]),
       {text:v.memory_keep?"Разрешить выгрузку из памяти":"Не выгружать из памяти",action:action({deystvie:"memory_keep",id:v.id,keep:!v.memory_keep})},
@@ -320,7 +323,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
         return;
       }
       // F5 и Ctrl+F5 обязаны работать как в любом браузере, а не только ⟳.
-      if (k !== "f12" && k !== "f5" && !(ctrl && ["t", "w", "l", "u", "r", "tab", "i", "f", "d", "n", "s"].includes(k))) return;
+      if (k !== "f12" && k !== "f5" && !(ctrl && ["t", "w", "l", "u", "r", "tab", "i", "f", "d", "n", "s", "p"].includes(k))) return;
       e.preventDefault();
       if (document.querySelector(OVERLAY_GUARD)) return;
       if (ctrl && k === "n") {void invoke("novoe_okno",{id,privatnaya:e.shiftKey}).catch(e=>setOshibka(String(e)));return;}
@@ -328,7 +331,8 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       if (ctrl && k === "f") { openFind(); return; }
       if (ctrl && k === "l") { focusAddress(); return; }
       if (!id || !aktivnaya) return;
-      if (ctrl && k === "s" && !e.shiftKey) void poslat({deystvie:"sohranit_stranitsu",id:aktivnaya.id});
+      if (ctrl && k === "p" && !e.shiftKey) void poslat({deystvie:"pechat",id:aktivnaya.id});
+      else if (ctrl && k === "s" && !e.shiftKey) void poslat({deystvie:"sohranit_stranitsu",id:aktivnaya.id});
       else if (k === "f5") void poslat({ deystvie: e.shiftKey || ctrl ? "obnovit_bez_kesha" : "obnovit", id: aktivnaya.id });
       else if (k === "f12" || (ctrl && e.shiftKey && k === "i")) void poslat({ deystvie: "instrumenty", id: aktivnaya.id });
       else if (k === "t" && e.shiftKey) void poslat({deystvie:"vosstanovit_zakrytuyu"});
@@ -356,8 +360,12 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
   useEffect(() => {
     setYoutubeBusy(false);setTranslation(null);setToolsOpen(false);setFindOpen(false);setFindText("");setMatches({count:0,active:0});
   }, [id,aktivnaya?.id,aktivnaya?.adres]);
+  const findStateRef = useRef({ open: false, text: "" });
+  findStateRef.current = { open: findOpen, text: findText };
+  const zoomRef = useRef(zoomPercent);
+  zoomRef.current = zoomPercent;
   useEffect(() => {
-    const off=listen<{super_id:string;data:{tip:string;id:number;open?:boolean;auto?:boolean;count?:number;active?:number;procent?:number;code?:number;route_generation?:number;start?:boolean;original?:boolean;done?:number;total?:number;error?:string|null}}>("stranica-ui",e=>{
+    const off=listen<{super_id:string;data:{tip:string;id:number;open?:boolean;auto?:boolean;vpered?:boolean;delta?:number;count?:number;active?:number;procent?:number;code?:number;route_generation?:number;start?:boolean;original?:boolean;done?:number;total?:number;error?:string|null}}>("stranica-ui",e=>{
       if(e.payload.super_id!==id||e.payload.data.id!==aktivnaya?.id)return;
       if(e.payload.data.tip==="youtube-result"){setYoutubeBusy(!!e.payload.data.start);if(e.payload.data.error)setOshibka(e.payload.data.error);return;}
       if(e.payload.data.tip==="navigation-error"){const d=e.payload.data;setNetworkFailure({owner:id!,tabId:d.id,generation:d.route_generation??-1,code:d.code??-2});return;}
@@ -365,6 +373,29 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
       if(e.payload.data.tip==="tab-search"){window.dispatchEvent(new Event("nexusbro-tab-search"));return;}
       if(e.payload.data.tip==="panel-zakladok"){onToggleBookmarks();return;}
       if(e.payload.data.tip==="zakladka"){void toggleBookmark();return;}
+      if(e.payload.data.tip==="toggle-fullscreen"){
+        if(document.querySelector(OVERLAY_GUARD))return;
+        try{const w=getCurrentWindow();void w.isFullscreen().then(fs=>w.setFullscreen(!fs)).catch(()=>{});}catch{}
+        return;
+      }
+      if(e.payload.data.tip==="zoom-step"){
+        if(document.querySelector(OVERLAY_GUARD))return;
+        const delta=e.payload.data.delta;
+        if(delta===0){applyZoom(100);return;}
+        if(delta===1||delta===-1){
+          const cur=zoomRef.current;
+          const idx=ZOOM_STEPS.reduce((best,val,i)=>Math.abs(val-cur)<Math.abs(ZOOM_STEPS[best]-cur)?i:best,5);
+          applyZoom(ZOOM_STEPS[Math.max(0,Math.min(ZOOM_STEPS.length-1,idx+delta))]);
+        }
+        return;
+      }
+      if(e.payload.data.tip==="poisk-next"){
+        if(document.querySelector(OVERLAY_GUARD))return;
+        if(findStateRef.current.open&&findStateRef.current.text){
+          void poslat({deystvie:"nayti",id:e.payload.data.id,text:findStateRef.current.text,vpered:e.payload.data.vpered!==false,dalshe:true});
+        }else openFind();
+        return;
+      }
       if(e.payload.data.tip==="perevod"){const d=e.payload.data;setTranslation(d.original&&!d.auto?null:{done:d.done??0,total:d.total??0,auto:!!d.auto,error:d.error});return;}
       if(e.payload.data.tip==="popup-error"){setOshibka(e.payload.data.error||"Не удалось безопасно открыть окно сайта. Повторите действие.");return;}
       if(e.payload.data.tip==="devtools-error"){setOshibka(e.payload.data.error||"Не удалось открыть инструменты разработчика");return;}
@@ -392,6 +423,13 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     findTimer.current=setTimeout(()=>runFind(true,false),120);
     return()=>clearTimeout(findTimer.current);
   },[findText,findOpen,id,aktivnaya?.id]);
+  async function tearOffTab(v: Vkladka) {
+    if (!id) return;
+    setOshibka("");
+    try {
+      await invoke("vynesti_vkladku_v_okno", { id, tabId: v.id, adres: v.adres || "about:blank", privatnaya: !!v.privatnaya });
+    } catch (e) { setOshibka(String(e)); }
+  }
   async function finishDrag(before: number | null, e: React.DragEvent) {
     e.preventDefault(); e.stopPropagation(); setDragOver(null);
     const from = Number(e.dataTransfer.getData("application/nexusbro-tab"));
@@ -411,7 +449,14 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
           className={"obychnaya" + (v.id === sessiya?.aktivnaya ? " vybrana" : "") + (v.zakreplena ? " zakreplena" : "") + (v.otlozhena ? " otlozhena" : "") + (v.privatnaya?" private-tab":"") + (shirina.tesno && !v.zakreplena ? " tesno" : "") + (shirina.predel < 36 && !v.zakreplena ? " mikro" : "") + (dragOver === v.id ? " drop-before" : "")}
           onDragStart={(e) => { e.dataTransfer.setData("application/nexusbro-tab", String(v.id)); e.dataTransfer.effectAllowed = "move"; void invoke("pokazat_dvizhki", { vidno: false }); }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes("application/nexusbro-tab")) { e.preventDefault(); e.stopPropagation(); setDragOver(v.id); } }}
-          onDrop={(e) => void finishDrag(v.id, e)} onDragEnd={() => { setDragOver(null); void invoke("pokazat_dvizhki", { vidno: true }); }}
+          onDrop={(e) => void finishDrag(v.id, e)} onDragEnd={(e) => {
+            setDragOver(null);
+            void invoke("pokazat_dvizhki", { vidno: true });
+            const rect = lenta.current?.getBoundingClientRect();
+            if (rect && skolko > 1 && e.dataTransfer?.dropEffect === "none" && (e.clientY > rect.bottom + 48 || e.clientY < rect.top - 48)) {
+              void tearOffTab(v);
+            }
+          }}
           onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
           onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); void poslat({ deystvie: "zakryt", id: v.id }); } }}
           onContextMenu={e=>{e.preventDefault();e.stopPropagation();tabMenu(v,e.clientX,e.clientY);}}
@@ -419,6 +464,14 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
           onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void poslat({ deystvie: "vybrat", id: v.id }); } }}>
           {v.privatnaya&&<span title="Приватная вкладка" aria-label="Приватная вкладка" className="private-mark">◐</span>}<span className={"favicon" + (v.zagruzka ? " loading" : "")}>{v.zagruzka ? <span className="spinner" /> : v.ikonka?.startsWith("data:image/png;base64,") ? <img src={v.ikonka} alt="" draggable={false} /> : <Icon name="globe" size={16} />}</span>
           {!v.zakreplena && <span className="obychnaya-imya">{v.zagolovok || "Новая вкладка"}</span>}
+          {(v.zvuk || v.bez_zvuka) && (
+            <button type="button" className={"tab-audio-btn" + (v.bez_zvuka ? " muted" : "")}
+              title={v.bez_zvuka ? "Включить звук вкладки" : "Выключить звук вкладки"}
+              aria-label={v.bez_zvuka ? "Включить звук вкладки" : "Выключить звук вкладки"}
+              onClick={(e) => { e.stopPropagation(); void poslat({ deystvie: "zvuk", id: v.id, muted: !v.bez_zvuka }); }}>
+              <Icon name={v.bez_zvuka ? "volumeMute" : "volume"} size={13} />
+            </button>
+          )}
           {!v.zakreplena && <button className="zakryt-obychnuyu" title="Закрыть обычную вкладку" aria-label="Закрыть обычную вкладку"
             onClick={(e) => { e.stopPropagation(); void poslat({ deystvie: "zakryt", id: v.id }); }}><Icon name="close" size={13} /></button>}
         </div>)}
@@ -481,6 +534,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
        ...(youtubeCandidate(aktivnaya)?[{label:"Открыть в лёгком режиме YouTube",disabled:youtubeBusy,action:()=>poslat({deystvie:"youtube_light",id:aktivnaya!.id})},null]:[]),
        {label:`Удалить данные супер-вкладки «${nazvanie}»…`,shortcut:"Ctrl+Shift+Delete",keepsHidden:true,action:()=>{window.dispatchEvent(new CustomEvent("nexusbro-clear-data"));}},null,
        {label:"Сохранить страницу…",shortcut:"Ctrl+S",disabled:!aktivnaya,action:()=>{if(aktivnaya)void poslat({deystvie:"sohranit_stranitsu",id:aktivnaya.id});}},
+       {label:"Печать / Сохранить в PDF…",shortcut:"Ctrl+P",disabled:!aktivnaya,action:()=>{if(aktivnaya)void poslat({deystvie:"pechat",id:aktivnaya.id});}},
        {label:"Резервные копии",keepsHidden:true,action:()=>window.dispatchEvent(new Event("nexusbro-backup"))},
        {label:"Диспетчер задач",shortcut:"Shift+Esc",keepsHidden:true,action:()=>window.dispatchEvent(new Event("nexusbro-tasks"))},
        {label:"Поиск по вкладкам",shortcut:"Ctrl+Shift+A",keepsHidden:true,action:()=>window.dispatchEvent(new Event("nexusbro-tab-search"))},

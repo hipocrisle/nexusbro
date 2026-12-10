@@ -49,6 +49,9 @@ wrap_app! {
                 if !crate::cef_youtube::register_scheme(registrar) {
                     eprintln!("youtube-light: internal scheme registration failed");
                 }
+                if !crate::cef_start_page::register_scheme(registrar) {
+                    eprintln!("start-page: internal scheme registration failed");
+                }
             }
         }
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
@@ -196,6 +199,12 @@ fn process_supertab(main_args: &MainArgs, _komandnaya_stroka: &CommandLine) -> i
             eprintln!("NEXUSBRO_POPUP private_controller_unavailable");
         }
     }
+    let n_reklama = crate::nastrojki::zagruzit();
+    crate::spisok_reklamy::obnovit_pravila(
+        &n_reklama.reklama_uroven,
+        &n_reklama.reklama_isklyucheniya,
+        &n_reklama.reklama_chernyj,
+    );
     eprintln!("cef: initialize…");
     let mut prilozhenie = DvizhokApp::new();
     if initialize(
@@ -322,7 +331,10 @@ pub fn zapustit_cep(
     if browser_locked{cmd.arg("--nb-browser-locked");}
     cmd.arg(format!("--nb-lock-generation={lock_generation}"));
     if rezat_reklamu { cmd.arg("--nb-rezat-reklamu"); }
-    if crate::nastrojki::zagruzit().apparatnoe_uskorenie {
+    let ci_headless = std::env::var_os("GITHUB_ACTIONS").is_some()
+        && std::env::var_os("NEXUSBRO_TEST_DATA").is_some()
+        && std::env::var("NEXUSBRO_TEST_GPU").as_deref() != Ok("1");
+    if !ci_headless && crate::nastrojki::zagruzit().apparatnoe_uskorenie {
         cmd.arg("--nb-gpu");
     }
     if let Some(u) = url {

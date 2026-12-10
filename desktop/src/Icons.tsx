@@ -21,6 +21,8 @@ const paths: Record<string, string> = {
   code: "m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 20", menu: "M5 6h14M5 12h14M5 18h14",
   monitor: "M3 4h18v13H3V4Zm5 17h8m-4-4v4", network: "M9 3h6v6H9V3ZM3 16h6v5H3v-5Zm12 0h6v5h-6v-5ZM12 9v4M6 16v-3h12v3",
   text: "M5 4h14M12 4v16M8 20h8", tabs: "M4 5h16v15H4V5Zm0 5h16M8 5v5", check: "m5 12 4 4L19 6", pin: "m9 3 6 0-1 5 4 4H6l4-4-1-5Zm3 9v9",
+  volume: "M11 5 6 9H2v6h4l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7M18.5 6a9 9 0 0 1 0 12",
+  volumeMute: "M11 5 6 9H2v6h4l5 4V5Zm11 4-6 6m0-6 6 6",
 };
 export default function Icon({ name, size = 18, style }: { name: string; size?: number; style?: CSSProperties }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={style}><path d={paths[name] || paths.globe} /></svg>;

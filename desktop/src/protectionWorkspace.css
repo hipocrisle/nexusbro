@@ -97,3 +97,41 @@
   .protection-entry > summary { padding-inline: 0; }
   .blocked-kind { display: none; }
 }
+
+.protection-quick-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-top: 18px; padding: 14px 16px; border-radius: 12px; background: var(--fon2); border: 1px solid var(--kraj); }
+.protection-site-control { display: flex; align-items: center; gap: 14px; flex: 1 1 260px; min-width: 0; }
+.protection-site-info { min-width: 0; flex: 1; }
+.protection-site-info strong { display: block; font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.protection-site-info small { display: block; margin-top: 3px; font-size: 12px; color: var(--tiho); }
+.protection-site-toggle { flex: none; padding: 8px 13px; border-radius: 9px; border: 1px solid var(--kraj); background: var(--fon); color: var(--tekst); font-size: 12px; font-weight: 500; cursor: pointer; }
+.protection-site-toggle:hover:not(:disabled) { border-color: var(--akcent); background: var(--fon3); }
+.protection-site-toggle.paused { border-color: var(--akcent); color: var(--akcent); }
+.protection-level-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--fon); border: 1px solid var(--kraj); flex: none; }
+.protection-level-switch button { padding: 6px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--tiho); font-size: 12px; cursor: pointer; }
+.protection-level-switch button.selected { background: var(--fon3, var(--kraj)); color: var(--tekst); font-weight: 500; }
+.blocked-domain-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0 8px 6px 0; }
+.blocked-domain-chip code { margin: 0; }
+.blocked-allow-btn { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--kraj); background: var(--fon2); color: var(--tiho); font-size: 11px; cursor: pointer; }
+.blocked-allow-btn:hover:not(:disabled) { color: var(--tekst); border-color: var(--akcent); }
+.protection-rules-pane { display: flex; flex-direction: column; gap: 18px; padding-top: 6px; }
+.protection-level-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 16px; border-radius: 12px; background: var(--fon2); border: 1px solid var(--kraj); }
+.protection-level-card > div:first-child { flex: 1 1 280px; min-width: 0; }
+.protection-level-card strong { display: block; font-size: 14px; font-weight: 550; }
+.protection-level-card p { margin: 6px 0 0; font-size: 12px; line-height: 1.55; color: var(--tiho); }
+.protection-rule-error { margin: 0; font-size: 12px; color: var(--oshibka, #ed8d92); }
+.protection-rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.protection-rule-box { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; background: var(--fon2); border: 1px solid var(--kraj); }
+.protection-rule-box h3 { margin: 0; font-size: 14px; font-weight: 550; display: flex; align-items: center; gap: 8px; }
+.protection-rule-box h3 span { font-size: 11px; color: var(--tiho); font-weight: 500; }
+.protection-rule-box > p { margin: 0; font-size: 12px; color: var(--tiho); line-height: 1.5; }
+.protection-rule-form { display: flex; gap: 8px; }
+.protection-rule-form input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--kraj); background: var(--fon); color: var(--tekst); font-size: 12px; }
+.protection-rule-form button { flex: none; padding: 0 12px; height: 34px; border-radius: 8px; border: 1px solid var(--kraj); background: var(--fon); color: var(--tekst); font-size: 12px; cursor: pointer; }
+.protection-rule-form button:hover:not(:disabled) { border-color: var(--akcent); background: var(--fon3); }
+.protection-rule-empty { font-size: 12px; color: var(--tiho); }
+.protection-rule-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.protection-rule-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--fon); }
+.protection-rule-list code { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.protection-rule-list button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--tiho); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.protection-rule-list button:hover:not(:disabled) { background: var(--fon3); color: var(--tekst); }
+@media (max-width: 760px) { .protection-rule-grid { grid-template-columns: minmax(0, 1fr); } }

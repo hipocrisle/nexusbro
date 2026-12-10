@@ -44,6 +44,10 @@ pub struct Obychnaya {
     pub route_pending: bool,
     #[serde(default)]
     pub browser_id: i32,
+    #[serde(default)]
+    pub zvuk: bool,
+    #[serde(default)]
+    pub bez_zvuka: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -136,7 +140,11 @@ pub enum Komanda {
     Iskhodnik { id: u64 },
     Peremestit { id: u64, pered: Option<u64> },
     Sleduyushchaya { nazad: bool },
+    VybratPoIndeksu { indeks: usize, poslednyaya: bool },
     Masshtab { procent: u32 },
+    Pechat { id: u64 },
+    Zvuk { id: u64, muted: bool },
+    ReklamaNastroyki { uroven: String, isklyucheniya: Vec<String>, chernyj: Vec<String> },
 }
 
 impl Sessiya {
@@ -174,6 +182,8 @@ impl Sessiya {
             route_error: None,
             route_pending: false,
             browser_id: 0,
+            zvuk: false,
+            bez_zvuka: false,
         });
         self.aktivnaya = id;
         id
@@ -206,6 +216,8 @@ impl Sessiya {
         row.closed_at = 0;
         row.last_active = Self::now();
         row.browser_id = 0;
+        row.zvuk = false;
+        row.bez_zvuka = false;
         row.otlozhena = false;
         row.memory_pending = false;
         row.route_pending = false;
@@ -247,6 +259,8 @@ impl Sessiya {
             v.route_error = None;
             v.route_generation = 0;
             v.browser_id = 0;
+            v.zvuk = false;
+            v.bez_zvuka = false;
             v.zagruzka = false;
             v.otlozhena = true;
             v.nazad = false;

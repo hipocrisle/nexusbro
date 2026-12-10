@@ -19,7 +19,10 @@
 //! * скрипт удаляет элементы ТОЛЬКО вместе с рекламным текстом и только
 //!   небольшие (не страницу и не ленту), плюс запасное правило по классу.
 
-use crate::spisok_reklamy::{reklamnyj_host, PUTI, ZAPRESHCHENNYE_PARAMETRY};
+use crate::spisok_reklamy::{
+    reklamnyj_host, strogij_rezhim, v_isklyucheniyah, PUTI, ZAPRESHCHENNYE_PARAMETRY,
+    ZAPRESHCHENNYE_PARAMETRY_STROGIE,
+};
 use cef::*;
 use crate::cef_vkladki::Sobytie;
 use std::sync::mpsc::Sender;
@@ -56,11 +59,16 @@ pub fn zarezannyj_resurs(adres: &str, navigaciya: bool) -> Option<&'static str> 
         return Some(pravilo);
     }
     for (imya, znachenie) in parametry.split('&').filter_map(|p| p.split_once('=')) {
+        if znachenie.is_empty() {
+            continue;
+        }
         if let Some((k, _)) = ZAPRESHCHENNYE_PARAMETRY.iter().find(|(k, _)| *k == imya) {
-            if znachenie.is_empty() {
-                continue;
-            }
             return Some(k);
+        }
+        if strogij_rezhim() {
+            if let Some((k, _)) = ZAPRESHCHENNYE_PARAMETRY_STROGIE.iter().find(|(k, _)| *k == imya) {
+                return Some(k);
+            }
         }
     }
     None
@@ -216,6 +224,7 @@ pub fn trebuet_skript(adres: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(adres) else { return false };
     if !matches!(url.scheme(), "http" | "https") { return false; }
     let host = url.host_str().unwrap_or("").trim_end_matches('.');
+    if v_isklyucheniyah(host) { return false; }
     ["ya.ru", "yandex.ru", "yandex.com", "yandex.by", "yandex.kz", "yandex.uz", "yandex.com.tr", "google.com", "google.ru", "mail.ru", "vk.com", "rambler.ru", "dzen.ru"]
         .iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
@@ -272,7 +281,7 @@ pub fn vklyuchena() -> bool {
 // ───────────────────────── обработчик ресурсов CEF ─────────────────────────
 
 wrap_resource_request_handler! {
-    struct ResursStranicy { privacy:crate::cef_youtube_privacy::Scope, id: u64, navigaciya: bool, tx:Sender<Sobytie>,privatnaya:bool }
+    struct ResursStranicy { privacy:crate::cef_youtube_privacy::Scope, id: u64, initiator_host: String, navigaciya: bool, tx:Sender<Sobytie>,privatnaya:bool }
     impl ResourceRequestHandler {
         fn on_resource_redirect(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,response:Option<&mut Response>,_new_url:Option<&mut CefString>) {
             crate::cef_youtube_privacy::observe_response(&self.privacy,browser.as_deref(),frame.as_deref(),request.as_deref(),response.as_deref());
@@ -285,6 +294,9 @@ wrap_resource_request_handler! {
         fn on_before_resource_load(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
             request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue {
             if crate::cef_youtube_privacy::before_resource(&self.privacy,_browser.as_deref(),_frame.as_deref(),request.as_deref())==ReturnValue::CANCEL{return ReturnValue::CANCEL;}
+            if !self.initiator_host.is_empty() && v_isklyucheniyah(&self.initiator_host) {
+                return ReturnValue::CONTINUE;
+            }
             let adres = request
                 .map(|r| CefString::from(&r.url()).to_string())
                 .unwrap_or_default();
@@ -298,10 +310,14 @@ wrap_resource_request_handler! {
 }
 
 /// Обработчик вызова для одной страницы. `initiator` — сайт, с которого идёт
-/// вызов (для журнала; решение принимает сам адрес). `navigaciya` — это
-/// документ верхней навигации: его не режем никогда.
-pub fn handler_resursov(privacy:crate::cef_youtube_privacy::Scope,id: u64, _initiator: &str, navigaciya: bool,tx:Sender<Sobytie>,privatnaya:bool) -> ResourceRequestHandler {
-    ResursStranicy::new(privacy,id, navigaciya,tx,privatnaya)
+/// вызов (если домен в белом списке пользователя — ресурсы страницы пропускаются).
+/// `navigaciya` — документ верхней навигации: его не режем никогда.
+pub fn handler_resursov(privacy:crate::cef_youtube_privacy::Scope,id: u64, initiator: &str, navigaciya: bool,tx:Sender<Sobytie>,privatnaya:bool) -> ResourceRequestHandler {
+    let initiator_host = reqwest::Url::parse(initiator)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    ResursStranicy::new(privacy, id, initiator_host, navigaciya, tx, privatnaya)
 }
 
 #[cfg(test)]

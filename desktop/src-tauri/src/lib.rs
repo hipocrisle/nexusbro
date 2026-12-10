@@ -54,6 +54,7 @@ mod youtube_light_aux;
 mod cef_youtube_resume;
 mod cef_youtube_resume_fixture;
 mod cef_files;
+mod cef_start_page;
 mod cef_youtube;
 mod cef_youtube_captions;
 mod cef_youtube_download;
@@ -391,8 +392,8 @@ fn zhurnal_rezki(s: State<Sostoyanie>, id: String) -> proxy::ZhurnalRezki {
     let data = s.vkladki.lock().unwrap().get(&id).map(|v| (v.nastrojki.rezat_reklamu, v.nash_proxy.as_ref().map(|p| p.schet.clone())));
     match data {
         Some((on, Some(s))) => s.snimok(on),
-        Some((on, None)) => proxy::ZhurnalRezki { pravila_vsego: crate::spisok_reklamy::SPISOK.len(), summy: Vec::new(), vklyuchena: on, zarezano: 0, udaleny_elementy:0, propushcheno: 0, zapisi: Vec::new() },
-        None => proxy::ZhurnalRezki { pravila_vsego: crate::spisok_reklamy::SPISOK.len(), summy: Vec::new(), vklyuchena: false, zarezano: 0, udaleny_elementy:0, propushcheno: 0, zapisi: Vec::new() },
+        Some((on, None)) => proxy::ZhurnalRezki { pravila_vsego: crate::spisok_reklamy::vsego_pravil(), summy: Vec::new(), vklyuchena: on, zarezano: 0, udaleny_elementy:0, propushcheno: 0, zapisi: Vec::new() },
+        None => proxy::ZhurnalRezki { pravila_vsego: crate::spisok_reklamy::vsego_pravil(), summy: Vec::new(), vklyuchena: false, zarezano: 0, udaleny_elementy:0, propushcheno: 0, zapisi: Vec::new() },
     }
 }
 
@@ -574,6 +575,13 @@ async fn podgotovit_dvizhok(
         Err(e) => return net(format!("свой прокси не поднялся: {}", e)),
     };
     let cherez = format!("http://127.0.0.1:{}", nash.port);
+    {
+        let h_zashchita = app.clone();
+        let id_zashchita = id.to_string();
+        nash.schet.set_on_change(std::sync::Arc::new(move |zarezano| {
+            let _ = h_zashchita.emit("zashchita-izmenilas", serde_json::json!({"id": &id_zashchita, "zarezano": zarezano}));
+        }));
+    }
 
     // Новая и приватная Super начинают со стартового адреса. Старые
     // обычные профили восстанавливают вкладки из JSON без фоновой загрузки.
@@ -1552,6 +1560,13 @@ pub fn run() {
         return; // Never load a partially committed settings/profile configuration.
     }
 
+    let n_start = nastrojki::zagruzit();
+    spisok_reklamy::obnovit_pravila(
+        &n_start.reklama_uroven,
+        &n_start.reklama_isklyucheniya,
+        &n_start.reklama_chernyj,
+    );
+
     let command_handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
 
@@ -1563,7 +1578,7 @@ pub fn run() {
                 browser_lock::browser_lock_status,browser_lock::browser_lock,browser_lock::browser_unlock,
                 browser_lock::browser_vault_backups,browser_lock::browser_vault_reset,browser_lock::browser_vault_restore,
 
-            okna_app::novoe_okno,okna_app::okno_gotovo,okna_app::pokazat_glavnoe,
+            okna_app::novoe_okno,okna_app::vynesti_vkladku_v_okno,okna_app::okno_gotovo,okna_app::pokazat_glavnoe,
             set_status::set_status,set_status::set_proverit_ip,
             zagruzki::zagruzki_spisok,zagruzki::zagruzki_ochistit,zagruzki::zagruzka_deystvie,
             import_brauzera::import_istochniki,import_brauzera::import_nachat,import_brauzera::import_status,import_brauzera::import_otmenit,

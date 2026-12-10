@@ -35,6 +35,7 @@ wrap_request_context_handler! {
     impl RequestContextHandler {
         fn on_request_context_initialized(&self,context:Option<&mut RequestContext>){
             let Some(context)=context else{self.state.store(2,Ordering::Release);return;};
+            let _=crate::cef_start_page::install(context);
             if self.proxy.is_empty(){self.state.store(if disable_prediction(context){3}else{2},Ordering::Release);return;}
             let good=configure(context,&self.proxy,self.allow_non_proxied_udp);
             self.state.store(if good{1}else{2},Ordering::Release);
