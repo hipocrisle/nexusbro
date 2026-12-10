@@ -216,15 +216,24 @@ def run(args):
         client=device.start()
         if sys.platform!='win32':wm=OwnedWindowManager(device,root/'wm');device.player_wm=wm
         foreground(device)
-        client.js('window.__playerObserved=[];window.__decodeObserved=[];window.__cefFocusTrace=[];window.__featureReady=false;const h=window.__TAURI_INTERNALS__.transformCallback(e=>{if(e.payload?.data?.tip==="youtube-state")window.__playerObserved.push(e.payload);if(e.payload?.data?.tip==="youtube-decode-state")window.__decodeObserved.push(e.payload);if(e.payload?.data?.tip==="cef-focus-trace"){window.__cefFocusTrace.push(e.payload);if(window.__cefFocusTrace.length>128)window.__cefFocusTrace.shift()}});window.__TAURI_INTERNALS__.invoke("plugin:event|listen",{event:"stranica-ui",target:{kind:"Window",label:"main"},handler:h}).then(()=>window.__featureReady=true);true')
+        client.js('window.__playerObserved=[];window.__playerFixtureResults=[];window.__decodeObserved=[];window.__cefFocusTrace=[];window.__featureReady=false;const h=window.__TAURI_INTERNALS__.transformCallback(e=>{if(e.payload?.data?.tip==="youtube-state")window.__playerObserved.push(e.payload);if(e.payload?.data?.tip==="youtube-result")window.__playerFixtureResults.push(e.payload);if(e.payload?.data?.tip==="youtube-decode-state")window.__decodeObserved.push(e.payload);if(e.payload?.data?.tip==="cef-focus-trace"){window.__cefFocusTrace.push(e.payload);if(window.__cefFocusTrace.length>128)window.__cefFocusTrace.shift()}});window.__TAURI_INTERNALS__.invoke("plugin:event|listen",{event:"stranica-ui",target:{kind:"Window",label:"main"},handler:h}).then(()=>window.__featureReady=true);true')
         js_wait(client,'window.__featureReady','Native feature listener missing');switch_super(client,SUPER)
         # Restored lazy about:blank needs the shipped physical Open action.
         if client.js('!!document.querySelector(".pusto button")'):click_control(client,'.pusto button',20)
         session=wait_for(lambda:rows(client,SUPER) if any(t.get('browser_id',0)>0 and not t.get('zagruzka') for t in rows(client,SUPER)['vkladki']) else None,'Native feature browser missing',40);tab=session['aktivnaya']
+        diagnostics={};report['feature_diagnostics']=diagnostics;client.feature_diagnostics=diagnostics
         call(client,'obychnaya_komanda',id=SUPER,komanda={'deystvie':'youtube_fixture','id':tab})
-        initial=wait_for(lambda:(lambda s:s if s.get('configured') and s.get('video_width')==640 and s.get('video_height')==360 else None)(observe(client,SUPER,tab,admitting=True)),'Initial high geometry missing',35)
-        require(not initial['playing'],'Feature fixture autoplayed');diagnostics={}
-        report['feature_diagnostics']=diagnostics;diagnostics['initial_snapshot']=safe_state(initial);client.feature_diagnostics=diagnostics
+        def setup_probe():
+            s=observe(client,SUPER,tab,admitting=True,diagnostics=diagnostics)
+            if s:
+                diagnostics['setup_media']={k:s[k] for k in ('configured','disposed','video_error','audio_error','video_network','video_ready','audio_ready','video_buffered_ms','audio_buffered_ms','video_width','video_height','quality_count','quality_index') if k in s and (type(s[k]) is bool or type(s[k]) is int)}
+            net=client.js('(window.__playerObserved.at(-1)?.data?.media_network)??null')
+            if isinstance(net,dict):
+                diagnostics['setup_media_network']={k:v for k,v in net.items() if isinstance(k,str) and type(v) is int and 0<=v<=0xffffffff}
+            return s if s.get('configured') and s.get('video_width')==640 and s.get('video_height')==360 else None
+        initial=wait_for(setup_probe,'Initial high geometry missing',35)
+        require(not initial['playing'],'Feature fixture autoplayed')
+        diagnostics['initial_snapshot']=safe_state(initial)
         report['stage']='quality-paused'
         # Two explicit native Play clicks establish real focus and restore pause
         # intent before changing quality; no playback starts due to the change.
@@ -305,6 +314,20 @@ def run(args):
             except Exception:report['cef_focus_receipt_unavailable']=True
             try:report['shell_key_receipt']=device.client.js('window.__featureShellKeys??null')
             except Exception:report['shell_key_receipt_unavailable']=True
+            if isinstance(report.get('feature_diagnostics'),dict):
+                try:
+                    results=device.client.js('window.__playerFixtureResults??[]') or []
+                    err_map={'Вкладка недоступна':'browser_missing','Путь вкладки недоступен':'route_unavailable','Путь вкладки изменился':'route_changed','Диагностика доступна только в CI':'ci_only','Диагностика недоступна':'fixture_invalid','Диагностические дорожки отклонены':'tracks_rejected','Нет подходящих WebM дорожек для лёгкого плеера':'tracks_unsupported','Контекст вкладки недоступен':'context_missing','Не удалось подготовить внутренний плеер':'scheme_install_failed','Не удалось открыть внутренний плеер':'grant_failed','Плеер занят':'grant_busy','Плеер закрыт':'grant_closed','Плеер уже закрыт':'grant_revoked','Не удалось подготовить видео':'config_failed','Документ вкладки недоступен':'frame_missing'}
+                    report['feature_diagnostics']['fixture_results']=[{'start':bool(r.get('data',{}).get('start')),'code':'accepted' if r.get('data',{}).get('error') is None else err_map.get(r.get('data',{}).get('error'),'unknown_native_error')} for r in results[:8] if isinstance(r,dict)]
+                except Exception:pass
+                try:
+                    cur=rows(device.client,SUPER)
+                    sel=next((r for r in cur.get('vkladki',[]) if r.get('id')==cur.get('aktivnaya')),{})
+                    report['feature_diagnostics']['final_tab']={'present':bool(sel),'browser_id_positive':isinstance(sel.get('browser_id'),int) and sel['browser_id']>0,'loading':sel.get('zagruzka') is True,'deferred':sel.get('otlozhena') is True,'route_pending':sel.get('route_pending') is True}
+                except Exception:pass
+        if fixture is not None and isinstance(report.get('feature_diagnostics'),dict):
+            with fixture.lock:
+                report['feature_diagnostics']['fixture_counts']={'connects':len(fixture.connects),'receipts':len(fixture.receipts),'direct':fixture.direct,'video_high':sum(1 for r in fixture.receipts if r.get('kind')=='media' and r.get('track')=='video' and r.get('quality')=='high'),'video_low':sum(1 for r in fixture.receipts if r.get('kind')=='media' and r.get('track')=='video' and r.get('quality')=='low'),'audio':sum(1 for r in fixture.receipts if r.get('kind')=='media' and r.get('track')=='audio')}
         cleanup=True
         for obj in (device,fixture,trust,wm):
             if obj:
