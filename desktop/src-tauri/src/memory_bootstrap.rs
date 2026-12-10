@@ -145,6 +145,12 @@ impl Bootstrap {
         });
     }
 }
+fn requires_native_host_navigation(target: &str) -> bool {
+    reqwest::Url::parse(target)
+        .ok()
+        .is_some_and(|u| matches!(u.scheme(), "file" | "nb-lite"))
+}
+
 fn finish(browser: &Browser, setup: &Arc<Bootstrap>, approved: bool) {
     if setup.closed.load(Ordering::Acquire) || !setup.pending.load(Ordering::Acquire) {
         return;
@@ -212,10 +218,11 @@ fn finish(browser: &Browser, setup: &Arc<Bootstrap>, approved: bool) {
     }
     if !target.is_empty() && target != "about:blank" {
         if let Some(frame) = browser.main_frame() {
-            // Local files must be opened by the native host. JavaScript from
-            // the opaque bootstrap blank is correctly forbidden to navigate
-            // to file://; do not weaken Chromium's file-access protections.
-            if reqwest::Url::parse(&target).ok().is_some_and(|u|u.scheme()=="file") {
+            // Local files and DISPLAY_ISOLATED internal player documents must be
+            // opened by the native host. JavaScript from the opaque bootstrap
+            // blank is forbidden to navigate to file:// or nb-lite://; do not
+            // weaken Chromium's scheme isolation.
+            if requires_native_host_navigation(&target) {
                 frame.load_url(Some(&CefString::from(target.as_str())));
             } else if CefString::from(&frame.url()).to_string() == "about:blank" {
                 // The blank exists only to start Chromium, not as a user history
@@ -475,6 +482,16 @@ mod owned_blank_tests {
         assert!(setup.timezone_ready());
         setup.pending.store(false,Ordering::Release);
         assert!(!setup.defer("https://site.test/"));
+    }
+
+    #[test]
+    fn isolated_internal_player_and_file_schemes_require_native_host_navigation() {
+        assert!(requires_native_host_navigation("file:///tmp/page.html"));
+        assert!(requires_native_host_navigation(
+            "nb-lite://player/0123456789abcdef0123456789abcdef0123456789abcdef/player.html"
+        ));
+        assert!(!requires_native_host_navigation("https://example.com/"));
+        assert!(!requires_native_host_navigation("about:blank"));
     }
 
 }

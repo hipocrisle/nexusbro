@@ -913,12 +913,15 @@ def observe(client, identifier, tab, *, admitting=False, diagnostics=None):
     if diagnostics is not None:diagnostics['native_probe_unavailable']='state' not in value.get('data',{})
     if diagnostics is not None:
         code = value.get('data', {}).get('code')
-        allowed = {'probe_wrong_thread', 'browser_invalid', 'frame_absent',
-                   'document_not_admitted', 'message_capacity', 'observer_unavailable',
-                   'dispatch_failed', 'timeout', 'document_changed', 'cdp_method_failed',
-                   'cdp_result_absent', 'snapshot_value_unavailable', 'cdp_agent_detached',
-                   'snapshot_undefined', 'snapshot_exception', 'snapshot_result_absent',
-                   'snapshot_not_object', 'snapshot_value_absent', 'snapshot_schema_mismatch',
+        allowed = {'probe_wrong_thread', 'browser_invalid', 'probe_browser_invalid',
+                   'frame_absent', 'probe_frame_absent', 'document_not_admitted',
+                   'probe_document_not_admitted', 'message_capacity', 'probe_message_capacity',
+                   'observer_unavailable', 'probe_observer_unavailable', 'dispatch_failed',
+                   'probe_dispatch_failed', 'timeout', 'probe_timeout', 'document_changed',
+                   'probe_document_changed', 'cdp_method_failed', 'cdp_result_absent',
+                   'snapshot_value_unavailable', 'cdp_agent_detached', 'snapshot_undefined',
+                   'snapshot_exception', 'snapshot_result_absent', 'snapshot_not_object',
+                   'snapshot_value_absent', 'snapshot_schema_mismatch',
                    'snapshot_field_invalid', 'snapshot_invalid_json', 'snapshot_oversized'}
         if code is not None:
             diagnostics['native_probe_code'] = code if isinstance(code, str) and code in allowed else 'unknown_probe_code'
