@@ -1041,7 +1041,7 @@ def run(args):
         ca.click('[aria-label="Закрыть пароли и синхронизацию"]')
         checkpoint('native_displayed_qr_screen_pixels_decoded_real_totp_ui_verified')
         phase = 'mfa-revokes-other-device'
-        b_off_selection = {'settings': False, 'bookmarks': False, 'supers': [], 'passwords': []}
+        b_off_selection = {'settings': False, 'bookmarks': False, 'routes': False, 'supers': [], 'passwords': []}
         require(call(cb, 'security_sync', action='status')['selection'] == b_off_selection,
                 'Second device sync selection changed before MFA reauthentication')
         expired = call(cb, 'security_sync', action='run', error=True, timeout=90)
@@ -1073,7 +1073,7 @@ def run(args):
         cloud_refresh(ca)
         cloud_state(ca, selected='local')
         call(ca, 'zakladki_sohranit', adres='https://selected-bookmark.fixture.invalid/', nazvanie='Selected encrypted bookmark', papka='')
-        selection_a = {'settings': True, 'bookmarks': True, 'supers': [normal_id, 'retained-super'], 'passwords': [credential_id]}
+        selection_a = {'settings': True, 'bookmarks': True, 'routes': False, 'supers': [normal_id, 'retained-super'], 'passwords': [credential_id]}
         call(ca, 'security_sync', action='configure', data={'selection': selection_a})
         cloud_refresh(ca)
         cloud_state(ca, selected='pending')
@@ -1089,7 +1089,7 @@ def run(args):
         checkpoint('selected_settings_bookmarks_supers_password_really_encrypted_uploaded')
         phase = 'new-device-default-off'
         status = call(cb, 'security_sync', action='status')
-        require(status['selection'] == {'settings': False, 'bookmarks': False, 'supers': [], 'passwords': []}, 'New account device silently enabled sync categories')
+        require(status['selection'] == {'settings': False, 'bookmarks': False, 'routes': False, 'supers': [], 'passwords': []}, 'New account device silently enabled sync categories')
         b_before_settings = call(cb, 'nastrojki_poluchit')
         b_before_supers = call(cb, 'spisok')
         b_before_history = call(cb, 'biblioteka_spisok', razdel='istoriya')
@@ -1175,7 +1175,7 @@ def run(args):
         require(call(ca, 'nastrojki_poluchit')['tema'] == 'sliva', 'Explicit local choice did not propagate without data loss')
         checkpoint('native_conflict_stale_resolution_rejected_local_choice_propagates')
         phase = 'disabled-selection-retains-local-and-cloud'
-        off = {'settings': False, 'bookmarks': False, 'supers': [], 'passwords': []}
+        off = {'settings': False, 'bookmarks': False, 'routes': False, 'supers': [], 'passwords': []}
         call(cb, 'security_sync', action='configure', data={'selection': off})
         old_books = call(cb, 'biblioteka_spisok', razdel='zakladki')
         call(ca, 'zakladki_sohranit', adres='https://not-enabled-on-b.fixture.invalid/', nazvanie='Selected on A only', papka='')
