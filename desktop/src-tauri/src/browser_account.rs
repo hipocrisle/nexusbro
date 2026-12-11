@@ -951,6 +951,8 @@ fn validate_item(item: &SyncItem) -> Result<(), String> {
                     | "setting"
                     | "bookmarks"
                     | "bookmark"
+                    | "connection"
+                    | "route"
                     | "supers"
                     | "super"
                     | "passwords"

@@ -951,6 +951,7 @@ fn status(s: &crate::Sostoyanie, data: &Local) -> Result<Value, String> {
     }
     Ok(
         json!({"selection":data.selection,"last_sync":data.last_sync,
+        "attempt_unfinished":data.last_exchange_failed || data.exchange_incomplete,
         "available_supers":supers.into_iter().map(|(id,name)|json!({"id":id,"name":name})).collect::<Vec<_>>(),
         "report":data.report,"super_states":states,"sync_state":sync_state}),
     )

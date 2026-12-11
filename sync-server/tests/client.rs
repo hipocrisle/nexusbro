@@ -81,6 +81,47 @@ fn totp(secret: &str) -> String {
     .unwrap()
 }
 #[tokio::test]
+async fn connections_routes_and_bookmarks_sync_in_one_batch() {
+    let (url, _, task) = server().await;
+    let (_da, va) = vault();
+    let (_db, vb) = vault();
+    let a = AccountState::default();
+    let b = AccountState::default();
+    configure(&a, &va, &url).await;
+    configure(&b, &vb, &url).await;
+    a.dispatch(
+        &va,
+        "register",
+        json!({"username":"browser-owner","password":PASSWORD}),
+    )
+    .await
+    .unwrap();
+    login(&b, &vb, PASSWORD).await;
+    let batch: Vec<_> = ["connection", "route", "bookmark"]
+        .iter()
+        .map(|kind| SyncItem {
+            id: format!("nexusbro.v1/{kind}/fixture"),
+            value: format!("fixture-{kind}"),
+            modified: 1000,
+            deleted: false,
+        })
+        .collect();
+    assert_eq!(
+        a.exchange(&va, batch.clone()).await.unwrap().pushed,
+        batch.len()
+    );
+    let received = b.exchange(&vb, vec![]).await.unwrap();
+    assert_eq!(received.remote.len(), batch.len());
+    for expected in &batch {
+        assert!(received
+            .remote
+            .iter()
+            .any(|r| r.id == expected.id && r.value == expected.value));
+    }
+    assert_eq!(a.exchange(&va, batch).await.unwrap().pushed, 0);
+    task.abort();
+}
+#[tokio::test]
 async fn two_real_clients_encrypted_sync_conflict_and_authenticated_tombstone() {
     let (url, state, task) = server().await;
     let (_da, va) = vault();

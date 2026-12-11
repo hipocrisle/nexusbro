@@ -7,7 +7,7 @@ export type AccountStatus={configured:boolean;logged_in:boolean;username:string;
 export type SyncSelection={settings:boolean;bookmarks:boolean;routes?:boolean;supers:string[];passwords:string[]};
 export type SyncReport={pushed:number;pulled:number;conflicts:string[];errors?:string[]};
 export type SyncRecordState={state:'off'|'pending'|'ok'|'error'|'conflict';last_success?:number};
-export type SyncStatus={selection:SyncSelection;last_sync?:number|string|null;available_supers:{id:string;name:string}[];report?:SyncReport;super_states?:Record<string,SyncRecordState>;sync_state?:SyncRecordState};
+export type SyncStatus={attempt_unfinished?:boolean;selection:SyncSelection;last_sync?:number|string|null;available_supers:{id:string;name:string}[];report?:SyncReport;super_states?:Record<string,SyncRecordState>;sync_state?:SyncRecordState};
 export const emptySelection=():SyncSelection=>({settings:false,bookmarks:false,routes:false,supers:[],passwords:[]});
 export const SECURITY_STATE_CHANGED='nexusbro-security-state-changed';
 async function securityInvoke<T>(area:'vault'|'passwords'|'account'|'sync',action:string,args:Record<string,unknown>){
