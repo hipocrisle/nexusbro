@@ -173,6 +173,21 @@ pub fn closed(id: u64) {
     });
     ACTIVE.with(|m| m.borrow_mut().retain(|_, (_, owner, _)| *owner != id));
 }
+fn skip_auto_runtime_enable(origin: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or("").trim_end_matches('.');
+    matches!(
+        host,
+        "accounts.google.com"
+            | "accounts.youtube.com"
+            | "myaccount.google.com"
+            | "login.live.com"
+            | "appleid.apple.com"
+            | "idmsa.apple.com"
+    )
+}
 pub fn install(b: &Browser, id: u64, private: bool, tx: Sender<Sobytie>) {
     if private || crate::privatnost::process_privatnyj() || !ENABLED.load(Ordering::Relaxed) {
         return;
@@ -180,6 +195,13 @@ pub fn install(b: &Browser, id: u64, private: bool, tx: Sender<Sobytie>) {
     let Some(expected) = origin(b) else {
         return;
     };
+    // Avoid attaching persistent CDP Runtime.enable on sensitive OAuth/sign-in
+    // pages whose anti-bot scripts (e.g. Google BotGuard) detect V8 inspector
+    // side-effects and reject sign-in as an "insecure browser". Manual fill via
+    // request() remains available if the user explicitly triggers it.
+    if skip_auto_runtime_enable(&expected) {
+        return;
+    }
     let Some(host) = b.host() else {
         return;
     };

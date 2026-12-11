@@ -225,6 +225,13 @@ pub fn trebuet_skript(adres: &str) -> bool {
     if !matches!(url.scheme(), "http" | "https") { return false; }
     let host = url.host_str().unwrap_or("").trim_end_matches('.');
     if v_isklyucheniyah(host) { return false; }
+    // Never inject cosmetic DOM observers into authentication/OAuth pages.
+    if ["accounts.", "myaccount.", "oauth.", "login.", "auth.", "passport.", "id.", "sso."]
+        .iter()
+        .any(|prefix| host.starts_with(prefix))
+    {
+        return false;
+    }
     ["ya.ru", "yandex.ru", "yandex.com", "yandex.by", "yandex.kz", "yandex.uz", "yandex.com.tr", "google.com", "google.ru", "mail.ru", "vk.com", "rambler.ru", "dzen.ru"]
         .iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
@@ -368,6 +375,9 @@ mod proverki {
         assert!(s.contains("MutationObserver"));
         assert!(!trebuet_skript("https://example.com/?url=https://yandex.ru/"));
         assert!(!trebuet_skript("https://evilgoogle.com/"));
+        assert!(!trebuet_skript("https://accounts.google.com/v3/signin/identifier"));
+        assert!(!trebuet_skript("https://myaccount.google.com/"));
+        assert!(!trebuet_skript("https://passport.yandex.ru/auth"));
         assert!(trebuet_skript("https://ya.ru/"));
     }
 

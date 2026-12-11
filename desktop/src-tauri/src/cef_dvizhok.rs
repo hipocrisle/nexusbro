@@ -68,6 +68,14 @@ wrap_app! {
             if _tip_processa.is_some_and(|p| !p.to_string().is_empty()) { return; }
             if let Some(ks) = komandnaya_stroka {
                 crate::cef_private_devtools::apply_command_line(ks);
+                // Prevent --remote-debugging-pipe (used for early timezone popup
+                // protection) from flipping Blink's AutomationControlled flag
+                // (navigator.webdriver=true), which causes Google Sign-In to
+                // reject login with "This browser or app may not be secure".
+                ks.append_switch_with_value(
+                    Some(&CefString::from("disable-blink-features")),
+                    Some(&CefString::from("AutomationControlled")),
+                );
                 // ⛔ GPU-процесс падал в цикле на машине user'а (12.11.2026):
                 // программный рендер — медленнее, но стабилен везде.
                 if !std::env::args().any(|a| a == "--nb-gpu") {
@@ -309,6 +317,7 @@ pub fn zapustit_cep(
         .unwrap_or(std::process::Stdio::null());
     let mut cmd = crate::super_process_owner::OwnedCommand::new_current_exe()?;
     cmd.arg("--nb-dvizhok")
+        .arg("--disable-blink-features=AutomationControlled")
         .arg(format!("--user-data-dir={}", profil.display()))
         .arg(format!("--nb-route-bootstrap={}", snapshot_path.display()))
         .arg(format!("--nb-roditel={roditel}"))

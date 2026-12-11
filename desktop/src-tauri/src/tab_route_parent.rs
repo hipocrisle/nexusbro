@@ -2,7 +2,7 @@
 use crate::tab_routes::{NativeRoute, RouteChoice};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 type Attempt = (String, u64, String, u64);
 struct Pending {
@@ -40,12 +40,21 @@ impl Drop for WaitGuard {
 #[serde(rename_all = "camelCase")]
 pub struct Choices {
     inherit_label: String,
+    inherit_is_subscription: bool,
     connections: Vec<Connection>,
 }
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Connection {
     id: String,
     name: String,
+    is_subscription: bool,
+}
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionNodeChoice {
+    name: String,
+    selected: bool,
 }
 
 fn percent_decode_label(raw: &str) -> String {
@@ -191,16 +200,164 @@ pub async fn tab_route_choices(
             counts.get(c.id.as_str()) == Some(&1)
                 && crate::tab_routes::ConnectionId::parse(&c.id).is_ok()
         })
-        .map(|c| Connection {
-            id: c.id.clone(),
-            name: c.nazvanie.clone(),
+        .map(|c| {
+            let trimmed = c.adres.trim();
+            Connection {
+                id: c.id.clone(),
+                name: c.nazvanie.clone(),
+                is_subscription: crate::vpn::eto_podpiska(trimmed)
+                    && (trimmed.starts_with("http://") || trimmed.starts_with("https://")),
+            }
         })
         .collect();
+    let inherit_trimmed = proxy.trim();
+    let inherit_is_subscription = crate::vpn::eto_podpiska(inherit_trimmed)
+        && (inherit_trimmed.starts_with("http://") || inherit_trimmed.starts_with("https://"));
     let inherit_label = super_route_label(&proxy, &proxy_uzel, &settings.vyhody);
     Ok(Choices {
         inherit_label,
+        inherit_is_subscription,
         connections,
     })
+}
+
+fn resolve_subscription_source(
+    s: &crate::Sostoyanie,
+    super_id: &str,
+    connection_id: &str,
+) -> Result<(String, String, String), String> {
+    if connection_id == "__inherit__" {
+        let (proxy, proxy_uzel) = s
+            .vkladki
+            .lock()
+            .map_err(|_| "Состояние занято")?
+            .get(super_id)
+            .map(|v| (v.nastrojki.proxy.clone(), v.nastrojki.proxy_uzel.clone()))
+            .ok_or("Супер-вкладка закрыта")?;
+        let trimmed = proxy.trim();
+        if !(crate::vpn::eto_podpiska(trimmed)
+            && (trimmed.starts_with("http://") || trimmed.starts_with("https://")))
+        {
+            return Err("Подключение супер-вкладки не является подпиской".into());
+        }
+        return Ok(("Подписка".into(), trimmed.to_string(), proxy_uzel));
+    }
+    let settings = crate::nastrojki::zagruzit();
+    let found = settings
+        .vyhody
+        .iter()
+        .find(|v| v.id == connection_id)
+        .ok_or("Подключение не найдено")?;
+    let trimmed = found.adres.trim();
+    if !(crate::vpn::eto_podpiska(trimmed)
+        && (trimmed.starts_with("http://") || trimmed.starts_with("https://")))
+    {
+        return Err("Выбранное подключение не является подпиской".into());
+    }
+    Ok((
+        found.nazvanie.clone(),
+        trimmed.to_string(),
+        found.proxy_uzel.clone(),
+    ))
+}
+
+#[tauri::command]
+pub async fn tab_route_subscription_nodes(
+    window: tauri::WebviewWindow,
+    s: State<'_, crate::Sostoyanie>,
+    id: String,
+    connection_id: String,
+) -> Result<Vec<SubscriptionNodeChoice>, String> {
+    if crate::browser_lock::locked_global() {
+        return Err("Браузер заблокирован".into());
+    }
+    crate::okna_app::kanal(&s, window.label(), &id)?;
+    let (_, url, current_node) = resolve_subscription_source(&s, &id, &connection_id)?;
+    let nodes = crate::vpn::skachat_podpisku(&url)
+        .await
+        .map_err(|_| "Не удалось загрузить список узлов подписки".to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(nodes
+        .into_iter()
+        .filter_map(|u| {
+            let name = u.imya.trim().to_string();
+            if name.is_empty() || !seen.insert(name.clone()) {
+                return None;
+            }
+            Some(SubscriptionNodeChoice {
+                selected: !current_node.trim().is_empty() && u.ssylka == current_node,
+                name,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn tab_route_select_subscription_node(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    s: State<'_, crate::Sostoyanie>,
+    id: String,
+    connection_id: String,
+    node_name: String,
+) -> Result<String, String> {
+    if crate::browser_lock::locked_global() {
+        return Err("Браузер заблокирован".into());
+    }
+    crate::okna_app::kanal(&s, window.label(), &id)?;
+    let wanted = node_name.trim();
+    if wanted.is_empty() {
+        return Err("Выберите узел подписки".into());
+    }
+    let (base_name, url, _) = resolve_subscription_source(&s, &id, &connection_id)?;
+    let nodes = crate::vpn::skachat_podpisku(&url)
+        .await
+        .map_err(|_| "Не удалось загрузить узлы подписки".to_string())?;
+    let chosen = nodes
+        .into_iter()
+        .find(|u| u.imya.trim() == wanted)
+        .ok_or("Выбранный узел исчез из подписки; обновите список")?;
+    let mut settings = tauri::async_runtime::spawn_blocking(crate::nastrojki::zagruzit)
+        .await
+        .map_err(|_| "Не удалось прочитать настройки")?;
+    if let Some(existing) = settings
+        .vyhody
+        .iter()
+        .find(|v| v.adres.trim() == url && v.proxy_uzel == chosen.ssylka)
+    {
+        return Ok(existing.id.clone());
+    }
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(chosen.ssylka.as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    let new_id = format!("subnode-{}", &digest[..16]);
+    let label: String = chosen.imya.trim().chars().take(48).collect();
+    let display_name = if label.is_empty() {
+        format!("{base_name} · узел")
+    } else {
+        label
+    };
+    if let Some(existing) = settings.vyhody.iter_mut().find(|v| v.id == new_id) {
+        existing.nazvanie = display_name;
+        existing.adres = url;
+        existing.proxy_uzel = chosen.ssylka;
+    } else {
+        settings.vyhody.push(crate::nastrojki::Vyhod {
+            id: new_id.clone(),
+            nazvanie: display_name,
+            adres: url,
+            proxy_uzel: chosen.ssylka,
+        });
+    }
+    let to_save = settings.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || crate::nastrojki::zapisat(to_save))
+        .await
+        .map_err(|_| "Не удалось сохранить узел подписки".to_string())??;
+    let _ = app.emit("nastrojki-izmenilis", &saved);
+    Ok(new_id)
 }
 
 fn session_tab(

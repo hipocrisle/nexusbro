@@ -1,7 +1,8 @@
 export type SelectableTabRoute = {kind:'inherit'}|{kind:'direct'}|{kind:'connection';id:string};
 export type TabRoute = SelectableTabRoute|{kind:'blocked';reason:string};
 export type TabRouteState = {route?:TabRoute;route_generation?:number;route_pending?:boolean;route_error?:string|null};
-export type TabRouteChoices = {inheritLabel:string;connections:{id:string;name:string}[]};
+export type TabRouteConnection = {id:string;name:string;isSubscription?:boolean};
+export type TabRouteChoices = {inheritLabel:string;inheritIsSubscription?:boolean;connections:TabRouteConnection[]};
 export type TabRouteTarget = TabRouteState & {id:number;zagolovok:string;memory_pending?:boolean};
 export const validRouteId=(value:string)=>/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value);
 export const routeStateKnown=(value:TabRouteState)=>!!value.route&&Number.isSafeInteger(value.route_generation)&&value.route_generation!>=0;
@@ -36,5 +37,5 @@ export function checkedRouteChoices(value:TabRouteChoices):TabRouteChoices{
   if(!item||typeof item.id!=='string'||!validRouteId(item.id)||ids.has(item.id)||typeof item.name!=='string'||!item.name.trim())throw Error('Список подключений некорректен. Проверьте настройки подключений.');
   ids.add(item.id);
  }
- return {inheritLabel:value.inheritLabel,connections:value.connections.map(item=>({id:item.id,name:item.name}))};
+ return {inheritLabel:value.inheritLabel,inheritIsSubscription:!!value.inheritIsSubscription,connections:value.connections.map(item=>({id:item.id,name:item.name,isSubscription:!!item.isSubscription}))};
 }

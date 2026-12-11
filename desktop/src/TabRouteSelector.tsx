@@ -43,8 +43,9 @@ export function useTabRouteChoices(owner:string|null,generation:number|undefined
  useEffect(()=>{
   live.current=true;setChoices(null);setError('');
   if(owner)void refresh();
-  const off=listenWindow('nastrojki-izmenilis',()=>{void refresh();});
-  return()=>{live.current=false;request.current++;void off.then(stop=>stop());};
+  const offSettings=listenWindow('nastrojki-izmenilis',()=>{void refresh();});
+  const offSupers=listenWindow('vkladki-izmenilis',()=>{void refresh();});
+  return()=>{live.current=false;request.current++;void offSettings.then(stop=>stop());void offSupers.then(stop=>stop());};
  },[owner,generation,refresh]);
  return {choices,error,refresh};
 }
@@ -54,6 +55,7 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
  onApply:(route:SelectableTabRoute,expectedGeneration:number)=>Promise<void>;onClose:()=>void;onError:(message:string)=>void;
 }){
  const [ready,setReady]=useState(false),[draft,setDraft]=useState(routeKey(tab.route));
+ const [subNodes,setSubNodes]=useState<{name:string;selected:boolean}[]>([]),[subLoading,setSubLoading]=useState(false),[subError,setSubError]=useState(''),[selectedNode,setSelectedNode]=useState('');
  const [popoverStyle,setPopoverStyle]=useState<CSSProperties|undefined>(undefined);
  const [applying,setApplying]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [checking,setChecking]=useState(false),[exit,setExit]=useState<{ip:string;country?:string|null;ms:number;checked:number}|null>(null),[exitError,setExitError]=useState('');
@@ -106,11 +108,32 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
  },[ready]);
  useEffect(()=>{if(ready)cancel.current?.focus();},[ready]);
  const chosen=routeFromKey(draft);
+ const subSourceId=draft==='inherit'?(choices?.inheritIsSubscription?'__inherit__':null):draft.startsWith('connection:')&&choices?.connections.find(value=>'connection:'+value.id===draft)?.isSubscription?draft.slice(11):null;
+ useEffect(()=>{
+  setSelectedNode('');setSubNodes([]);setSubError('');
+  if(!ready||!subSourceId){setSubLoading(false);return;}
+  let active=true;
+  setSubLoading(true);
+  void invoke<{name:string;selected:boolean}[]>('tab_route_subscription_nodes',{id:owner,connectionId:subSourceId})
+   .then(list=>{if(!active)return;setSubNodes(Array.isArray(list)?list:[]);})
+   .catch(value=>{if(!active)return;setSubError(String(value));})
+   .finally(()=>{if(active)setSubLoading(false);});
+  return()=>{active=false;};
+ },[ready,owner,subSourceId]);
  const choiceAvailable=!!chosen&&(chosen.kind!=='connection'||!!choices?.connections.some(value=>value.id===chosen.id));
+ const routeChanged=draft!==routeKey(tab.route)||!!selectedNode;
  async function apply(){
-  if(running.current||busy||!choiceAvailable||!chosen||!routeStateKnown(tab)||(draft===routeKey(tab.route)&&!tab.route_error))return;
+  if(running.current||busy||!choiceAvailable||!chosen||!routeStateKnown(tab)||(!routeChanged&&!tab.route_error))return;
   running.current=true;setApplying(true);setError('');setNotice('');
-  try{await onApply(chosen,tab.route_generation!);if(alive.current)callbacks.current.onClose();}
+  try{
+   let target:SelectableTabRoute=chosen;
+   if(selectedNode&&subSourceId){
+    const resolvedId=await invoke<string>('tab_route_select_subscription_node',{id:owner,connectionId:subSourceId,nodeName:selectedNode});
+    target={kind:'connection',id:resolvedId};
+   }
+   await onApply(target,tab.route_generation!);
+   if(alive.current)callbacks.current.onClose();
+  }
   catch(value){if(alive.current)setError(String(value));}
   finally{running.current=false;if(alive.current)setApplying(false);}
  }
@@ -137,7 +160,12 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
     <option value="direct">Прямое соединение</option>
     {choices?.connections.map(value=><option key={value.id} value={'connection:'+value.id}>{value.name}</option>)}
    </Vybor></label>
-   {draft!==routeKey(tab.route)&&<p id="tab-route-profile-warning" className="tab-route-warning">Страница перезагрузится. У другого пути отдельный профиль — может понадобиться повторный вход.</p>}
+   {subSourceId&&<label className="tab-route-choice">Узел подписки<Vybor aria-label="Узел подписки вкладки" value={selectedNode} disabled={busy||subLoading} onChange={event=>{setSelectedNode(event.target.value);setError('');setNotice('');}}>
+    <option value="">{subLoading?'Загружаю узлы подписки…':'Узел по умолчанию'}</option>
+    {subNodes.map(node=><option key={node.name} value={node.name}>{node.name}{node.selected?' (текущий)':''}</option>)}
+   </Vybor></label>}
+   {subSourceId&&subError&&<p className="tab-route-error" role="alert">{subError}</p>}
+   {routeChanged&&<p id="tab-route-profile-warning" className="tab-route-warning">Страница перезагрузится. У другого пути отдельный профиль — может понадобиться повторный вход.</p>}
    <div className="tab-route-exit"><span>Фактический выход: {checking?'проверяется…':exit?exit.ip+' · '+countryName(exit.country):exitError?'ошибка проверки':'не проверен'}</span><button type="button" disabled={checking||busy} onClick={()=>void checkExit()}>{checking?'Проверяю…':'Проверить IP'}</button></div>
    {exit&&<small className="muted">{exit.ms} мс · {new Date(exit.checked*1000).toLocaleTimeString()}</small>}
    {exitError&&<p className="tab-route-error" role="alert">{exitError}</p>}
@@ -146,7 +174,7 @@ export function TabRouteDialog({owner,tab,choices,choicesError,onRefresh,onApply
    {(error||tab.route_error)&&<p className="tab-route-error" role="alert">{error||tab.route_error}</p>}
    {notice&&<p role="status">{notice}</p>}
    {busy&&<p role="status" aria-live="polite">Меняем путь…</p>}
-   <div className="knopki"><button ref={cancel} type="button" disabled={busy} onClick={onClose}>Отмена</button><button type="button" className="glavnaya" disabled={busy||!choices||!choiceAvailable||!routeStateKnown(tab)||(draft===routeKey(tab.route)&&!tab.route_error)} onClick={()=>void apply()}>{busy?'Применяем…':'Применить путь'}</button></div>
+   <div className="knopki"><button ref={cancel} type="button" disabled={busy} onClick={onClose}>Отмена</button><button type="button" className="glavnaya" disabled={busy||!choices||!choiceAvailable||!routeStateKnown(tab)||(!routeChanged&&!tab.route_error)} onClick={()=>void apply()}>{busy?'Применяем…':'Применить путь'}</button></div>
   </section>
  </div>,document.body);
 }

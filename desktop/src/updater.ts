@@ -4,7 +4,7 @@
 
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, Channel } from "@tauri-apps/api/core";
 
 const LAST_CHECK_LS = "nexusbro.lastUpdateCheck";
 // Не дёргаем сеть чаще раза в час — и при старте проверяем не каждый раз.
@@ -78,23 +78,44 @@ async function obnovit(
     const MAX_DOWNLOAD_ATTEMPTS = 3;
     const isTransientStreamError = (err: unknown) =>
       /error decoding response body|connection reset|unexpected eof|broken pipe|timed out|network/i.test(String(err));
+    let downloadedResumable = false;
+    const updateRid = typeof (update as unknown as { rid?: unknown }).rid === "number"
+      ? (update as unknown as { rid: number }).rid
+      : null;
     for (let attempt = 1; attempt <= MAX_DOWNLOAD_ATTEMPTS; attempt++) {
-      soobshchit?.(attempt === 1 ? "Скачиваю обновление…" : `Соединение оборвалось, повторяю скачивание (${attempt}/${MAX_DOWNLOAD_ATTEMPTS})…`);
+      soobshchit?.(attempt === 1 ? "Скачиваю обновление…" : `Соединение оборвалось, докачиваю по частям (${attempt}/${MAX_DOWNLOAD_ATTEMPTS})…`);
       let vsego = 0;
       let polucheno = 0;
       try {
-        await update.download((sobytie) => {
-          if (sobytie.event === "Started" && sobytie.data.contentLength) {
-            vsego = sobytie.data.contentLength;
-          }
-          if (sobytie.event === "Progress") {
-            polucheno += sobytie.data.chunkLength;
-            progress?.(polucheno, vsego);
-          }
-          if (sobytie.event === "Finished") {
-            progress?.(vsego || polucheno, vsego || polucheno);
-          }
-        }, { timeout: DOWNLOAD_TIMEOUT_MS });
+        if (attempt > 1 && updateRid !== null && typeof Channel === "function") {
+          const ch = new Channel<{ event: string; data?: { contentLength?: number; downloaded?: number; total?: number } }>();
+          ch.onmessage = (msg) => {
+            if (msg.event === "Started" && msg.data?.contentLength) {
+              vsego = msg.data.contentLength;
+            } else if (msg.event === "Progress" && msg.data) {
+              polucheno = msg.data.downloaded ?? polucheno;
+              vsego = msg.data.total ?? vsego;
+              progress?.(polucheno, vsego);
+            } else if (msg.event === "Finished") {
+              progress?.(vsego || polucheno, vsego || polucheno);
+            }
+          };
+          await invoke("app_download_update_resumable", { rid: updateRid, onEvent: ch });
+          downloadedResumable = true;
+        } else {
+          await update.download((sobytie) => {
+            if (sobytie.event === "Started" && sobytie.data.contentLength) {
+              vsego = sobytie.data.contentLength;
+            }
+            if (sobytie.event === "Progress") {
+              polucheno += sobytie.data.chunkLength;
+              progress?.(polucheno, vsego);
+            }
+            if (sobytie.event === "Finished") {
+              progress?.(vsego || polucheno, vsego || polucheno);
+            }
+          }, { timeout: DOWNLOAD_TIMEOUT_MS });
+        }
         break;
       } catch (downloadErr) {
         if (attempt < MAX_DOWNLOAD_ATTEMPTS && isTransientStreamError(downloadErr)) {
@@ -113,7 +134,11 @@ async function obnovit(
       await invoke("app_prepare_update");
       podgotovleno = true;
       try {
-        await update.install();
+        if (downloadedResumable && updateRid !== null) {
+          await invoke("app_install_downloaded_update", { rid: updateRid });
+        } else {
+          await update.install();
+        }
       } catch (installError) {
         // The old process has permanently drained its writers. Restart the old
         // version on install failure instead of reopening that process's pages.

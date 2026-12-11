@@ -227,7 +227,8 @@ export default function App() {
   const [progress, setProgress] = useState<{ polucheno: number; vsego: number } | null>(null);
   async function runUpdate(force:boolean){
     if(force)setObnovlenie("Проверяю…");
-    try{await proverit_obnovlenie(force,!force,message=>{setObnovlenie(message);},(polucheno,vsego)=>{setProgress({polucheno,vsego});setNastroykiOtkryty(open=>{if(open)void restoreModalContent().catch(()=>{});return false;});});}
+    let closedSettingsOnStart=false;
+    try{await proverit_obnovlenie(force,!force,message=>{setObnovlenie(message);},(polucheno,vsego)=>{setProgress({polucheno,vsego});if(!closedSettingsOnStart){closedSettingsOnStart=true;setNastroykiOtkryty(open=>{if(open)void restoreModalContent().catch(()=>{});return false;});}});}
     finally{setProgress(null);setObnovlenie(current=>current==="Проверяю…"?"":current);}
   }
 
@@ -841,9 +842,14 @@ export function Dialog(props: {
           </label>)}</div>
           <small>Цвет заливки применяется сразу, в том числе в свёрнутой панели. Активная вкладка выделяется отдельно. Значок привидения обозначает приватность.</small>
         </fieldset>
-        {props.vyhody.length > 0 && <label>Сохранённое подключение<Vybor aria-label="Сохранённое подключение" value={!proxy ? "" : props.vyhody.some((v) => v.adres === proxy) ? proxy : "manual"} onChange={(e) => {
-          if (e.target.value !== "manual") { zapros.current++; setProxy(e.target.value); setUzel(""); setUzly([]); setZagruzka(false); }
-        }}><option value="manual" disabled>Адрес введён вручную</option><option value="">Прямое соединение</option>{props.vyhody.map((v) => <option value={v.adres} key={v.id}>{v.nazvanie}</option>)}</Vybor></label>}
+        {props.vyhody.length > 0 && <label>Сохранённое подключение<Vybor aria-label="Сохранённое подключение" value={!proxy ? "" : (props.vyhody.find((v) => v.adres === proxy && (v.proxy_uzel || "") === (uzel || ""))?.id ?? props.vyhody.find((v) => v.adres === proxy && !uzel)?.id ?? "manual")} onChange={(e) => {
+          const val = e.target.value;
+          if (val === "") { zapros.current++; setProxy(""); setUzel(""); setUzly([]); setZagruzka(false); return; }
+          if (val !== "manual") {
+            const chosen = props.vyhody.find((v) => v.id === val);
+            if (chosen) { zapros.current++; setProxy(chosen.adres); setUzel(chosen.proxy_uzel ?? ""); setUzly([]); setZagruzka(false); }
+          }
+        }}><option value="manual" disabled>Адрес введён вручную</option><option value="">Прямое соединение</option>{props.vyhody.map((v) => <option value={v.id} key={v.id}>{v.nazvanie}</option>)}</Vybor></label>}
         <label>
           Выход в сеть
           <input

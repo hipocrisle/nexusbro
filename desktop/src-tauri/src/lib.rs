@@ -31,6 +31,7 @@ mod super_restart_protocol;
 mod super_restart_parent;
 mod cef_app_shutdown;
 mod app_shutdown_parent;
+mod updater_resumable;
 mod window_recovery;
 mod tab_search;
 mod browser_tasks;
@@ -1083,6 +1084,9 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, mut nastrojki:
             }
             return Ok(net("Новый выход не запустился. Прежние настройки сохранены, но восстановить подключение не удалось. Повторите подключение супер-вкладки."));
         }
+        if result.ok {
+            let _ = app.emit("vkladki-izmenilis", &nastrojki.id);
+        }
         return Ok(result);
     }
     let _ = app.emit("vkladki-izmenilis", nastrojki.id);
@@ -1594,6 +1598,8 @@ pub fn run() {
         Box::new(tauri::generate_handler![
 
                 app_restart, app_prepare_update,
+                updater_resumable::app_download_update_resumable,
+                updater_resumable::app_install_downloaded_update,
                 popup_menu::popup_menu_open,popup_menu::popup_menu_data,popup_menu::popup_menu_ready,
                 popup_menu::popup_menu_choose,popup_menu::popup_menu_dismiss,popup_menu::popup_menu_lock,
                 popup_menu::popup_downloads_list,popup_menu::popup_download_action,
@@ -1613,6 +1619,7 @@ pub fn run() {
             browser_backup::security_backup, browser_tasks::browser_tasks_snapshot,
             super_hibernation_parent::super_lifecycle_snapshot, tab_search::tab_search_snapshot, tab_search::tab_search_activate, fokus_obolochke, obychnye_spisok, obychnaya_komanda, spisok, aktivnaya, schet_rezki, zhurnal_rezki, otkryt, pereklyuchit, zakryt, izmenit,
             tab_route_parent::tab_route_choices, tab_route_parent::tab_route_set, tab_route_parent::tab_route_check_ip,
+            tab_route_parent::tab_route_subscription_nodes, tab_route_parent::tab_route_select_subscription_node,
             zadat_mesto, dvizhok_est, pokazat_dvizhki, nuzhno_sohranenie,
             bufer_chitat,bufer_zapisat,sohranennye, vosstanovit, udalit_sohranennuyu, diagnostika, perezagruzit
 
@@ -1821,7 +1828,7 @@ pub fn run() {
                 invoke.resolver.reject("Браузер заблокирован. Введите мастер-пароль.");
                 return true;
             }
-            if app_shutdown_parent::is_draining() && !matches!(command, "app_restart" | "app_prepare_update") {
+            if app_shutdown_parent::is_draining() && !matches!(command, "app_restart" | "app_prepare_update" | "app_install_downloaded_update") {
                 invoke.resolver.reject("Браузер завершает работу");
                 return true;
             }

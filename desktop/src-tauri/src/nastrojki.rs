@@ -142,7 +142,7 @@ pub fn sohranit(n:Nastrojki)->Result<Nastrojki,String>{
     }
     zapisat(n)
 }
-fn zapisat(n:Nastrojki)->Result<Nastrojki,String>{
+pub(crate) fn zapisat(n:Nastrojki)->Result<Nastrojki,String>{
     let p = fajl();
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = p.with_extension("tmp");
