@@ -20,4 +20,14 @@ class Integrity(unittest.TestCase):
     calls.append(args);(pathlib.Path(d)/'asset').write_bytes(payload if len(calls)==2 else b'partial')
    self.assertEqual(ci.download(asset,pathlib.Path(d),run=run).read_bytes(),payload)
    self.assertEqual(len(calls),2)
+ def test_installer_hooks_configured_and_present(self):
+  import json
+  root=pathlib.Path(__file__).resolve().parents[1]/'desktop'/'src-tauri'
+  conf=json.loads((root/'tauri.conf.json').read_text(encoding='utf-8'))
+  rel=conf['bundle']['windows']['nsis']['installerHooks']
+  hook=root/rel
+  self.assertTrue(hook.is_file(),f'Missing NSIS hooks file: {hook}')
+  text=hook.read_text(encoding='utf-8')
+  for token in ('NSIS_HOOK_PREINSTALL','NSIS_HOOK_PREUNINSTALL','RmGetList','taskkill.exe'):
+   self.assertIn(token,text)
 if __name__=='__main__':unittest.main()

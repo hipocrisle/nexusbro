@@ -1838,7 +1838,7 @@ pub fn run() {
                 }
                 tauri::RunEvent::WindowEvent{label,event:tauri::WindowEvent::CloseRequested{api,..},..} if label=="main"=>{
                     let s:State<Sostoyanie>=app.state();
-                    if !s.okna.0.lock().unwrap().is_empty(){
+                    if !app_shutdown_parent::may_exit() && !app_shutdown_parent::is_draining() && !s.okna.0.lock().unwrap().is_empty(){
                         api.prevent_close();
                         let channels=s.vkladki.lock().unwrap().values().filter_map(|v|v.kanal.clone()).collect::<Vec<_>>();
                         for channel in channels{let _=channel.try_send(sessiya::Komanda::GlavnoeSkryto);}
