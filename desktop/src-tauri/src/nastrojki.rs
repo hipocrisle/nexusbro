@@ -75,8 +75,8 @@ pub fn zagruzit() -> Nastrojki {
         if n.novaya_stranica.trim() == "about:blank" {
             n.novaya_stranica = "nb-start://newtab".into();
         }
-        if let Ok(raw) = serde_json::to_vec_pretty(&n) {
-            let _ = crate::zapis::sohranit_atomarno(&path, &raw);
+        if let Ok(_guard) = ZAPIS.lock() {
+            let _ = zapisat(n.clone());
         }
     }
     n
