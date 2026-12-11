@@ -4,7 +4,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {listenWindow} from './windowEvents';
 import Icon from './Icons';
 import Vybor from './Vybor';
-import {checkedRouteChoices,routeFromKey,routeKey,routeLabel,routeStateKnown,type SelectableTabRoute,type TabRouteChoices,type TabRouteTarget} from './tabRouteTypes';
+import {checkedRouteChoices,routeFromKey,routeKey,routeLabel,routePillLabel,routeStateKnown,type SelectableTabRoute,type TabRouteChoices,type TabRouteTarget} from './tabRouteTypes';
 import './tabRoutes.css';
 
 // Serialize this overlay's native visibility requests, including late hides.
@@ -24,9 +24,10 @@ export function TabRouteButton({tab,choices,onOpen}:{tab:TabRouteTarget|undefine
  const known=!!tab&&routeStateKnown(tab);
  const state=tab?.route_pending?'pending':tab?.route_error||tab?.route?.kind==='blocked'?'error':known?'applied':'unknown';
  const label=routeLabel(tab?.route,choices);
+ const pill=routePillLabel(tab?.route,choices);
  const detail=state==='pending'?'Применяем путь. Подтверждённый: '+label:tab?.route_error?'Путь не применён. '+tab.route_error+' Подтверждённый: '+label:label;
  return <button type="button" className="tab-route-button" data-route-state={state} aria-label="Сеть вкладки" aria-busy={!!tab?.route_pending} title={'Сеть вкладки: '+detail} disabled={!known||!!tab?.memory_pending||!!tab?.route_pending} onClick={onOpen}>
-  <i aria-hidden="true"/><Icon name="globe" size={16}/><span className="tab-route-label">{label}</span>
+  <i aria-hidden="true"/><Icon name="globe" size={16}/><span className="tab-route-label">{pill}</span>
  </button>;
 }
 

@@ -11,7 +11,7 @@ type LockStatus={locked:boolean;exists:boolean;revision:number};
 export default function BrowserGuard({children}:{children:ReactNode}){
  const [status,setStatus]=useState<LockStatus|null>(null),[error,setError]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[hint,setHint]=useState('');
  const [mode,setMode]=useState<'unlock'|'reset'|'restore'>('unlock'),[newPassword,setNewPassword]=useState(''),[repeat,setRepeat]=useState(''),[confirmation,setConfirmation]=useState(''),[backups,setBackups]=useState<VaultBackup[]>([]),[backupId,setBackupId]=useState('');
- const alive=useRef(true),unlocking=useRef(false),recoveryQuery=useRef(0);
+ const alive=useRef(true),unlocking=useRef(false),recoveryQuery=useRef(0),passInput=useRef<HTMLInputElement>(null);
  const apply=useCallback((next:LockStatus)=>{if(!alive.current)return;if(next.locked)window.dispatchEvent(new Event('nexusbro-vault-locked'));setStatus(previous=>!previous||next.revision>=previous.revision?next:previous);},[]);
  const refresh=useCallback(async()=>{const next=await invoke<LockStatus>('browser_lock_status');apply(next);},[apply]);
  useEffect(()=>{
@@ -23,7 +23,18 @@ export default function BrowserGuard({children}:{children:ReactNode}){
   document.addEventListener('visibilitychange',onVisible);
   return()=>{alive.current=false;document.removeEventListener('visibilitychange',onVisible);void off.then(stop=>stop());void unavailable.then(stop=>stop());};
  },[apply,refresh]);
- useEffect(()=>{recoveryQuery.current++;setPassword('');setNewPassword('');setRepeat('');setConfirmation('');setMode('unlock');setBackups([]);setBackupId('');if(status?.locked){setHint('');setError('');}},[status?.locked]);
+ useEffect(()=>{
+  recoveryQuery.current++;setPassword('');setNewPassword('');setRepeat('');setConfirmation('');setMode('unlock');setBackups([]);setBackupId('');
+  if(status?.locked){
+   setHint('');setError('');
+   // On Windows WebView2 startup, focus the native shell/webview first so TSF/IME
+   // keyboard layout switching (Alt+Shift / Win+Space) works immediately.
+   void invoke('fokus_obolochke').catch(()=>{}).finally(()=>{
+    if(!alive.current)return;
+    requestAnimationFrame(()=>{if(alive.current)passInput.current?.focus();});
+   });
+  }
+ },[status?.locked]);
  useEffect(()=>{
   const key=(event:KeyboardEvent)=>{
    if(!event.ctrlKey||!event.shiftKey||event.altKey||event.metaKey||shortcutKey(event)!=='l')return;
@@ -62,7 +73,7 @@ export default function BrowserGuard({children}:{children:ReactNode}){
   finally{unlocking.current=false;if(alive.current)setBusy(false);}
  }
  function copyLabel(copy:VaultBackup,index:number){const date=new Date(copy.created<1e12?copy.created*1000:copy.created);return `${Number.isNaN(date.getTime())?'Дата неизвестна':date.toLocaleString('ru-RU')} · копия ${index+1}`;}
- if(!status||status.locked)return <><div className="locked-window-header"><WindowControls/></div><main className="browser-lock-screen" aria-label="Браузер заблокирован">
+ if(!status||status.locked)return <><div className="locked-window-header"><WindowControls/></div><main className="browser-lock-screen" aria-label="Браузер заблокирован" onMouseDownCapture={()=>{void invoke('fokus_obolochke').catch(()=>{});}}>
   <section className={"browser-lock-card"+(mode!=='unlock'?' browser-lock-recovery':'')}>
    <img className="browser-lock-icon" src="/nexusbro.png" alt=""/>
    <h1>NexusBro</h1>
@@ -77,7 +88,7 @@ export default function BrowserGuard({children}:{children:ReactNode}){
       <label>Подтверждение сброса<input aria-label="Подтверждение сброса" autoComplete="off" spellCheck={false} placeholder="Введите СБРОСИТЬ" value={confirmation} onChange={event=>setConfirmation(event.target.value)} disabled={busy}/></label>
      </>:<>
       {mode==='restore'&&<>{backups.length?<label>Копия хранилища<Vybor aria-label="Копия хранилища" value={backupId} disabled={busy} onChange={event=>setBackupId(event.target.value)}>{backups.map((copy,index)=><option key={copy.id} value={copy.id}>{copyLabel(copy,index)}</option>)}</Vybor></label>:<p className="browser-lock-note">{busy?'Ищем сохранённые копии…':'Сохранённых копий не найдено.'}</p>}</>}
-      {(mode==='unlock'||backups.length>0)&&<label>{mode==='restore'?'Мастер-пароль выбранной копии':'Мастер-пароль'}<input autoFocus aria-label={mode==='restore'?'Мастер-пароль выбранной копии':'Мастер-пароль для разблокировки браузера'} type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} disabled={busy}/></label>}
+      {(mode==='unlock'||backups.length>0)&&<label>{mode==='restore'?'Мастер-пароль выбранной копии':'Мастер-пароль'}<input ref={passInput} autoFocus aria-label={mode==='restore'?'Мастер-пароль выбранной копии':'Мастер-пароль для разблокировки браузера'} type="password" autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} disabled={busy}/></label>}
      </>}
      {error&&<p className="browser-lock-error" role="alert">{error}</p>}
      {(mode!=='restore'||backups.length>0)&&<button className={mode==='reset'?'browser-lock-danger':''} type="submit" disabled={busy||(mode==='reset'?(newPassword.length<12||newPassword!==repeat||confirmation!=='СБРОСИТЬ'):!password)}>{busy?'Проверяем…':mode==='reset'?'Сбросить хранилище':mode==='restore'?'Восстановить хранилище':'Разблокировать браузер'}</button>}

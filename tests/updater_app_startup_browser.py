@@ -28,7 +28,7 @@ try:
   assert page.evaluate('window.__updateChecks')==0,'Restored secondary window started a competing automatic update'
   page.get_by_title('Настройки NexusBro',exact=True).click()
   page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Обновления и версия',exact=True).click()
-  page.get_by_role('button',name='Проверить обновления',exact=True).click()
+  page.get_by_role('dialog',name='Настройки NexusBro').get_by_role('button',name='Проверить обновления',exact=True).click()
   page.wait_for_function('window.__updateChecks===1');expect(page.locator('.about-update-status')).to_have_text('Обновлений нет — стоит последняя версия.')
   extra.close();browser.close()
 finally:server.shutdown()

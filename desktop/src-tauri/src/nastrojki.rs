@@ -32,6 +32,9 @@ pub struct Nastrojki {
     pub reklama_isklyucheniya: Vec<String>,
     /// Пользовательский чёрный список доменов.
     pub reklama_chernyj: Vec<String>,
+    /// Одноразовая миграция старого дефолта about:blank -> nb-start://newtab.
+    #[serde(default)]
+    pub start_page_migrated: bool,
 }
 impl Default for Nastrojki {
     fn default() -> Self {
@@ -43,7 +46,7 @@ impl Default for Nastrojki {
             panel_shirina: 180,
             panel_svernuta: false,
             panel_zakladok: false,
-            novaya_stranica: "about:blank".into(),
+            novaya_stranica: "nb-start://newtab".into(),
             poisk: "duckduckgo".into(),
             avtoobnovleniya: true,
             apparatnoe_uskorenie: true,
@@ -51,6 +54,7 @@ impl Default for Nastrojki {
             reklama_uroven: "standart".into(),
             reklama_isklyucheniya: Vec::new(),
             reklama_chernyj: Vec::new(),
+            start_page_migrated: true,
         }
     }
 }
@@ -61,10 +65,21 @@ fn fajl() -> std::path::PathBuf {
         .join("nastrojki.json")
 }
 pub fn zagruzit() -> Nastrojki {
-    std::fs::read(fajl())
+    let path = fajl();
+    let mut n: Nastrojki = std::fs::read(&path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !n.start_page_migrated && std::env::var_os("NEXUSBRO_TEST_DATA").is_none() {
+        n.start_page_migrated = true;
+        if n.novaya_stranica.trim() == "about:blank" {
+            n.novaya_stranica = "nb-start://newtab".into();
+        }
+        if let Ok(raw) = serde_json::to_vec_pretty(&n) {
+            let _ = crate::zapis::sohranit_atomarno(&path, &raw);
+        }
+    }
+    n
 }
 fn proverit(mut n: Nastrojki) -> Result<Nastrojki, String> {
     if !["temnaya", "svetlaya", "sistemnaya", "grafit", "nexus", "okean", "sliva", "pesok"].contains(&n.tema.as_str()) {
@@ -111,6 +126,7 @@ fn proverit(mut n: Nastrojki) -> Result<Nastrojki, String> {
     };
     n.reklama_isklyucheniya = clean_domains(n.reklama_isklyucheniya);
     n.reklama_chernyj = clean_domains(n.reklama_chernyj);
+    n.start_page_migrated = true;
     Ok(n)
 }
 pub fn sohranit(n:Nastrojki)->Result<Nastrojki,String>{

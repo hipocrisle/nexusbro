@@ -31,23 +31,36 @@ const superIcons = [
 ];
 function superIcon(value?:string){return superIcons.some(([name])=>name===value)?(value??""):"";}
 function superColor(value?:string){return superColors.some(c=>c.value===value)?value:undefined;}
-function superNetBadge(v: { proxy?: string; proxy_trebuetsya?: boolean; zapushchena: boolean; timezone?: string }): { kind: string; extra: string; warn?: boolean; direct?: boolean } {
+function superNetBadge(v: { proxy?: string; proxy_uzel?: string; proxy_trebuetsya?: boolean; zapushchena: boolean; timezone?: string }, vyhody: Vyhod[]): { kind: string; extra: string; warn?: boolean; direct?: boolean } {
   const raw = (v.proxy || "").trim();
-  if (!raw && v.proxy_trebuetsya) return { kind: "Нужен VPN!", extra: "", warn: true };
-  let kind = "Прямое";
-  let direct = true;
-  if (raw) {
-    direct = false;
-    const lower = raw.toLowerCase();
-    if (lower.startsWith("vless://")) kind = "VLESS";
-    else if (lower.startsWith("socks")) kind = "SOCKS5";
-    else if (/^https?:\/\/[^/]+\/.+/i.test(raw)) kind = "Подписка";
-    else if (lower.startsWith("http://") || lower.startsWith("https://")) kind = "HTTP";
-    else if (raw.startsWith("{")) kind = "Xray";
-    else kind = "Прокси";
-  }
+  const uzel = (v.proxy_uzel || "").trim();
   const extra = v.timezone ? v.timezone.split("/").pop()?.replace(/_/g, " ") || "" : "";
-  return { kind, extra, direct };
+  if (!raw && v.proxy_trebuetsya) return { kind: "Нужен VPN!", extra: "", warn: true };
+  if (!raw) return { kind: "Прямое", extra, direct: true };
+  if (uzel) return { kind: uzel, extra: "" };
+  const matched = vyhody.find((c) => c.adres.trim() === raw);
+  if (matched) {
+    const matchedNode = (matched.proxy_uzel || "").trim();
+    if (matchedNode) return { kind: matchedNode, extra: "" };
+    if (matched.nazvanie.trim()) return { kind: matched.nazvanie.trim(), extra: "" };
+  }
+  const hashIdx = raw.indexOf("#");
+  if (hashIdx >= 0) {
+    try {
+      const frag = decodeURIComponent(raw.slice(hashIdx + 1).replace(/\+/g, " ")).trim();
+      if (frag && !frag.includes("://")) return { kind: frag.slice(0, 48), extra: "" };
+    } catch { /* ignore malformed percent encoding */ }
+  }
+  try {
+    const u = new URL(raw);
+    if (u.hostname) {
+      const isProxy = /^(socks|socks4|socks5|socks5h|http|https):$/i.test(u.protocol);
+      const hasSubPath = /^https?:$/i.test(u.protocol) && u.pathname.length > 1;
+      const label = isProxy && !hasSubPath && u.port ? `${u.hostname}:${u.port}` : u.hostname;
+      return { kind: label.slice(0, 48), extra: "" };
+    }
+  } catch { /* ignore non-URL formats */ }
+  return { kind: "Прокси", extra: "" };
 }
 
 type Nastrojki = {
@@ -461,8 +474,15 @@ export default function App() {
   const localClosed=cloudSaved.filter(v=>!v.privatnaya&&!v.id.startsWith("pvt-")&&!openedIds.has(v.id)&&!cloud.selected(v.id,v.privatnaya));
   const hasCloud=cloudOpen.length+cloudClosed.length>0;
   function syncCloud(){setOshibka("");void cloud.run().catch(error=>setOshibka(String(error)));}
+  async function otkrytDiagnostiku() {
+    try {
+      const tekst = await invoke<string>("diagnostika");
+      await invoke("pokazat_dvizhki", { vidno: false });
+      setDiagnostika(tekst);
+    } catch (e) { setOshibka(String(e)); }
+  }
   function renderSuper(v:Vidno){
-    const net = superNetBadge(v);
+    const net = superNetBadge(v, nastrojki.vyhody);
     return (
             <div className="super-cloud-row" data-super-row={v.id} key={v.id}><button
               type="button"
@@ -493,7 +513,7 @@ export default function App() {
               <span className="super-avatar">
                 <span className="super-profile-glyph" aria-hidden="true">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
                 <span className="kratkoe-imya">{superIcon(v.ikona)?<Icon name={v.ikona!} size={19}/>:Array.from(v.nazvanie).slice(0,3).join('')}</span>
-                {net.warn && <span className="route-warn-dot" title="Нужен VPN!" aria-hidden="true" />}
+                {net.warn && <span className="route-warn-dot" aria-hidden="true" />}
               </span>
               <span className="super-meta">
                 <span className="imya">{v.nazvanie}</span>
@@ -502,7 +522,7 @@ export default function App() {
                   {net.extra && <span className="super-net-extra">{net.extra}</span>}
                 </span>
               </span>
-              {v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.7"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 9.5v1.5"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}
+              {v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2 8.2h12"/><path d="M4.2 8.2 5.3 4.2c.2-.7.8-1 1.5-.8l1.2.4 1.2-.4c.7-.2 1.3.1 1.5.8l1.1 4"/><circle cx="5.6" cy="11.3" r="1.7"/><circle cx="10.4" cy="11.3" r="1.7"/><path d="M7.3 11.3h1.4"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}
               <span className="krest" aria-label="Закрыть" onClick={(e) => zakrytVkladku(v.id, v.nazvanie, e)}>
                 ×
               </span>
@@ -537,26 +557,34 @@ export default function App() {
             <Icon name="plus" size={16} />
             <span className="plyus-label">Новая</span>
           </button>
-          <button
-            type="button"
-            className="plyus"
-            aria-label="Сохранённые супер-вкладки"
-            title="Сохранённые супер-вкладки"
-            disabled={zanyat}
-            onClick={async () => {
-              if (menuSohranennyh) {
-                await zakrytMenyu();
-              } else {
-                await invoke("pokazat_dvizhki", { vidno: false });
-                setMenuSohranennyh(await invoke<Nastrojki[]>("sohranennye"));
-              }
-            }}
-          >
-            <Icon name="archive" size={16} />
-          </button>
-          <button type="button" className="plyus" aria-label="Настройки NexusBro" title="Настройки NexusBro" onClick={async () => {
-            await invoke("pokazat_dvizhki", { vidno: false }); setNastroykiOtkryty(true);
-          }}><Icon name="settings" size={16} /></button>
+          <div className="niz-actions">
+            <button
+              type="button"
+              className="plyus"
+              aria-label="Сохранённые супер-вкладки"
+              title="Сохранённые супер-вкладки"
+              disabled={zanyat}
+              onClick={async () => {
+                if (menuSohranennyh) {
+                  await zakrytMenyu();
+                } else {
+                  await invoke("pokazat_dvizhki", { vidno: false });
+                  setMenuSohranennyh(await invoke<Nastrojki[]>("sohranennye"));
+                }
+              }}
+            >
+              <Icon name="archive" size={15} />
+            </button>
+            <button type="button" className="plyus" aria-label="Проверить обновления" title="Проверить обновления" onClick={() => void runUpdate(true)}>
+              <Icon name="reload" size={15} />
+            </button>
+            <button type="button" className="plyus" aria-label="Диагностика" title="Диагностика" onClick={() => void otkrytDiagnostiku()}>
+              <Icon name="code" size={15} />
+            </button>
+            <button type="button" className="plyus" aria-label="Настройки NexusBro" title="Настройки NexusBro" onClick={async () => {
+              await invoke("pokazat_dvizhki", { vidno: false }); setNastroykiOtkryty(true);
+            }}><Icon name="settings" size={15} /></button>
+          </div>
         </div>
         <Biblioteka superId={aktivnaya} superName={vkladki.find(v=>v.id===aktivnaya)?.nazvanie??aktivnaya??""}/>
         <div className="rail-footer"><div className="versiya-app" title={"NexusBro " + (versiya || "…")}><img src="/nexusbro.png" width="23" height="23" alt="NexusBro"/><span className="footer-brand">NexusBro <small>v{versiya || "…"}</small></span></div><button className="svernut-panel" aria-label={nastrojki.panel_svernuta?"Развернуть левую панель":"Свернуть левую панель"} onClick={()=>{void sohranitNastrojki({...nastrojkiRef.current,panel_svernuta:!nastrojkiRef.current.panel_svernuta}).catch(e=>setOshibka(String(e)));}}><Icon name={nastrojki.panel_svernuta?"panelExpand":"panelCollapse"} size={16}/></button></div>
@@ -623,13 +651,7 @@ export default function App() {
       {backupOpen&&<BackupDialog onClose={()=>{setBackupOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {tasksOpen&&<BrowserTasks onClose={()=>{setTasksOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
       {securityOpen&&<SecuritySettings onClose={()=>{setSecurityOpen(false);void restoreModalContent().catch(e=>setOshibka(String(e)));}}/>}
-      {nastroykiOtkryty && <div hidden={securityOpen}><NastrojkiOkno value={nastrojki} onSave={sohranitNastrojki} updateStatus={obnovlenie} onCheckUpdate={() => runUpdate(true)} onOpenDiagnostics={async () => {
-        try {
-          const tekst = await invoke<string>("diagnostika");
-          await invoke("pokazat_dvizhki", { vidno: false });
-          setDiagnostika(tekst);
-        } catch (e) { setOshibka(String(e)); }
-      }} onClose={() => {
+      {nastroykiOtkryty && <div hidden={securityOpen}><NastrojkiOkno value={nastrojki} onSave={sohranitNastrojki} updateStatus={obnovlenie} onCheckUpdate={() => runUpdate(true)} onOpenDiagnostics={otkrytDiagnostiku} onClose={() => {
         setNastroykiOtkryty(false); void restoreModalContent().catch(e=>setOshibka(String(e)));
       }} /></div>}
       {dialog && (
@@ -789,7 +811,7 @@ export function Dialog(props: {
             <input type="radio" name="super-color" value={c.value} checked={cvet===c.value} onChange={()=>setCvet(c.value)} aria-label={c.label}/>
             <span className={"super-color-swatch"+(c.value?"":" no-color")} style={c.value?{"--swatch-color":c.value} as CSSProperties:undefined}>{!c.value&&<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="m4 14 10-10" stroke="currentColor" strokeWidth="1.5"/></svg>}</span>
           </label>)}</div>
-          <small>Цвет заливки применяется сразу, в том числе в свёрнутой панели. Активная вкладка выделяется отдельно. Замок обозначает приватность.</small>
+          <small>Цвет заливки применяется сразу, в том числе в свёрнутой панели. Активная вкладка выделяется отдельно. Значок инкогнито обозначает приватность.</small>
         </fieldset>
         {props.vyhody.length > 0 && <label>Сохранённое подключение<Vybor aria-label="Сохранённое подключение" value={!proxy ? "" : props.vyhody.some((v) => v.adres === proxy) ? proxy : "manual"} onChange={(e) => {
           if (e.target.value !== "manual") { zapros.current++; setProxy(e.target.value); setUzel(""); setUzly([]); setZagruzka(false); }

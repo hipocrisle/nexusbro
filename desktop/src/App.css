@@ -395,9 +395,6 @@ button.zashchita-knopka { display:flex; align-items:center; gap:6px; border:1px 
 .tab-group .obychnye::-webkit-scrollbar { display:none; }
 .novaya-obychnaya { display:flex; align-items:center; justify-content:center; flex:0 0 30px; height:34px; padding:0; line-height:1; }
 .protection-button { flex-shrink:0; }
-/* Плотные вкладки (много вкладок) — у «Защиты» остаётся только значок. */
-:root[data-tesno="da"] .protection-button span { display:none !important; }
-:root[data-tesno="da"] .protection-button { padding:5px 7px; }
 .node-table { margin-top:10px; max-height:240px; overflow:auto; }
 .node-row { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid var(--kraj); font-size:12px; }
 .node-row>span:first-child { flex:1; overflow-wrap:anywhere; }

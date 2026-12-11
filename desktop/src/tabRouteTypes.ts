@@ -22,6 +22,13 @@ export function routeLabel(route:TabRoute|undefined,choices:TabRouteChoices|null
  if(route.kind==='connection')return choices?.connections.find(item=>item.id===route.id)?.name??'Сохранённое подключение';
  return 'Сохранённый путь недоступен';
 }
+export function routePillLabel(route:TabRoute|undefined,choices:TabRouteChoices|null){
+ if(!route)return 'Сеть…';
+ if(route.kind==='inherit')return choices?.inheritLabel||'Прямое';
+ if(route.kind==='direct')return 'Прямое';
+ if(route.kind==='connection')return choices?.connections.find(item=>item.id===route.id)?.name??'Подключение';
+ return 'Недоступен';
+}
 export function checkedRouteChoices(value:TabRouteChoices):TabRouteChoices{
  if(!value||typeof value.inheritLabel!=='string'||!Array.isArray(value.connections)||value.connections.length>100)throw Error('Не удалось получить список путей.');
  const ids=new Set<string>();

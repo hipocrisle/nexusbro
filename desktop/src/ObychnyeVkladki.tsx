@@ -207,7 +207,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     const idx=ZOOM_STEPS.reduce((best,val,i)=>Math.abs(val-zoomPercent)<Math.abs(ZOOM_STEPS[best]-zoomPercent)?i:best,5);
     applyZoom(ZOOM_STEPS[Math.max(0,Math.min(ZOOM_STEPS.length-1,idx+delta))]);
   }
-  useEffect(() => { if (!pravka) setAdres(aktivnaya?.adres ?? ""); }, [aktivnaya?.adres, aktivnaya?.id, pravka]);
+  useEffect(() => { if (!pravka) { const raw = aktivnaya?.adres ?? ""; setAdres(raw === "nb-start://newtab" || raw === "nb-start://newtab/" ? "" : raw); } }, [aktivnaya?.adres, aktivnaya?.id, pravka]);
   useEffect(() => { onActiveTabChange?.(aktivnaya ? { id: aktivnaya.id, adres: aktivnaya.adres } : null); }, [aktivnaya?.id, aktivnaya?.adres, onActiveTabChange]);
   useEffect(()=>{setNetworkFailure(null);},[aktivnaya?.adres,aktivnaya?.id,aktivnaya?.route_generation]);
   useEffect(()=>{if(aktivnaya?.zagruzka)setNetworkFailure(null);},[aktivnaya?.zagruzka]);
@@ -499,7 +499,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
           <div className={"omnibox-shell" + (pravka ? " focused" : "")}>
             <SiteInfoButton owner={id} tab={aktivnaya} onError={setOshibka}/>
             <div className="omnibox-input-wrap">
-              <input ref={pole} className={formatted ? "omnibox-input-masked" : undefined} aria-label="Адрес страницы" placeholder="Введите адрес" disabled={!aktivnaya||aktivnaya.memory_pending} role="combobox" aria-autocomplete="both" aria-controls="address-history" aria-expanded={pravka&&suggestions.length>0} aria-activedescendant={suggestionIndex>=0?`address-option-${suggestionIndex}`:undefined} autoComplete="off" spellCheck={false}
+              <input ref={pole} className={formatted ? "omnibox-input-masked" : undefined} aria-label="Адрес страницы" placeholder="Введите адрес или поисковый запрос" disabled={!aktivnaya||aktivnaya.memory_pending} role="combobox" aria-autocomplete="both" aria-controls="address-history" aria-expanded={pravka&&suggestions.length>0} aria-activedescendant={suggestionIndex>=0?`address-option-${suggestionIndex}`:undefined} autoComplete="off" spellCheck={false}
                 value={adres}
                 onPointerDown={e=>{addressPointer.current=addressDown(e.currentTarget,e.button,e.clientX,e.clientY);}}
                 onFocus={()=>setPravka(true)}

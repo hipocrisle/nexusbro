@@ -16,7 +16,7 @@ export type NastrojkiApp = {
 export const poUmolchaniyu: NastrojkiApp = {
   memory_saver: true, memory_saver_minutes: 30,
   tema: "nexus", shrift: "system", razmer_shrifta: 14, plotnost: "udobno", masshtab_stranic: 100, vyhody: [],
-  panel_shirina: 180, panel_svernuta: false, panel_zakladok: false, novaya_stranica: "about:blank", poisk: "duckduckgo", avtoobnovleniya: true, apparatnoe_uskorenie: true,
+  panel_shirina: 180, panel_svernuta: false, panel_zakladok: false, novaya_stranica: "nb-start://newtab", poisk: "duckduckgo", avtoobnovleniya: true, apparatnoe_uskorenie: true,
   reklama_uroven: "standart", reklama_isklyucheniya: [], reklama_chernyj: [],
 };
 export const shrifty: Record<string, string> = { system: 'system-ui, "Segoe UI", sans-serif', segoe: '"Segoe UI", system-ui, sans-serif', arial: 'Arial, sans-serif', verdana: 'Verdana, sans-serif', georgia: 'Georgia, serif', consolas: 'Consolas, "Liberation Mono", monospace' };
@@ -31,7 +31,7 @@ const temy: ThemePreview[] = [
   { id: "pesok", name: "Песок", rail: "#eee9df", bg: "#faf7f1", tab: "#fffdf9", accent: "#865c2e", border: "#c8beae" },
   { id: "sistemnaya", name: "Как в системе", rail: "#0a0d11", bg: "#f8f9fb", tab: "#141e26", accent: "#4be3a6", border: "#5f707b", split: true },
 ];
-type Section = "vid" | "vkladki" | "set" | "privacy" | "about";
+type Section = "vid" | "vkladki" | "keys" | "set" | "privacy" | "about";
 export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updateStatus, onOpenDiagnostics }: { value: NastrojkiApp; onSave: (n: NastrojkiApp) => Promise<void>; onClose: () => void; onCheckUpdate?: () => void | Promise<void>; updateStatus?: string; onOpenDiagnostics?: () => void | Promise<void> }) {
   const { settings: n, field, flush, busy, error } = useSettingsAutosave(value, onSave);
   const [section, setSection] = useState<Section>("vid");
@@ -112,7 +112,7 @@ export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updat
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
   }
-  const sectionNames: [Section, string, string][] = [["vid", "text", "Внешний вид"], ["vkladki", "tabs", "Вкладки и поиск"], ["set", "network", "Сеть и VPN"], ["privacy", "shield", "Приватность"], ["about", "globe", "Обновления и версия"]];
+  const sectionNames: [Section, string, string][] = [["vid", "text", "Внешний вид"], ["vkladki", "tabs", "Вкладки и поиск"], ["keys", "code", "Горячие клавиши"], ["set", "network", "Сеть и VPN"], ["privacy", "shield", "Приватность"], ["about", "globe", "Обновления и версия"]];
   return <div className="zatemnenie settings-workspace-overlay" onKeyDown={keyboardInWorkspace}>
     <form ref={formRef} className="dialog nastrojki-okno settings-workspace" role="dialog" aria-modal="true" aria-label="Настройки NexusBro" onSubmit={(e) => { e.preventDefault(); commitNewPage(true); }}>
       <header className="settings-header"><div><span className="settings-caption">NexusBro</span><h2>Настройки</h2></div><button type="button" className="icon-button" aria-label="Закрыть настройки" onClick={() => { void closeSettings(); }}><Icon name="close" /></button></header>
@@ -133,20 +133,23 @@ export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updat
           <label>Шрифт интерфейса<Vybor aria-label="Шрифт интерфейса" value={n.shrift} onChange={(e) => field("shrift", e.target.value)}>{Object.keys(shrifty).map((id) => <option key={id} value={id}>{({ system: "Системный", segoe: "Segoe UI", arial: "Arial", verdana: "Verdana", georgia: "Georgia", consolas: "Consolas" } as Record<string, string>)[id]}</option>)}</Vybor><small>Если шрифт не установлен, используется системная замена.</small></label>
           <div className="settings-pair"><label>Размер текста<Vybor aria-label="Размер текста" value={n.razmer_shrifta} onChange={(e) => field("razmer_shrifta", Number(e.target.value))}>{[12,13,14,15,16,18,20].map((v) => <option key={v} value={v}>{v} px</option>)}</Vybor></label>
           <label>Плотность<Vybor aria-label="Плотность интерфейса" value={n.plotnost} onChange={(e) => field("plotnost", e.target.value)}><option value="udobno">Удобная</option><option value="kompaktno">Компактная</option></Vybor></label></div>
-          <div className="font-preview" style={{ fontFamily: shrifty[n.shrift], fontSize: n.razmer_shrifta }}>NexusBro — место для ваших вкладок.<small>Аа Бб Вв · 0123456789</small></div>
           <p className="settings-tip">Ширину левой панели меняйте перетаскиванием её границы.</p>
         </>}
         {section === "vkladki" && <><h3>Открывайте привычным способом</h3><label>Поисковая система<Vybor aria-label="Поисковая система" value={n.poisk} onChange={(e) => field("poisk", e.target.value)}><option value="duckduckgo">DuckDuckGo</option><option value="google">Google</option><option value="yandex">Яндекс</option></Vybor></label>
           <label>Страница новой вкладки<input aria-label="Страница новой вкладки" value={newPage} aria-invalid={!!pageError} aria-describedby={pageError ? "new-page-error" : undefined} onChange={(e) => { newPageDirty.current = true; setNewPage(e.target.value); setPageError(""); }} onBlur={() => { commitNewPage(true); }} placeholder="about:blank" />{pageError && <small id="new-page-error" role="alert" className="settings-field-error">{pageError}</small>}</label>
           <div className="new-page-presets">
-            <button type="button" className={newPage.trim() === "nb-start://newtab" ? "selected" : ""} onClick={() => { newPageDirty.current = false; setPageError(""); setNewPage("nb-start://newtab"); field("novaya_stranica", "nb-start://newtab"); }}>Быстрый старт NexusBro</button>
+            <button type="button" className={newPage.trim() === "nb-start://newtab" ? "selected" : ""} onClick={() => { newPageDirty.current = false; setPageError(""); setNewPage("nb-start://newtab"); field("novaya_stranica", "nb-start://newtab"); }}>Стартовая страница</button>
             <button type="button" className={newPage.trim() === "about:blank" ? "selected" : ""} onClick={() => { newPageDirty.current = false; setPageError(""); setNewPage("about:blank"); field("novaya_stranica", "about:blank"); }}>Пустая страница</button>
           </div>
           <label>Масштаб страниц<Vybor aria-label="Масштаб страниц" value={n.masshtab_stranic} onChange={(e) => field("masshtab_stranic", Number(e.target.value))}>{[50,67,75,80,90,100,110,125,150,175,200].map((v) => <option key={v} value={v}>{v}%</option>)}</Vybor></label>
           <label className="galka"><input type="checkbox" checked={!!n.panel_zakladok} onChange={e=>field("panel_zakladok",e.target.checked)}/><span>Показывать панель закладок<small>Также переключается через Ctrl+Shift+B.</small></span></label>
           <label className="galka"><input type="checkbox" aria-label="Экономить память неактивных вкладок" checked={n.memory_saver} onChange={e=>field("memory_saver",e.target.checked)}/><span>Экономить память неактивных вкладок<small>Не выгружать вкладки с медиа, звонками, вводом и загрузками. Страница восстановится при открытии.</small></span></label>
           {n.memory_saver&&<label>Выгружать после бездействия<Vybor aria-label="Выгружать после бездействия" value={n.memory_saver_minutes} onChange={e=>field("memory_saver_minutes",Number(e.target.value))}>{[[15,"15 минут"],[30,"30 минут"],[60,"1 час"],[120,"2 часа"],[240,"4 часа"]].map(([minutes,label])=><option key={minutes} value={minutes}>{label}</option>)}</Vybor></label>}
-          <div className="shortcut-list"><span>Новая вкладка<kbd>Ctrl T</kbd></span><span>Закрыть вкладку<kbd>Ctrl W</kbd></span><span>Переключить вкладку<kbd>Ctrl Tab / Ctrl 1–9</kbd></span><span>Адресная строка<kbd>Ctrl L</kbd></span><span>Назад / Вперёд<kbd>Alt ← / →</kbd></span><span>Поиск на странице<kbd>Ctrl F / F3</kbd></span><span>Печать / PDF<kbd>Ctrl P</kbd></span><span>Поиск по вкладкам<kbd>Ctrl Shift A</kbd></span><span>Масштаб страницы<kbd>Ctrl + / − / 0</kbd></span><span>Обновить страницу<kbd>F5</kbd></span><span>Обновить без кеша<kbd>Ctrl F5</kbd></span><span>На весь экран<kbd>F11</kbd></span><span>Блокировка браузера<kbd>Ctrl Shift L</kbd></span><span>Инструменты разработчика<kbd>F12</kbd></span><span>Исходный код<kbd>Ctrl U</kbd></span></div>
+        </>}
+        {section === "keys" && <><h3>Горячие клавиши</h3><p className="muted">Работают и в оболочке, и когда фокус находится внутри открытого сайта.</p>
+          <section className="shortcut-group"><h4>Вкладки и окна</h4><div className="shortcut-list"><span>Новая вкладка<kbd>Ctrl T</kbd></span><span>Закрыть вкладку<kbd>Ctrl W</kbd></span><span>Переключить вкладку<kbd>Ctrl Tab / Ctrl 1–9</kbd></span><span>Поиск по вкладкам<kbd>Ctrl Shift A</kbd></span><span>Новое окно / приватное<kbd>Ctrl N / Ctrl Shift N</kbd></span><span>Панель закладок<kbd>Ctrl Shift B</kbd></span></div></section>
+          <section className="shortcut-group"><h4>Навигация и страница</h4><div className="shortcut-list"><span>Адресная строка<kbd>Ctrl L</kbd></span><span>Назад / Вперёд<kbd>Alt ← / →</kbd></span><span>Поиск на странице<kbd>Ctrl F / F3</kbd></span><span>Масштаб страницы<kbd>Ctrl + / − / 0</kbd></span><span>Обновить / без кеша<kbd>F5 / Ctrl F5</kbd></span><span>Печать / сохранить в PDF<kbd>Ctrl P</kbd></span><span>Сохранить страницу<kbd>Ctrl S</kbd></span><span>На весь экран<kbd>F11</kbd></span></div></section>
+          <section className="shortcut-group"><h4>Защита и инструменты</h4><div className="shortcut-list"><span>Блокировка браузера<kbd>Ctrl Shift L</kbd></span><span>Диспетчер задач<kbd>Shift Esc</kbd></span><span>Инструменты разработчика<kbd>F12</kbd></span><span>Исходный код страницы<kbd>Ctrl U</kbd></span></div></section>
         </>}
         {section === "set" && <><h3>Подключения для супер-вкладок</h3><p className="muted">Сохраните свои подписки и прокси. У каждой супер-вкладки можно выбрать отдельное подключение и узел.</p>
           <div className="connection-list">{n.vyhody.map((v) => <div className="connection-record" key={v.id}><div className="connection-item"><Icon name="network" /><div><strong>{v.nazvanie}</strong><small>{v.adres.startsWith("socks") ? "SOCKS5-прокси" : v.adres.startsWith("vless:") ? "VLESS-узел" : "Подписка / прокси"}</small></div><button type="button" className="icon-button" aria-label={"Удалить подключение «"+v.nazvanie+"»"} onClick={() => field("vyhody", n.vyhody.filter((x) => x.id !== v.id))}><Icon name="close" size={16} /></button></div><UzlyPodpiski key={v.adres} adres={v.adres} /></div>)}{n.vyhody.length === 0 && <p className="settings-tip">Пока сохранённых подключений нет.</p>}</div>

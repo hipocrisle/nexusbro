@@ -48,6 +48,71 @@ struct Connection {
     name: String,
 }
 
+fn percent_decode_label(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).trim().chars().take(48).collect()
+}
+
+/// Safe human-readable route label for UI pills and sidebar cards.
+/// Never exposes credentials, query tokens, or subscription URL paths.
+pub(crate) fn super_route_label(
+    proxy: &str,
+    proxy_uzel: &str,
+    vyhody: &[crate::nastrojki::Vyhod],
+) -> String {
+    let raw = proxy.trim();
+    let uzel = proxy_uzel.trim();
+    if raw.is_empty() {
+        return "Прямое".into();
+    }
+    if !uzel.is_empty() {
+        return uzel.chars().take(48).collect();
+    }
+    if let Some(found) = vyhody.iter().find(|c| c.adres.trim() == raw) {
+        if !found.proxy_uzel.trim().is_empty() {
+            return found.proxy_uzel.trim().chars().take(48).collect();
+        }
+        if !found.nazvanie.trim().is_empty() {
+            return found.nazvanie.trim().chars().take(48).collect();
+        }
+    }
+    if let Some((_, frag)) = raw.split_once('#') {
+        let decoded = percent_decode_label(frag);
+        if !decoded.is_empty() && !decoded.contains("://") {
+            return decoded;
+        }
+    }
+    if let Ok(parsed) = reqwest::Url::parse(raw) {
+        if let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) {
+            let is_proxy_scheme = matches!(
+                parsed.scheme(),
+                "socks" | "socks4" | "socks5" | "socks5h" | "http" | "https"
+            );
+            let has_sub_path = matches!(parsed.scheme(), "http" | "https") && parsed.path().len() > 1;
+            if is_proxy_scheme && !has_sub_path {
+                if let Some(port) = parsed.port() {
+                    return format!("{host}:{port}");
+                }
+            }
+            return host.chars().take(48).collect();
+        }
+    }
+    "Прокси".into()
+}
+
 #[tauri::command]
 pub async fn tab_route_choices(
     window: tauri::WebviewWindow,
@@ -58,12 +123,12 @@ pub async fn tab_route_choices(
         return Err("Браузер заблокирован".into());
     }
     crate::okna_app::kanal(&s, window.label(), &id)?;
-    let name = s
+    let (proxy, proxy_uzel) = s
         .vkladki
         .lock()
         .map_err(|_| "Состояние занято")?
         .get(&id)
-        .map(|v| v.nastrojki.nazvanie.clone())
+        .map(|v| (v.nastrojki.proxy.clone(), v.nastrojki.proxy_uzel.clone()))
         .ok_or("Супер-вкладка закрыта")?;
     // Return names/opaque IDs only, never provider URLs or credentials.
     let settings = tauri::async_runtime::spawn_blocking(crate::nastrojki::zagruzit)
@@ -85,8 +150,9 @@ pub async fn tab_route_choices(
             name: c.nazvanie.clone(),
         })
         .collect();
+    let inherit_label = super_route_label(&proxy, &proxy_uzel, &settings.vyhody);
     Ok(Choices {
-        inherit_label: format!("«{name}»"),
+        inherit_label,
         connections,
     })
 }
@@ -463,5 +529,32 @@ mod tests {
             .get(&key)
             .is_some_and(|p| Arc::ptr_eq(&p.token, &new_token)));
         map.remove(&key);
+    }
+
+    #[test]
+    fn super_route_label_uses_real_names_without_leaking_secrets() {
+        let vyhody = vec![crate::nastrojki::Vyhod {
+            id: "v1".into(),
+            nazvanie: "Мой VPN".into(),
+            adres: "https://sub.example.test/secret-token-123".into(),
+            proxy_uzel: String::new(),
+        }];
+        assert_eq!(super_route_label("", "", &vyhody), "Прямое");
+        assert_eq!(
+            super_route_label("https://sub.example.test/secret-token-123", "DE-2", &vyhody),
+            "DE-2"
+        );
+        assert_eq!(
+            super_route_label("https://sub.example.test/secret-token-123", "", &vyhody),
+            "Мой VPN"
+        );
+        assert_eq!(
+            super_route_label("vless://uuid@1.2.3.4:443#KZ-1%20Reality", "", &vyhody),
+            "KZ-1 Reality"
+        );
+        assert_eq!(
+            super_route_label("socks5://user:pass@127.0.0.1:1080", "", &vyhody),
+            "127.0.0.1:1080"
+        );
     }
 }

@@ -1349,9 +1349,23 @@ async fn fokus_obolochke(window: tauri::WebviewWindow) -> Result<(),String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        window.set_focus().map_err(|e|e.to_string())?;
-        let webview: &tauri::Webview = window.as_ref();
-        webview.set_focus().map_err(|e|e.to_string())
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let shell = window.clone();
+        window.run_on_main_thread(move || {
+            let result = (|| -> Result<(), String> {
+                #[cfg(target_os = "windows")]
+                if let Some(nashe) = nash_descriptor(&shell) {
+                    sistema::aktivirovat_okno(nashe);
+                }
+                shell.set_focus().map_err(|e| e.to_string())?;
+                let webview: &tauri::Webview = shell.as_ref();
+                webview.set_focus().map_err(|e| e.to_string())
+            })();
+            let _ = sender.send(result);
+        }).map_err(|e| e.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_secs(5), receiver).await
+            .map_err(|_| "Оболочка не приняла фокус".to_string())?
+            .map_err(|_| "Окно оболочки закрыто".to_string())?
     }
 }
 
@@ -1625,7 +1639,16 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             if let Some(w) = app.get_webview_window("main") {
                 let s: State<Sostoyanie> = app.state();
-                let _ = s.obolochka.set(w);
+                let _ = s.obolochka.set(w.clone());
+                let w_focus = w.clone();
+                let _ = w.run_on_main_thread(move || {
+                    if let Some(nashe) = nash_descriptor(&w_focus) {
+                        sistema::aktivirovat_okno(nashe);
+                    }
+                    let _ = w_focus.set_focus();
+                    let webview: &tauri::Webview = w_focus.as_ref();
+                    let _ = webview.set_focus();
+                });
             }
             // Движки, оставшиеся от прошлого запуска, ломают новые:
             // Chromium пересылает команду старому процессу, а тот открывает

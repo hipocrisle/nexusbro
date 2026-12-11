@@ -148,7 +148,7 @@ def run():
                 page.get_by_role('textbox',name='Страница новой вкладки').fill('https://')
                 page.get_by_role('button',name='Закрыть настройки',exact=True).click()
                 expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
-                assert page.evaluate('__saved.novaya_stranica')=='about:blank'
+                assert page.evaluate('__saved.novaya_stranica')=='nb-start://newtab'
                 page.get_by_role('textbox',name='Страница новой вкладки').fill('https://page.example.test/start')
                 page.get_by_role('button',name='Закрыть настройки',exact=True).click()
                 page.wait_for_function('__closed===1')

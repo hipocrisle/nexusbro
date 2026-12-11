@@ -1,4 +1,4 @@
-.tab-route-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 1 auto;width:auto;min-width:32px;max-width:176px;height:32px;padding:0 10px;border:1px solid var(--kraj);border-radius:9px;background:var(--fon);color:var(--tekst);font-size:12px;cursor:pointer}
+.tab-route-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 1 auto;width:auto;min-width:32px;max-width:210px;height:32px;padding:0 10px;border:1px solid var(--kraj);border-radius:9px;background:var(--fon);color:var(--tekst);font-size:12px;cursor:pointer}
 .tab-route-button:hover:not(:disabled){background:var(--fon3);border-color:color-mix(in srgb,var(--akcent) 45%,var(--kraj));color:var(--tekst)}
 .tab-route-button:focus-visible{outline:2px solid var(--akcent);outline-offset:1px}
 .tab-route-button:disabled{cursor:default;opacity:.55}
@@ -7,10 +7,7 @@
 .tab-route-button[data-route-state="error"]{color:#ee7279;border-color:color-mix(in srgb,#ee7279 55%,var(--kraj))}
 .tab-route-button[data-route-state="error"] i{background:#ee7279}
 .tab-route-button[data-route-state="pending"] i{background:#e0b551}
-.tab-route-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px;line-height:1.2}
-:root[data-tesno="da"] .tab-route-label{display:none}
-:root[data-tesno="da"] .tab-route-button{width:32px;min-width:32px;padding:6px;gap:0}
-:root[data-tesno="da"] .tab-route-button i{position:absolute;right:4px;bottom:4px;width:5px;height:5px}
+.tab-route-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:158px;line-height:1.2}
 @media(max-width:900px){
  .tab-route-label{display:none}
  .tab-route-button{width:32px;min-width:32px;padding:6px;gap:0}

@@ -381,6 +381,19 @@ pub mod sistema {
         }
     }
 
+    /// Активировать окно оболочки на переднем плане (нужно на Windows для
+    /// привязки TSF/IME и переключения раскладки клавиатуры на старте).
+    pub fn aktivirovat_okno(nashe: u64) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        unsafe {
+            let h = HWND(nashe as usize as *mut core::ffi::c_void);
+            if GetForegroundWindow() != h {
+                let _ = SetForegroundWindow(h);
+            }
+            let _ = SetFocus(h);
+        }
+    }
+
     pub fn vstroit(chuzhoe: u32, nashe: u64, m: Mesto) -> Result<()> {
         unsafe {
             let ch = hwnd(chuzhoe);
