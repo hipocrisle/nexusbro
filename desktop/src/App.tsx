@@ -31,36 +31,64 @@ const superIcons = [
 ];
 function superIcon(value?:string){return superIcons.some(([name])=>name===value)?(value??""):"";}
 function superColor(value?:string){return superColors.some(c=>c.value===value)?value:undefined;}
+function extractNodeName(raw?: string): string | null {
+  const t = (raw || "").trim();
+  if (!t) return null;
+  if (t.startsWith("{")) {
+    try {
+      const obj = JSON.parse(t) as { remarks?: unknown; name?: unknown; outbounds?: { protocol?: unknown; tag?: unknown }[] };
+      for (const candidate of [obj.remarks, obj.name]) {
+        if (typeof candidate === "string" && candidate.trim()) return candidate.trim().slice(0, 48);
+      }
+      if (Array.isArray(obj.outbounds)) {
+        for (const ob of obj.outbounds) {
+          const proto = typeof ob?.protocol === "string" ? ob.protocol : "";
+          if (proto === "freedom" || proto === "blackhole" || proto === "dns") continue;
+          const tag = typeof ob?.tag === "string" ? ob.tag.trim() : "";
+          if (tag && !["proxy", "direct", "block", "out"].includes(tag.toLowerCase())) return tag.slice(0, 48);
+        }
+      }
+    } catch { /* ignore malformed json */ }
+    return null;
+  }
+  const hashIdx = t.indexOf("#");
+  if (hashIdx >= 0) {
+    try {
+      const frag = decodeURIComponent(t.slice(hashIdx + 1).replace(/\+/g, " ")).trim();
+      if (frag && !frag.includes("://") && !frag.startsWith("{")) return frag.slice(0, 48);
+    } catch { /* ignore malformed percent encoding */ }
+  }
+  if (t.includes("://")) {
+    try {
+      const u = new URL(t);
+      if (u.hostname) {
+        const isProxy = /^(socks|socks4|socks5|socks5h|http|https):$/i.test(u.protocol);
+        const hasSubPath = /^https?:$/i.test(u.protocol) && u.pathname.length > 1;
+        return (isProxy && !hasSubPath && u.port ? `${u.hostname}:${u.port}` : u.hostname).slice(0, 48);
+      }
+    } catch { /* ignore non-URL formats */ }
+    return null;
+  }
+  return t.slice(0, 48);
+}
+
 function superNetBadge(v: { proxy?: string; proxy_uzel?: string; proxy_trebuetsya?: boolean; zapushchena: boolean; timezone?: string }, vyhody: Vyhod[]): { kind: string; extra: string; warn?: boolean; direct?: boolean } {
   const raw = (v.proxy || "").trim();
   const uzel = (v.proxy_uzel || "").trim();
   const extra = v.timezone ? v.timezone.split("/").pop()?.replace(/_/g, " ") || "" : "";
   if (!raw && v.proxy_trebuetsya) return { kind: "Нужен VPN!", extra: "", warn: true };
   if (!raw) return { kind: "Прямое", extra, direct: true };
-  if (uzel) return { kind: uzel, extra: "" };
+  const nodeName = extractNodeName(uzel);
+  if (nodeName) return { kind: nodeName, extra: "" };
   const matched = vyhody.find((c) => c.adres.trim() === raw);
   if (matched) {
-    const matchedNode = (matched.proxy_uzel || "").trim();
+    const matchedNode = extractNodeName(matched.proxy_uzel);
     if (matchedNode) return { kind: matchedNode, extra: "" };
-    if (matched.nazvanie.trim()) return { kind: matched.nazvanie.trim(), extra: "" };
+    if (matched.nazvanie.trim()) return { kind: matched.nazvanie.trim().slice(0, 48), extra: "" };
   }
-  const hashIdx = raw.indexOf("#");
-  if (hashIdx >= 0) {
-    try {
-      const frag = decodeURIComponent(raw.slice(hashIdx + 1).replace(/\+/g, " ")).trim();
-      if (frag && !frag.includes("://")) return { kind: frag.slice(0, 48), extra: "" };
-    } catch { /* ignore malformed percent encoding */ }
-  }
-  try {
-    const u = new URL(raw);
-    if (u.hostname) {
-      const isProxy = /^(socks|socks4|socks5|socks5h|http|https):$/i.test(u.protocol);
-      const hasSubPath = /^https?:$/i.test(u.protocol) && u.pathname.length > 1;
-      const label = isProxy && !hasSubPath && u.port ? `${u.hostname}:${u.port}` : u.hostname;
-      return { kind: label.slice(0, 48), extra: "" };
-    }
-  } catch { /* ignore non-URL formats */ }
-  return { kind: "Прокси", extra: "" };
+  const rawName = extractNodeName(raw);
+  if (rawName) return { kind: rawName, extra: "" };
+  return { kind: uzel.startsWith("{") || raw.startsWith("{") ? "Xray VPN" : "Прокси", extra: "" };
 }
 
 type Nastrojki = {
@@ -522,7 +550,7 @@ export default function App() {
                   {net.extra && <span className="super-net-extra">{net.extra}</span>}
                 </span>
               </span>
-              {v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2 8.2h12"/><path d="M4.2 8.2 5.3 4.2c.2-.7.8-1 1.5-.8l1.2.4 1.2-.4c.7-.2 1.3.1 1.5.8l1.1 4"/><circle cx="5.6" cy="11.3" r="1.7"/><circle cx="10.4" cy="11.3" r="1.7"/><path d="M7.3 11.3h1.4"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}
+              {v.privatnaya&&<span className="super-private-badge" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><path fillRule="evenodd" clipRule="evenodd" d="M8 1.8A5.2 5.2 0 0 0 2.8 7v6.6c0 .4.5.6.8.3l1.5-1.3c.3-.2.7-.2 1 0l1.4 1.2c.3.2.7.2 1 0l1.4-1.2c.3-.2.7-.2 1 0l1.5 1.3c.3.3.8.1.8-.3V7A5.2 5.2 0 0 0 8 1.8ZM6.2 8.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Zm3.6 0a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Z"/></svg></span>}{v.sohranena && <span className="saved-mark" aria-label="Есть в сохранённых"><Icon name="archive" size={13} /></span>}
               <span className="krest" aria-label="Закрыть" onClick={(e) => zakrytVkladku(v.id, v.nazvanie, e)}>
                 ×
               </span>
@@ -811,7 +839,7 @@ export function Dialog(props: {
             <input type="radio" name="super-color" value={c.value} checked={cvet===c.value} onChange={()=>setCvet(c.value)} aria-label={c.label}/>
             <span className={"super-color-swatch"+(c.value?"":" no-color")} style={c.value?{"--swatch-color":c.value} as CSSProperties:undefined}>{!c.value&&<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="m4 14 10-10" stroke="currentColor" strokeWidth="1.5"/></svg>}</span>
           </label>)}</div>
-          <small>Цвет заливки применяется сразу, в том числе в свёрнутой панели. Активная вкладка выделяется отдельно. Значок инкогнито обозначает приватность.</small>
+          <small>Цвет заливки применяется сразу, в том числе в свёрнутой панели. Активная вкладка выделяется отдельно. Значок привидения обозначает приватность.</small>
         </fieldset>
         {props.vyhody.length > 0 && <label>Сохранённое подключение<Vybor aria-label="Сохранённое подключение" value={!proxy ? "" : props.vyhody.some((v) => v.adres === proxy) ? proxy : "manual"} onChange={(e) => {
           if (e.target.value !== "manual") { zapros.current++; setProxy(e.target.value); setUzel(""); setUzly([]); setZagruzka(false); }

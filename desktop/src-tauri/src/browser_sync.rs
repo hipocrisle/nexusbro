@@ -492,9 +492,9 @@ async fn apply(
                     || vyh.nazvanie.trim().is_empty()
                     || vyh.nazvanie.chars().count() > 120
                     || vyh.adres.trim().is_empty()
-                    || vyh.adres.len() > 32768
+                    || vyh.adres.len() > 65536
                     || vyh.adres.contains('\0')
-                    || vyh.proxy_uzel.len() > 4096
+                    || vyh.proxy_uzel.len() > 65536
                     || vyh.proxy_uzel.contains('\0')
                 {
                     return Err("Небезопасное подключение".into());
@@ -527,9 +527,9 @@ async fn apply(
             }
             let proxy = value["proxy"].as_str().unwrap_or("").trim().to_string();
             let proxy_uzel = value["proxy_uzel"].as_str().unwrap_or("").trim().to_string();
-            if proxy.len() > 32768
+            if proxy.len() > 65536
                 || proxy.contains('\0')
-                || proxy_uzel.len() > 4096
+                || proxy_uzel.len() > 65536
                 || proxy_uzel.contains('\0')
             {
                 return Err("Некорректные параметры маршрута".into());

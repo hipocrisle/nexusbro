@@ -66,8 +66,66 @@ fn percent_decode_label(raw: &str) -> String {
     String::from_utf8_lossy(&out).trim().chars().take(48).collect()
 }
 
+/// Extracts a clean display name from a node string (JSON Xray config, URI with #fragment, or plain name).
+/// Never returns raw JSON (`{...}`), credentials, or subscription URL paths.
+fn extract_node_name(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.starts_with('{') {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(t) else {
+            return None;
+        };
+        for key in ["remarks", "name"] {
+            if let Some(s) = val.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(s.chars().take(48).collect());
+            }
+        }
+        if let Some(outbounds) = val.get("outbounds").and_then(|v| v.as_array()) {
+            for ob in outbounds {
+                let proto = ob.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
+                if matches!(proto, "freedom" | "blackhole" | "dns") {
+                    continue;
+                }
+                if let Some(tag) = ob.get("tag").and_then(|v| v.as_str()).map(str::trim) {
+                    if !tag.is_empty() && !matches!(tag.to_ascii_lowercase().as_str(), "proxy" | "direct" | "block" | "out") {
+                        return Some(tag.chars().take(48).collect());
+                    }
+                }
+            }
+        }
+        return None;
+    }
+    if let Some((_, frag)) = t.split_once('#') {
+        let decoded = percent_decode_label(frag);
+        if !decoded.is_empty() && !decoded.contains("://") && !decoded.starts_with('{') {
+            return Some(decoded);
+        }
+    }
+    if t.contains("://") {
+        if let Ok(parsed) = reqwest::Url::parse(t) {
+            if let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) {
+                let is_proxy_scheme = matches!(
+                    parsed.scheme(),
+                    "socks" | "socks4" | "socks5" | "socks5h" | "http" | "https"
+                );
+                let has_sub_path = matches!(parsed.scheme(), "http" | "https") && parsed.path().len() > 1;
+                if is_proxy_scheme && !has_sub_path {
+                    if let Some(port) = parsed.port() {
+                        return Some(format!("{host}:{port}").chars().take(48).collect());
+                    }
+                }
+                return Some(host.chars().take(48).collect());
+            }
+        }
+        return None;
+    }
+    Some(t.chars().take(48).collect())
+}
+
 /// Safe human-readable route label for UI pills and sidebar cards.
-/// Never exposes credentials, query tokens, or subscription URL paths.
+/// Never exposes raw JSON configs, credentials, query tokens, or subscription URL paths.
 pub(crate) fn super_route_label(
     proxy: &str,
     proxy_uzel: &str,
@@ -78,37 +136,25 @@ pub(crate) fn super_route_label(
     if raw.is_empty() {
         return "Прямое".into();
     }
+    let matched = vyhody.iter().find(|c| c.adres.trim() == raw);
     if !uzel.is_empty() {
-        return uzel.chars().take(48).collect();
+        if let Some(name) = extract_node_name(uzel) {
+            return name;
+        }
     }
-    if let Some(found) = vyhody.iter().find(|c| c.adres.trim() == raw) {
-        if !found.proxy_uzel.trim().is_empty() {
-            return found.proxy_uzel.trim().chars().take(48).collect();
+    if let Some(found) = matched {
+        if let Some(name) = extract_node_name(&found.proxy_uzel) {
+            return name;
         }
         if !found.nazvanie.trim().is_empty() {
             return found.nazvanie.trim().chars().take(48).collect();
         }
     }
-    if let Some((_, frag)) = raw.split_once('#') {
-        let decoded = percent_decode_label(frag);
-        if !decoded.is_empty() && !decoded.contains("://") {
-            return decoded;
-        }
+    if let Some(name) = extract_node_name(raw) {
+        return name;
     }
-    if let Ok(parsed) = reqwest::Url::parse(raw) {
-        if let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) {
-            let is_proxy_scheme = matches!(
-                parsed.scheme(),
-                "socks" | "socks4" | "socks5" | "socks5h" | "http" | "https"
-            );
-            let has_sub_path = matches!(parsed.scheme(), "http" | "https") && parsed.path().len() > 1;
-            if is_proxy_scheme && !has_sub_path {
-                if let Some(port) = parsed.port() {
-                    return format!("{host}:{port}");
-                }
-            }
-            return host.chars().take(48).collect();
-        }
+    if uzel.starts_with('{') || raw.starts_with('{') {
+        return "Xray VPN".into();
     }
     "Прокси".into()
 }
@@ -555,6 +601,30 @@ mod tests {
         assert_eq!(
             super_route_label("socks5://user:pass@127.0.0.1:1080", "", &vyhody),
             "127.0.0.1:1080"
+        );
+        assert_eq!(
+            super_route_label(
+                "https://sub.example.test/secret-token-123",
+                r#"{"dns":{"servers":["1.1.1.1"]},"remarks":"🇩🇪 DE-2","outbounds":[{"protocol":"vless"}]}"#,
+                &vyhody
+            ),
+            "🇩🇪 DE-2"
+        );
+        assert_eq!(
+            super_route_label(
+                "https://sub.example.test/secret-token-123",
+                r#"{"dns":{"servers":["1.1.1.1"]},"outbounds":[{"protocol":"vless","tag":"proxy"}]}"#,
+                &vyhody
+            ),
+            "Мой VPN"
+        );
+        assert_eq!(
+            super_route_label(
+                "https://other.example.test/sub",
+                r#"{"dns":{"servers":["1.1.1.1"]},"outbounds":[{"protocol":"vless","tag":"proxy"}]}"#,
+                &vyhody
+            ),
+            "other.example.test"
         );
     }
 }

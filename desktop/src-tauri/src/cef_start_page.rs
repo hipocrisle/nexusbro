@@ -163,20 +163,21 @@ fn render_html() -> Vec<u8> {
 <style>
 :root{{--bg:{bg};--card:{card};--border:{border};--text:{text};--muted:{muted};--accent:{accent};}}
 *{{box-sizing:border-box}}
-html,body{{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}}
-body{{display:flex;flex-direction:column;align-items:center;padding:56px 24px 36px;position:relative;overflow-x:hidden}}
+html,body{{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}}
+body{{display:flex;flex-direction:column;align-items:center;padding:36px 24px 56px;position:relative;overflow-x:hidden}}
 #nbRain{{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;opacity:.22;z-index:0}}
-.wrap{{position:relative;z-index:1;width:100%;max-width:760px;display:flex;flex-direction:column;gap:28px}}
+.wrap{{position:relative;z-index:1;width:100%;max-width:720px;margin:auto 0;display:flex;flex-direction:column;gap:26px}}
 .rain-toggle{{position:fixed;right:16px;bottom:14px;z-index:2;padding:5px 10px;border-radius:8px;background:color-mix(in srgb,var(--card) 86%,transparent);border:1px solid var(--border);color:var(--muted);font:inherit;font-size:11px;cursor:pointer}}
 .rain-toggle:hover{{color:var(--text);border-color:var(--accent)}}
-.head{{display:flex;align-items:flex-end;justify-content:space-between;gap:16px}}
-.clock{{font-size:44px;font-weight:600;letter-spacing:-1.2px;line-height:1;font-variant-numeric:tabular-nums}}
+.head{{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}}
+.clock{{font-size:52px;font-weight:600;letter-spacing:-1.5px;line-height:1;font-variant-numeric:tabular-nums}}
 .date{{margin-top:6px;color:var(--muted);font-size:13px}}
-.badge{{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--border);color:var(--muted);font-size:12px}}
-.badge b{{color:var(--text);font-weight:600}}
+.badge{{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:6px 13px;border-radius:999px;background:var(--card);border:1px solid var(--border);color:var(--muted);font-size:12px}}
+.badge b{{color:var(--text);font-weight:600;white-space:nowrap}}
+.badge .sep{{opacity:.5}}
 .badge .dot{{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}}
 .badge .dot.vpn{{background:var(--accent)}}
-.badge .route{{color:var(--accent);font-weight:500}}
+.badge .route{{color:var(--accent);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}}
 .badge .route.direct{{color:var(--muted);font-weight:400}}
 .search-form{{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px;border-radius:16px;background:var(--card);border:1px solid var(--border);transition:border-color .15s,box-shadow .15s}}
 .search-form:focus-within{{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}}
@@ -238,18 +239,21 @@ q.placeholder="Поиск в "+(labels[DATA.search]||"DuckDuckGo")+" или ад
   if(!b)return;
   if(DATA.private_mode){{
     b.hidden=false;
-    const dot=document.createElement("span");dot.className="dot"+(DATA.super_route&&DATA.super_route!=="Прямое"?" vpn":"");
+    const isVpn=!!DATA.super_route&&DATA.super_route!=="Прямое";
+    const dot=document.createElement("span");dot.className="dot"+(isVpn?" vpn":"");
     const name=document.createElement("b");name.textContent=DATA.super_name?"Приватная · "+DATA.super_name:"Приватная вкладка";
-    const sub=document.createElement("span");sub.className="route"+(DATA.super_route&&DATA.super_route!=="Прямое"?"":" direct");sub.textContent=DATA.super_route||"без локальных закладок";
-    b.append(dot,name,sub);
+    const sep=document.createElement("span");sep.className="sep";sep.textContent="·";
+    const sub=document.createElement("span");sub.className="route"+(isVpn?"":" direct");sub.textContent=DATA.super_route||"без локальных закладок";
+    b.append(dot,name,sep,sub);
     document.getElementById("secTitle").textContent="Приватный режим";
   }}else if(DATA.super_name||DATA.super_route){{
     b.hidden=false;
     const isVpn=!!DATA.super_route&&DATA.super_route!=="Прямое";
     const dot=document.createElement("span");dot.className="dot"+(isVpn?" vpn":"");
     const name=document.createElement("b");name.textContent=DATA.super_name||"Супер-вкладка";
+    const sep=document.createElement("span");sep.className="sep";sep.textContent="·";
     const sub=document.createElement("span");sub.className="route"+(isVpn?"":" direct");sub.textContent=DATA.super_route||"Прямое";
-    b.append(dot,name,sub);
+    b.append(dot,name,sep,sub);
   }}
 }})();
 document.getElementById("form").addEventListener("submit",e=>{{
