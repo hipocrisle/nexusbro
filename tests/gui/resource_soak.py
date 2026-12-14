@@ -366,14 +366,19 @@ class Sampler:
         self.started = time.monotonic()
         try:
             with self.destination.open('w') as stream:
+                deadline = self.started
                 while not self.stop.is_set():
+                    # Windows Event.wait can return one clock tick early.
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        self.stop.wait(remaining)
+                        continue
                     row = self.sample(); self.samples.append(row)
                     stream.write(json.dumps(row, separators=(',', ':')) + '\n'); stream.flush()
                     # Count collection time inside each five-second slot.
                     # Never backfill missed slots with a burst of synthetic samples.
                     elapsed = time.monotonic() - self.started
-                    next_slot = (int(elapsed // 5) + 1) * 5
-                    self.stop.wait(next_slot - elapsed)
+                    deadline = max(deadline + 5, self.started + (int(elapsed // 5) + 1) * 5)
         except Exception as error:
             self.error = type(error).__name__
             self.stop.set()
