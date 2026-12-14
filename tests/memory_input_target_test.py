@@ -36,4 +36,10 @@ for forbidden in ('invoke','evaluate','execute_script','SendMessage','PostMessag
 assert 'Actual trusted gesture did not arm beforeunload' in source
 assert 'any(r.get("guard") and r.get("trusted") for r in receipts)' in source
 assert "if(e.isTrusted){window.onbeforeunload" in source
+# The download popup arrives asynchronously. Check real ownership and close
+# just this panel before selecting the next tab. No synthetic page gesture.
+download = source.split('download_started = time.monotonic()', 1)[1].split('tab("MemoryBeforeUnload")', 1)[0]
+assert download.index('connect_popup(') < download.index('document.hasFocus()') < download.index('close_panel(') < download.index('GetForegroundWindow()')
+assert 'memory-fixture.bin' in download and 'progress' in download
+assert 'gui.click' not in download and 'invoke(' not in download
 print(json.dumps({'native_page_target_contract':'PASS','prerequisites':len(keys),'physical_clicks_per_action':1,'windows_acceptance':'not_run'}))

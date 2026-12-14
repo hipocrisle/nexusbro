@@ -45,6 +45,7 @@ jobs:
           node --test tests/updater_visibility.cjs tests/youtube_background_audio.cjs
           python3 tests/ci_prepare_nsis_test.py
           python3 tests/ci_linux_deps_test.py
+          python3 tests/memory_input_target_test.py
           python3 tests/verify_public_release.py --self-test
           python3 -m pip install --break-system-packages playwright
           python3 tests/frontend_controls.py
@@ -482,6 +483,8 @@ jobs:
           python3 tests/gui/tab_routes.py --exe "$BIN" --cef "$CEF" --out .dev-check/native-routes --tls-cert .dev-check/routes-ca/server.crt --tls-key .dev-check/routes-ca/server.key
           python3 tests/gui/super_hibernation_native.py --exe "$BIN" --cef "$CEF" --out .dev-check/super-hibernation --tls-cert .dev-check/routes-ca/server.crt --tls-key .dev-check/routes-ca/server.key
           python3 tests/gui/hibernation_late_cookie.py --exe "$BIN" --cef "$CEF" --out .dev-check/hibernation-late-cookie --tls-cert .dev-check/routes-ca/server.crt --tls-key .dev-check/routes-ca/server.key
+          python3 tests/gui/resource_soak_timing_test.py
+          python3 tests/gui/downloads_library_native.py --self-test-popup-window-query
           python3 tests/gui/downloads_library_native.py --exe "$BIN" --cef "$CEF" --out .dev-check/downloads-library
           python3 tests/gui/page_save_native.py --exe "$BIN" --cef "$CEF" --out .dev-check/page-save
       - name: Run shard — security-media (vault/sync, recovery, backup, controlled media)

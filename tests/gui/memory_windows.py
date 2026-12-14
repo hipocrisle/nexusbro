@@ -535,6 +535,27 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
         physical_page_click()
         wait(lambda: hits.get("/download", 0), "Actual download did not start")
         download_started = time.monotonic()
+        # The HTTP request precedes the asynchronous owned panel. Switching
+        # tabs immediately can give the panel focus after the next selection.
+        # Wait for the real download and dismiss its panel with one physical
+        # Escape. Keep the transfer running for the memory guard test.
+        from types import SimpleNamespace
+        from download_popup_probe import connect_popup, close_panel
+        popup_device = SimpleNamespace(inspector=observer.port)
+        panel = connect_popup(popup_device, timeout=12)
+        try:
+            wait(lambda: panel.js("""document.hasFocus() &&
+                [...document.querySelectorAll('.downloads-panel article')].some(row =>
+                    row.querySelector('.download-filename')?.textContent === 'memory-fixture.bin' &&
+                    !!row.querySelector('progress'))"""),
+                 "The active fixture download never owned the visible panel", 10)
+            close_panel(panel, popup_device)
+        except Exception:
+            panel.close()
+            raise
+        wait(lambda: int(u.GetForegroundWindow() or 0) == int(win.handle),
+             "Main window did not regain focus after closing the download panel", 8)
+        report["checks"].append({"active_download_panel_dismissed_before_tab_switch": True})
         tab("MemoryBeforeUnload")
         wait(lambda: any(r.get("page") == "MemoryBeforeUnload" for r in receipts), "Beforeunload fixture did not load")
         physical_page_click()
