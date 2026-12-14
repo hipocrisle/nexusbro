@@ -3,10 +3,11 @@ import json
 import os
 import time
 import unittest
+import urllib.request
 from unittest.mock import Mock
 import psutil
 from resource_soak_compare import windows
-from resource_soak import Sampler, process_role, wake_due
+from resource_soak import Fixture, Sampler, process_role, wake_due
 
 
 class ProfileTest(unittest.TestCase):
@@ -47,6 +48,23 @@ class ProfileTest(unittest.TestCase):
         samples[-4]['topology'][2] = 6
         with self.assertRaises(AssertionError):
             windows(samples)
+
+    def test_audio_fixture(self):
+        for args, duration, every, consume in [
+                ({}, 2, 1, True), ({'consume': False}, 2, 1, False),
+                ({'report_every': 5}, 2, 5, True), ({'audio_seconds': 30}, 30, 1, True)]:
+            fixture = Fixture(**args)
+            try:
+                base = 'http://127.0.0.1:%s' % fixture.server.server_port
+                with urllib.request.urlopen(base+'/page/0/0', timeout=5) as response:
+                    page = response.read()
+                self.assertEqual(b'response.text()' in page, consume)
+                self.assertIn(f'reports++ % {every}'.encode(), page)
+                self.assertIn(b'setInterval(report,1000)', page)
+                with urllib.request.urlopen(base+'/audio.wav', timeout=5) as response:
+                    self.assertEqual(len(response.read()), 44 + 16000 * duration)
+            finally:
+                fixture.close()
 
     def test_schedule(self):
         wakes = []
