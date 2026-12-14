@@ -98,7 +98,7 @@ jobs:
           PY
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ matrix.platform == 'linux' && !inputs.baseline && 'nexusbro-linux' || matrix.artifact }}
           path: .dev-check/soak-package
           run-id: ${{ inputs.build_run }}
           github-token: ${{ github.token }}
@@ -114,14 +114,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install Pillow pyautogui pywinauto psutil websocket-client cryptography
       - name: Cache pinned runtime CEF (not SDK/build)
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && inputs.baseline
         id: cef-cache
         uses: actions/cache@v4
         with:
           path: .dev-check/soak-cef
           key: linux-soak-cef-156.0.26-cacfbb7d7261fea682fb67c108de7e4347519ff7
       - name: Prepare existing Linux runtime dependencies
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && inputs.baseline
         shell: bash
         run: |
           set -euo pipefail
@@ -138,6 +138,19 @@ jobs:
           fi
           chmod +x .dev-check/soak-package/nexusbro
           echo "SOAK_PACKAGE_SHA256=$(sha256sum .dev-check/soak-package/nexusbro | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Extract packaged Linux executable with its matching CEF
+        if: matrix.platform == 'linux' && !inputs.baseline
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          python3 tools/ci_install_linux_deps.py
+          python -m pip install websocket-client psutil Pillow cryptography
+          mapfile -t debs < <(find .dev-check/soak-package -maxdepth 5 -type f -name '*.deb')
+          test "${#debs[@]}" -eq 1
+          dpkg-deb -x "${debs[0]}" .dev-check/soak-deb
+          test -x .dev-check/soak-deb/usr/bin/nexusbro
+          test -s .dev-check/soak-deb/usr/lib/NexusBro/libcef.so
+          echo "SOAK_PACKAGE_SHA256=$(sha256sum "${debs[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Real native experiment (no clock acceleration, no forced sleep)
         shell: bash
         env:
@@ -156,6 +169,9 @@ jobs:
             '--cef','.dev-check/soak-installed' if windows else '.dev-check/soak-cef','--out','.dev-check/resource-soak',
             '--source',os.environ['SOAK_SOURCE'],'--test-source',os.environ['GITHUB_SHA'],
             '--build-run',os.environ['SOAK_BUILD_RUN'],'--package-sha256',os.environ['SOAK_PACKAGE_SHA256']]
+          if not windows and os.environ['SOAK_BASELINE']!='true':
+              args[args.index('--exe')+1]='.dev-check/soak-deb/usr/bin/nexusbro'
+              args[args.index('--cef')+1]='.dev-check/soak-deb/usr/lib/NexusBro'
           if os.environ['SOAK_BASELINE']=='true':args+=['--baseline']
           if os.environ['SOAK_PILOT']=='true':args+=['--diagnostic-pilot','--seconds',os.environ['SOAK_PILOT_SECONDS']]
           subprocess.run(args,check=True,timeout=8400)
