@@ -369,7 +369,11 @@ class Sampler:
                 while not self.stop.is_set():
                     row = self.sample(); self.samples.append(row)
                     stream.write(json.dumps(row, separators=(',', ':')) + '\n'); stream.flush()
-                    self.stop.wait(5)
+                    # Count collection time inside each five-second slot.
+                    # Never backfill missed slots with a burst of synthetic samples.
+                    elapsed = time.monotonic() - self.started
+                    next_slot = (int(elapsed // 5) + 1) * 5
+                    self.stop.wait(next_slot - elapsed)
         except Exception as error:
             self.error = type(error).__name__
             self.stop.set()
