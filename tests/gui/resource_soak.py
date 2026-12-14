@@ -132,14 +132,14 @@ def lifecycle(value):
 
 
 class Fixture:
-    def __init__(self):
+    def __init__(self, audio_seconds=2, report_every=1):
         self.lock = threading.Lock()
         self.hits = collections.Counter()
         self.media = collections.deque(maxlen=1500)
         audio = io.BytesIO()
         with wave.open(audio, 'wb') as wav:
             wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(8000)
-            wav.writeframes(b''.join(struct.pack('<h', int(3000 * math.sin(i / 30))) for i in range(16000)))
+            wav.writeframes(b''.join(struct.pack('<h', int(3000 * math.sin(i / 30))) for i in range(8000 * audio_seconds)))
         sound = audio.getvalue()
         owner = self
 
@@ -172,8 +172,8 @@ class Fixture:
                         owner.hits[(s, t)] += 1
                     if (s, t) == (0, 0):
                         body = b'''<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#185541}button{position:fixed;left:0;top:0;width:130px;height:70px;background:rgb(123,31,162);border:0;color:white}button span{position:absolute;left:5px;bottom:3px;font:12px sans-serif}</style><button id="start"><span>Start media</span></button><script>
-let a=null,trusted=false,played=0,last=0;function report(){if(!a)return;let n=a.currentTime;if(!a.paused){let d=n-last;if(d<0)d+=a.duration;if(d>=0&&d<4)played+=d;}last=n;fetch('/media-proof?'+new URLSearchParams({position:n,duration:Number.isFinite(a.duration)?a.duration:0,played,paused:a.paused,trusted}),{cache:'no-store'}).catch(()=>{});}
-start.onclick=async e=>{if(!e.isTrusted||a)return;trusted=true;a=new Audio('/audio.wav');a.loop=true;a.volume=.1;await a.play();setInterval(report,1000);report();};</script>'''
+let a=null,trusted=false,played=0,last=0,reports=0;function report(){if(!a)return;let n=a.currentTime;if(!a.paused){let d=n-last;if(d<0)d+=a.duration;if(d>=0&&d<4)played+=d;}last=n;if(reports++ % REPORT_EVERY)return;fetch('/media-proof?'+new URLSearchParams({position:n,duration:Number.isFinite(a.duration)?a.duration:0,played,paused:a.paused,trusted}),{cache:'no-store'}).catch(()=>{});}
+start.onclick=async e=>{if(!e.isTrusted||a)return;trusted=true;a=new Audio('/audio.wav');a.loop=true;a.volume=.1;await a.play();setInterval(report,1000);report();};</script>'''.replace(b'REPORT_EVERY', str(report_every).encode('ascii'))
                     else:
                         body = b'<!doctype html><meta charset="utf-8"><style>body{height:5000px;background:#185541;color:white}</style><h1>Quiet resource fixture</h1>'
                     content_type = 'text/html'
@@ -343,6 +343,7 @@ class Sampler:
         cohorts = collections.defaultdict(collections.Counter)
         parent = None
         with self.guard:
+            topology = self.topology
             native_members = self.native_members
             member_complete = self.native_members_complete
             members_at = self.native_members_at
@@ -400,8 +401,6 @@ class Sampler:
         require(parent is not None, 'Soak app root not measurable')
         available=psutil.virtual_memory().available
         require(load_guard_ok(totals['processes'],totals['private_bytes'],available,self.cap), 'Soak load guard exceeded')
-        with self.guard:
-            topology = self.topology
         return {'elapsed_seconds': round(time.monotonic() - self.started, 3),
                 **({'roles': dict(breakdown), 'cohorts': dict(cohorts)} if self.profile_roles else {}),
                 'owned': dict(totals), 'parent': parent, 'topology': topology,
@@ -495,7 +494,10 @@ def run(args):
         report['exe_sha256'] = sha256(exe)
         report['package_sha256'] = args.package_sha256
         require(re.fullmatch('[0-9a-f]{64}', args.package_sha256) is not None, 'Package SHA256 required')
-        fixture = Fixture()
+        audio_seconds = 30 if args.media_case == 'long-loop' else 2
+        report_every = 5 if args.media_case == 'sparse-http' else 1
+        report.update(audio_seconds=audio_seconds, report_every=report_every)
+        fixture = Fixture(audio_seconds, report_every)
         base = 'http://127.0.0.1:' + str(fixture.server.server_port)
         owned_root = out / 'private-device'
         if sys.platform == 'win32':
@@ -683,14 +685,14 @@ def run(args):
                                   cohort={'soak-0':'audio','soak-1':'selected'}.get(r['id'],'quiet'))
                              for r in engines for m in r['owned']]
                     require(len({m['pid'] for m in members})==len(members),'Native PID claimed by multiple profile leases')
-                    with sampler.guard:
+                with sampler.guard:
+                    sampler.topology = topology
+                    if not args.baseline:
                         sampler.native_members=members
                         sampler.native_members_complete=all(r['owned_complete'] for r in engines)
                         sampler.native_members_at=now
-                with sampler.guard: sampler.topology = topology
                 next_poll = now + 5
-            # Quiet6/7 remain untouched through the real default30min interval.
-            # Bounded repeated wake/current selection between50..80min only.
+            # Only Supers 2..5 are exercised. Acceptance uses the normal 50..80 min window.
             if wake_due(elapsed, cycles, args.repeat_sleep) and (args.repeat_sleep or now >= next_cycle):
                 stage = 'native-ui-wake-cycle'
                 foreground(device); switch_super(client, 'soak-' + str(2 + cycles % 4))
@@ -708,6 +710,8 @@ def run(args):
         if args.repeat_sleep:
             stage = 'diagnostic-repeat-sleep'
             require(cycles == 16 and len(sleepy) == 2, 'Incomplete diagnostic wake schedule')
+            from resource_soak_compare import windows
+            report['quiet_sample_counts'] = [len(g) for g in windows(sampler.samples)]
         stage = 'two-hour-and-drift-acceptance'
         if not args.diagnostic_pilot:
             require(args.baseline or sum(not r['native_members_complete'] for r in sampler.samples)<=len(sampler.samples)*.05, 'Native member observation completeness below95percent')
@@ -813,7 +817,10 @@ def main():
     parser.add_argument('--parent-delta-mb', type=int, default=64)
     parser.add_argument('--parent-slope-mb-hour', type=int, default=32)
     parser.add_argument('--repeat-sleep', action='store_true')
+    parser.add_argument('--media-case', choices=['normal','long-loop','sparse-http'], default='normal')
     args = parser.parse_args()
+    if args.media_case != 'normal' and (not args.diagnostic_pilot or args.baseline or args.repeat_sleep):
+        parser.error('Media controls are isolated diagnostic pilots only')
     if args.repeat_sleep and (not args.diagnostic_pilot or args.baseline or args.seconds < 810):
         parser.error('Repeat sleep requires a non-baseline diagnostic pilot of 810..900 seconds')
     if not 120 <= args.seconds <= 900 or not 1024 <= args.max_memory_mb <= 8192:

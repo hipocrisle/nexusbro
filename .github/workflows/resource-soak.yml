@@ -18,6 +18,10 @@ on:
         description: Short diagnostic ONLY; acceptance_passed remains false
         type: boolean
         default: true
+      media_case:
+        description: Audio diagnostic variant (normal, long-loop, sparse-http)
+        type: string
+        default: normal
       repeat_sleep:
         description: Four wake bursts with 90s idle (diagnostic only, 810..900s)
         type: boolean
@@ -49,6 +53,10 @@ on:
         description: Short diagnostic only; acceptance stays false
         type: boolean
         default: true
+      media_case:
+        description: Audio diagnostic variant (normal, long-loop, sparse-http)
+        type: string
+        default: normal
       repeat_sleep:
         description: Four wake bursts with 90s idle (diagnostic only, 810..900s)
         type: boolean
@@ -163,6 +171,7 @@ jobs:
         shell: bash
         env:
           SOAK_BASELINE: ${{ inputs.baseline }}
+          SOAK_MEDIA: ${{ inputs.media_case }}
           SOAK_REPEAT: ${{ inputs.repeat_sleep }}
           SOAK_PILOT: ${{ inputs.diagnostic_pilot }}
           SOAK_PILOT_SECONDS: ${{ inputs.pilot_seconds }}
@@ -183,6 +192,7 @@ jobs:
               args[args.index('--cef')+1]='.dev-check/soak-deb/usr/lib/NexusBro'
           if os.environ['SOAK_BASELINE']=='true':args+=['--baseline']
           if os.environ['SOAK_PILOT']=='true':args+=['--diagnostic-pilot','--seconds',os.environ['SOAK_PILOT_SECONDS']]
+          args+=['--media-case',os.environ['SOAK_MEDIA']]
           if os.environ['SOAK_REPEAT']=='true':args+=['--repeat-sleep']
           subprocess.run(args,check=True,timeout=8400)
           PY
