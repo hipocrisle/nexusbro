@@ -306,10 +306,20 @@ def raster_patch(device, x, y, half=3):
 
 
 def popup_fon2(popup):
-    raw = popup.js("getComputedStyle(document.documentElement).getPropertyValue('--fon2').trim()")
-    require(isinstance(raw, str) and raw, 'Popup theme --fon2 unavailable')
-    nums = [int(t) for t in ''.join(c if c.isdigit() else ' ' for c in raw).split()][:3]
-    require(len(nums) == 3, 'Popup theme --fon2 unparsable')
+    # The inspector can attach before PopupMenu has installed the owner's
+    # palette. The initial CSS variable can even be hex, not an RGB triplet.
+    raw = popup.js("""(() => {
+        const root = document.documentElement;
+        if (root.dataset.popup !== 'menu' || !document.querySelector('.downloads-panel')) return null;
+        return root.style.getPropertyValue('--fon2').trim();
+    })()""")
+    if raw is None:
+        return None
+    import re
+    match = re.fullmatch(r'rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)', raw)
+    require(match is not None, 'Popup theme --fon2 unparsable')
+    nums = list(map(int, match.groups()))
+    require(max(nums) <= 255, 'Popup theme --fon2 out of range')
     return nums
 
 
@@ -317,15 +327,19 @@ def popup_raster_header(popup, device, identity, timeout):
     """Поверхность popup реально отрисована: центр пустого заголовка окна
     совпадает с темой --fon2 (непрорисованная белая поверхность ~245 при
     тёмной теме ~12-36 не проходит). DOM для этого недостаточен."""
-    expected = popup_fon2(popup)
     facts = {}
     def sample():
         rect = popup_window_rect(device, identity, allow_unmapped=True, facts=facts)
         if rect is None:
             return None
         x, y, w, h = rect
+        expected = popup_fon2(popup)
+        if expected is None:
+            return None
+        facts.update(expected_rgb=expected, window_rect=rect)
         k = popup.js('devicePixelRatio||1') or 1
         got = raster_patch(device, x + w // 2, y + round(16 * k))
+        facts['observed_rgb'] = got
         return {'header_rgb': got, 'fon2_rgb': expected, 'window_probe': dict(facts)} if \
             max(abs(a - b) for a, b in zip(got, expected)) <= 8 else None
     try:
@@ -748,7 +762,18 @@ def self_test_popup_window_query():
         except NativeFailure as error:
             assert str(error) == 'Owned downloads popup window is not mapped'
     checks.append('post_readiness_geometry_probe_remains_strict')
-    for bad_geometry in (done(1, '', 'No such window'), done(stdout='X=1\n'),
+    # Between discovery and geometry an unmapped window is retryable only
+    # during the initial bounded wait. After readiness it is a hard failure.
+    vanished = done(1, '', 'No such window')
+    with patch.object(subprocess, 'run', side_effect=[done(stdout='101'), vanished]):
+        assert popup_window_rect(device, identity, allow_unmapped=True) is None
+    with patch.object(subprocess, 'run', side_effect=[done(stdout='101'), vanished]):
+        try:
+            popup_window_rect(device, identity)
+            raise AssertionError('Missing post-readiness geometry was accepted')
+        except NativeFailure as error:
+            assert str(error) == 'Owned downloads popup geometry query failed'
+    for bad_geometry in (done(stdout='X=1\n'),
                          done(stdout='X=1\nY=2\nWIDTH=200\nHEIGHT=100')):
         with patch.object(subprocess, 'run', side_effect=[done(stdout='101'), bad_geometry]):
             try:
@@ -764,6 +789,14 @@ def self_test_popup_window_query():
         result = sample()
         require(result, message)
         return result
+    palette = iter([None, 'rgb(10, 13, 17)'])
+    early = SimpleNamespace(js=lambda code: next(palette) if '--fon2' in code else 1)
+    with patch.object(sys.modules[__name__], 'popup_window_rect', return_value=(655,84,416,252)), \
+            patch.object(sys.modules[__name__], 'raster_patch', return_value=[10, 13, 17]) as read, \
+            patch.object(sys.modules[__name__], 'wait_for', side_effect=bounded_two_samples):
+        assert popup_raster_header(early,device,identity,6)['fon2_rgb'] == [10,13,17]
+        read.assert_called_once_with(device,863,100)
+    checks.append('early_inspector_waits_for_owner_palette')
     with patch.object(subprocess, 'run', side_effect=[done(1), done(stdout='101'), geometry]) as query, \
             patch.object(sys.modules[__name__], 'raster_patch', return_value=[26, 27, 30]), \
             patch.object(sys.modules[__name__], 'wait_for', side_effect=bounded_two_samples):
