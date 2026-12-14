@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       media_case:
-        description: Audio diagnostic variant (normal, long-loop, sparse-http, consume)
+        description: Audio diagnostic variant (normal, long-loop, sparse-http, unread)
         type: string
         default: normal
       repeat_sleep:
@@ -54,7 +54,7 @@ on:
         type: boolean
         default: true
       media_case:
-        description: Audio diagnostic variant (normal, long-loop, sparse-http, consume)
+        description: Audio diagnostic variant (normal, long-loop, sparse-http, unread)
         type: string
         default: normal
       repeat_sleep:

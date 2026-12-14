@@ -132,7 +132,7 @@ def lifecycle(value):
 
 
 class Fixture:
-    def __init__(self, audio_seconds=2, report_every=1, consume=False):
+    def __init__(self, audio_seconds=2, report_every=1, consume=True):
         self.lock = threading.Lock()
         self.hits = collections.Counter()
         self.media = collections.deque(maxlen=1500)
@@ -497,7 +497,7 @@ def run(args):
         audio_seconds = 30 if args.media_case == 'long-loop' else 2
         report_every = 5 if args.media_case == 'sparse-http' else 1
         report.update(audio_seconds=audio_seconds, report_every=report_every, media_case=args.media_case)
-        fixture = Fixture(audio_seconds, report_every, args.media_case == 'consume')
+        fixture = Fixture(audio_seconds, report_every, args.media_case != 'unread')
         base = 'http://127.0.0.1:' + str(fixture.server.server_port)
         owned_root = out / 'private-device'
         if sys.platform == 'win32':
@@ -817,7 +817,7 @@ def main():
     parser.add_argument('--parent-delta-mb', type=int, default=64)
     parser.add_argument('--parent-slope-mb-hour', type=int, default=32)
     parser.add_argument('--repeat-sleep', action='store_true')
-    parser.add_argument('--media-case', choices=['normal','long-loop','sparse-http','consume'], default='normal')
+    parser.add_argument('--media-case', choices=['normal','long-loop','sparse-http','unread'], default='normal')
     args = parser.parse_args()
     if args.media_case != 'normal' and (not args.diagnostic_pilot or args.baseline or args.repeat_sleep):
         parser.error('Media controls are isolated diagnostic pilots only')
