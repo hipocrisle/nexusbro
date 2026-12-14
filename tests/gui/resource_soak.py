@@ -340,6 +340,7 @@ class Sampler:
         require(kernel_birth(self.root.pid,self.root_clock)==self.root_birth and self.root.is_running(), 'Soak app root exited')
         totals = collections.Counter()
         breakdown = collections.defaultdict(collections.Counter)
+        cohorts = collections.defaultdict(collections.Counter)
         parent = None
         with self.guard:
             native_members = self.native_members
@@ -383,7 +384,10 @@ class Sampler:
                                'rss_bytes': row['rss_bytes'], 'private_bytes': row['private_bytes']}
                 totals.update(counters)
                 if self.profile_roles:
-                    breakdown[self.roles[role_key]].update(counters)
+                    role = self.roles[role_key]
+                    breakdown[role].update(counters)
+                    if member:
+                        cohorts[member['cohort'] + '.' + role].update(counters)
                 if process.pid == self.root.pid:
                     parent = row
             except psutil.NoSuchProcess:
@@ -399,7 +403,7 @@ class Sampler:
         with self.guard:
             topology = self.topology
         return {'elapsed_seconds': round(time.monotonic() - self.started, 3),
-                **({'roles': dict(breakdown)} if self.profile_roles else {}),
+                **({'roles': dict(breakdown), 'cohorts': dict(cohorts)} if self.profile_roles else {}),
                 'owned': dict(totals), 'parent': parent, 'topology': topology,
                 'native_members_complete':complete,'skipped_stale_native_members':skipped_stale_members,
                 'system_available_bytes':available}
@@ -675,7 +679,9 @@ def run(args):
                                 except psutil.NoSuchProcess:still_old=False
                                 require(not still_old,'Sleeping profile still has old OS writer')
                             if key in ('soak-6','soak-7'):sleepy.add(key)
-                    members=[dict(m, engine_root=m['pid']==r['pid']) for r in engines for m in r['owned']]
+                    members=[dict(m, engine_root=m['pid']==r['pid'],
+                                  cohort={'soak-0':'audio','soak-1':'selected'}.get(r['id'],'quiet'))
+                             for r in engines for m in r['owned']]
                     require(len({m['pid'] for m in members})==len(members),'Native PID claimed by multiple profile leases')
                     with sampler.guard:
                         sampler.native_members=members
