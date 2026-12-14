@@ -18,6 +18,10 @@ on:
         description: Short diagnostic ONLY; acceptance_passed remains false
         type: boolean
         default: true
+      repeat_sleep:
+        description: Four wake bursts with 90s idle (diagnostic only, 810..900s)
+        type: boolean
+        default: false
       pilot_seconds:
         description: Diagnostic pilot duration120..900; full acceptance always7200
         default: '120'
@@ -45,6 +49,10 @@ on:
         description: Short diagnostic only; acceptance stays false
         type: boolean
         default: true
+      repeat_sleep:
+        description: Four wake bursts with 90s idle (diagnostic only, 810..900s)
+        type: boolean
+        default: false
       pilot_seconds:
         description: Pilot120..900; acceptance always7200
         type: string
@@ -151,10 +159,11 @@ jobs:
           test -x .dev-check/soak-deb/usr/bin/nexusbro
           test -s .dev-check/soak-deb/usr/lib/NexusBro/libcef.so
           echo "SOAK_PACKAGE_SHA256=$(sha256sum "${debs[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-      - name: Real native experiment (no clock acceleration, no forced sleep)
+      - name: Native experiment (default idle policy for acceptance)
         shell: bash
         env:
           SOAK_BASELINE: ${{ inputs.baseline }}
+          SOAK_REPEAT: ${{ inputs.repeat_sleep }}
           SOAK_PILOT: ${{ inputs.diagnostic_pilot }}
           SOAK_PILOT_SECONDS: ${{ inputs.pilot_seconds }}
           SOAK_SOURCE: ${{ inputs.source }}
@@ -174,6 +183,7 @@ jobs:
               args[args.index('--cef')+1]='.dev-check/soak-deb/usr/lib/NexusBro'
           if os.environ['SOAK_BASELINE']=='true':args+=['--baseline']
           if os.environ['SOAK_PILOT']=='true':args+=['--diagnostic-pilot','--seconds',os.environ['SOAK_PILOT_SECONDS']]
+          if os.environ['SOAK_REPEAT']=='true':args+=['--repeat-sleep']
           subprocess.run(args,check=True,timeout=8400)
           PY
       - name: Preserve small sanitized receipts only

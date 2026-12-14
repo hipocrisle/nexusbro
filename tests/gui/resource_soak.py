@@ -285,8 +285,41 @@ def foreground(device):
     return owner_pid
 
 
+def process_role(process, root_pid, member):
+    # Publish only fixed categories, never arguments, paths or OS identities.
+    if process.pid == root_pid:
+        return 'parent'
+    if member and member['engine_root']:
+        return 'cef.engine'
+    prefix = 'cef.' if member else 'other.'
+    try:
+        for arg in process.cmdline():
+            if arg in ('--type=renderer', '--type=gpu-process', '--type=utility',
+                       '--type=zygote', '--type=broker', '--type=crashpad-handler'):
+                return prefix + arg.split('=', 1)[1]
+        name = process.name().lower()
+        if 'webkitwebprocess' in name:
+            return 'shell.webkit-web'
+        if 'webkitnetworkprocess' in name:
+            return 'shell.webkit-network'
+        if name == 'msedgewebview2.exe':
+            return 'shell.webview'
+    except (psutil.AccessDenied, UnicodeError, OSError):
+        pass
+    return prefix + 'unknown'
+
+
+def wake_due(elapsed, cycles, repeat):
+    if repeat:
+        # Four bursts of four distinct Supers, with a quiet interval after each.
+        return cycles < 16 and elapsed >= 150 + 165 * (cycles // 4) + 8 * (cycles % 4)
+    return 3000 <= elapsed < 4800
+
+
 class Sampler:
-    def __init__(self, root_pid, destination, memory_cap):
+    def __init__(self, root_pid, destination, memory_cap, profile_roles=False):
+        self.profile_roles = profile_roles
+        self.roles = {}
         self.root = psutil.Process(root_pid)
         self.root_clock = 'windows_filetime' if sys.platform=='win32' else 'linux_ticks'
         self.root_birth = kernel_birth(self.root.pid,self.root_clock)
@@ -306,6 +339,7 @@ class Sampler:
     def sample(self):
         require(kernel_birth(self.root.pid,self.root_clock)==self.root_birth and self.root.is_running(), 'Soak app root exited')
         totals = collections.Counter()
+        breakdown = collections.defaultdict(collections.Counter)
         parent = None
         with self.guard:
             native_members = self.native_members
@@ -336,13 +370,20 @@ class Sampler:
                 private = getattr(memory, 'private', None)
                 if private is None:
                     private = process.memory_full_info().uss
+                if self.profile_roles:
+                    role_key = (identity, member is not None, bool(member and member['engine_root']))
+                    if role_key not in self.roles:
+                        self.roles[role_key] = process_role(process, self.root.pid, member)
                 if kernel_birth(process.pid,clock) != before_birth:
                     skipped_stale_members += 1; continue
                 row = {'cpu_seconds': cpu.user + cpu.system, 'rss_bytes': memory.rss, 'private_bytes': private}
                 previous = self.previous.get(identity, row['cpu_seconds'])
                 self.previous[identity] = row['cpu_seconds']
-                totals.update({'processes': 1, 'cpu_seconds_delta': max(0, row['cpu_seconds'] - previous),
-                               'rss_bytes': row['rss_bytes'], 'private_bytes': row['private_bytes']})
+                counters = {'processes': 1, 'cpu_seconds_delta': max(0, row['cpu_seconds'] - previous),
+                               'rss_bytes': row['rss_bytes'], 'private_bytes': row['private_bytes']}
+                totals.update(counters)
+                if self.profile_roles:
+                    breakdown[self.roles[role_key]].update(counters)
                 if process.pid == self.root.pid:
                     parent = row
             except psutil.NoSuchProcess:
@@ -358,6 +399,7 @@ class Sampler:
         with self.guard:
             topology = self.topology
         return {'elapsed_seconds': round(time.monotonic() - self.started, 3),
+                **({'roles': dict(breakdown)} if self.profile_roles else {}),
                 'owned': dict(totals), 'parent': parent, 'topology': topology,
                 'native_members_complete':complete,'skipped_stale_native_members':skipped_stale_members,
                 'system_available_bytes':available}
@@ -467,7 +509,15 @@ def run(args):
             (profile / 'obychnye.json').write_text(json.dumps({'vkladki': tabs, 'aktivnaya': 1, 'sleduyushchaya': 126}), encoding='utf-8')
         (device.data / 'vkladki.json').write_text(json.dumps(definitions), encoding='utf-8')
         (device.data / 'nastrojki.json').write_text(json.dumps({'avtoobnovleniya': False, 'apparatnoe_uskorenie': False}), encoding='utf-8')
-        client = device.start()
+        require('NEXUSBRO_TEST_SUPER_IDLE_SECONDS' not in os.environ, 'Unexpected idle override')
+        if args.repeat_sleep:
+            os.environ['NEXUSBRO_TEST_SUPER_IDLE_SECONDS'] = '90'
+            report['diagnostic_idle_seconds'] = 90
+        try:
+            client = device.start()
+        finally:
+            if args.repeat_sleep:
+                os.environ.pop('NEXUSBRO_TEST_SUPER_IDLE_SECONDS', None)
         # WindowsDevice returns the inspector; both implementations also retain it.
         require(client is not None, 'Owned app inspector unavailable')
         time.sleep(2)
@@ -552,7 +602,7 @@ def run(args):
                                 'minimum_system_available_bytes':512*1024**2,'guard_metric':report['private_metric'],
                                 'sum_rss_is_physical_ram_usage':False}
         parent_pid = foreground(device)
-        sampler = Sampler(parent_pid, out / 'samples.jsonl', memory_cap); sampler.thread.start()
+        sampler = Sampler(parent_pid, out / 'samples.jsonl', memory_cap, profile_roles=True); sampler.thread.start()
         sleepy = set(); cycles = 0; previous = {}; last_generation = {}; event_count = 0
         writer_identities = {}
         missing_writers_since = {}
@@ -625,7 +675,7 @@ def run(args):
                                 except psutil.NoSuchProcess:still_old=False
                                 require(not still_old,'Sleeping profile still has old OS writer')
                             if key in ('soak-6','soak-7'):sleepy.add(key)
-                    members=[m for r in engines for m in r['owned']]
+                    members=[dict(m, engine_root=m['pid']==r['pid']) for r in engines for m in r['owned']]
                     require(len({m['pid'] for m in members})==len(members),'Native PID claimed by multiple profile leases')
                     with sampler.guard:
                         sampler.native_members=members
@@ -635,7 +685,7 @@ def run(args):
                 next_poll = now + 5
             # Quiet6/7 remain untouched through the real default30min interval.
             # Bounded repeated wake/current selection between50..80min only.
-            if 3000 <= elapsed < 4800 and now >= next_cycle:
+            if wake_due(elapsed, cycles, args.repeat_sleep) and (args.repeat_sleep or now >= next_cycle):
                 stage = 'native-ui-wake-cycle'
                 foreground(device); switch_super(client, 'soak-' + str(2 + cycles % 4))
                 foreground(device); switch_super(client, 'soak-1')
@@ -649,6 +699,9 @@ def run(args):
                       drift=drift(sampler.samples), native_ui_cycles=cycles, lifecycle_transitions=event_count,
                       quiet_supers_observed_sleeping=len(sleepy), media_receipt_count=len(fixture.media),
                       media_last_played_seconds=fixture.media[-1]['played'])
+        if args.repeat_sleep:
+            stage = 'diagnostic-repeat-sleep'
+            require(cycles == 16 and len(sleepy) == 2, 'Incomplete diagnostic wake schedule')
         stage = 'two-hour-and-drift-acceptance'
         if not args.diagnostic_pilot:
             require(args.baseline or sum(not r['native_members_complete'] for r in sampler.samples)<=len(sampler.samples)*.05, 'Native member observation completeness below95percent')
@@ -753,7 +806,10 @@ def main():
     parser.add_argument('--max-memory-mb', type=int, default=8192)
     parser.add_argument('--parent-delta-mb', type=int, default=64)
     parser.add_argument('--parent-slope-mb-hour', type=int, default=32)
+    parser.add_argument('--repeat-sleep', action='store_true')
     args = parser.parse_args()
+    if args.repeat_sleep and (not args.diagnostic_pilot or args.baseline or args.seconds < 810):
+        parser.error('Repeat sleep requires a non-baseline diagnostic pilot of 810..900 seconds')
     if not 120 <= args.seconds <= 900 or not 1024 <= args.max_memory_mb <= 8192:
         parser.error('Pilot duration or memory cap outside bounded range')
     if not 1 <= args.parent_delta_mb <= 256 or not 1 <= args.parent_slope_mb_hour <= 128:
