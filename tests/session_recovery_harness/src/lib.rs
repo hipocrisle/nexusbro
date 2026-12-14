@@ -129,3 +129,5 @@ mod disk_tests {
 mod tab_rows;
 #[cfg(test)]
 mod tab_rows_tests;
+#[cfg(test)]
+mod deferred_super_tests;

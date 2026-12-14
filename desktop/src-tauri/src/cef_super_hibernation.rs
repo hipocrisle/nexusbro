@@ -132,6 +132,8 @@ enum Phase {
     Verify,
     Cookies,
     Prepared,
+    UnopenedPrepared,
+    UnopenedFinalWait,
     Closing,
     NetworkDrain,
     FinalCookies,
@@ -156,6 +158,7 @@ pub struct Engine {
     pages: HashMap<u64, Page>,
     scroll: Vec<wire::Scroll>,
     session: Option<Sessiya>,
+    unopened_final: Option<wire::Snapshot>,
     anchor: Option<Browser>,
     anchor_closed: bool,
     context: Option<RequestContext>,
@@ -176,6 +179,7 @@ impl Default for Engine {
             pages: HashMap::new(),
             scroll: Vec::new(),
             session: None,
+            unopened_final: None,
             anchor: None,
             anchor_closed: false,
             context: None,
@@ -231,6 +235,7 @@ impl Engine {
         matches!(
             self.phase,
             Phase::Closing
+                | Phase::UnopenedFinalWait
                 | Phase::NetworkDrain
                 | Phase::FinalCookies
                 | Phase::FinalWait
@@ -258,6 +263,38 @@ impl Engine {
             return Ok(());
         }
         let prepare_token = token(&p);
+        // A restored Super can be selected and left without ever loading a
+        // page. Reuse the normal parent prepare/commit/final/exit barriers.
+        // Do not open a RequestContext just to take a cookie snapshot.
+        if b.is_empty() {
+            let snapshots = (|| -> Option<_> {
+                if !safe || !old_scroll.is_empty()
+                    || engine_generation() != Some(p.scope.generation)
+                    || profile_key().as_deref() != Some(p.scope.profile_key.as_str())
+                    || !k.routes.borrow().untouched(&p.scope.context_key)
+                    || s.vkladki.iter().any(|t| t.id == ANCHOR || crate::zagruzki::tab_busy(t.id))
+                {
+                    return None;
+                }
+                let key = EphemeralKey::from_base64(p.key.expose()).ok()?;
+                Some((
+                    wire::Snapshot::unopened(&p, &key, s).ok()?,
+                    wire::Snapshot::unopened(&p, &key, s).ok()?,
+                ))
+            })();
+            let Some((snapshot, final_snapshot)) = snapshots else {
+                return emit(Frame::Refused {
+                    token: prepare_token,
+                    reason: "eligibility_or_scope".into(),
+                });
+            };
+            *self = Self::default();
+            self.request = Some(p);
+            self.unopened_final = Some(final_snapshot);
+            self.anchor_closed = true; // No carrier to drain on abort.
+            self.phase = Phase::UnopenedPrepared;
+            return emit(Frame::Prepared { snapshot });
+        }
         let check=(||->anyhow::Result<(RequestContext,EphemeralKey,crate::tab_routes::NativeRoute,HashMap<u64,Page>)>{
    anyhow::ensure!(safe&&engine_generation()==Some(p.scope.generation)&&!b.is_empty()&&profile_key().as_deref()==Some(p.scope.profile_key.as_str()),"eligibility");
    let (context_key,context)=k.routes.borrow().hibernation_context().ok_or_else(||anyhow::anyhow!("context"))?;
@@ -374,6 +411,29 @@ impl Engine {
         };
         let current = token(request);
         match command {
+            Komanda::HibernateCommit { token: t }
+                if same(t, &current) && self.phase == Phase::UnopenedPrepared =>
+            {
+                // UI-thread session mutations are suspended during prepare.
+                // Recheck the shared registry as well as native activity.
+                if !safe || !b.is_empty() || !k.routes.borrow().untouched(&request.scope.context_key)
+                    || !self.unopened_final.as_ref().is_some_and(|snapshot| {
+                        snapshot.session.vkladki.iter().all(|t| !crate::zagruzki::tab_busy(t.id))
+                    })
+                {
+                    self.refuse(b, "commit_eligibility_changed");
+                    return Ok(());
+                }
+                let snapshot = self.unopened_final.take().unwrap();
+                self.phase = Phase::UnopenedFinalWait;
+                self.reset_deadline();
+                emit(Frame::FinalSnapshot { snapshot })?;
+            }
+            Komanda::HibernateFinalAck { token: t }
+                if same(t, &current) && self.phase == Phase::UnopenedFinalWait =>
+            {
+                self.finish_shutdown();
+            }
             Komanda::HibernateCommit { token: t }
                 if same(t, &current) && self.phase == Phase::Prepared =>
             {
@@ -712,14 +772,7 @@ impl Engine {
                 }
             }
             Phase::Flush if self.flush.lock().map(|f| *f).unwrap_or(false) => {
-                self.cookies = None;
-                self.workers = None;
-                self.anchor = None;
-                self.context = None;
-                SHUTDOWN.with(|slot| *slot.borrow_mut() = self.request.as_ref().map(token));
-                self.key = None;
-                self.request = None;
-                self.phase = Phase::Stopped;
+                self.finish_shutdown();
             }
             Phase::Thaw => {
                 if self
@@ -749,6 +802,16 @@ impl Engine {
             _ => {}
         }
         Ok(())
+    }
+    fn finish_shutdown(&mut self) {
+        self.cookies = None;
+        self.workers = None;
+        self.anchor = None;
+        self.context = None;
+        SHUTDOWN.with(|slot| *slot.borrow_mut() = self.request.as_ref().map(token));
+        self.key = None;
+        self.request = None;
+        self.phase = Phase::Stopped;
     }
 }
 
@@ -835,9 +898,7 @@ pub fn restore_startup(
             "restore scope"
         );
         let key = EphemeralKey::from_base64(restore.key.expose()).map_err(anyhow::Error::msg)?;
-        let clear =
-            escrow::open(&snapshot.scope, &key, &snapshot.sealed).map_err(anyhow::Error::msg)?;
-        let cookies = CookieSnapshot::from_cdp_result(&clear).map_err(anyhow::Error::msg)?;
+        let payload = snapshot.payload(&key).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             !snapshot.session.vkladki.is_empty() && snapshot.session.vkladki.len() <= 4096,
             "restore session bound"
@@ -867,6 +928,18 @@ pub fn restore_startup(
                 "restore multiple context"
             );
         }
+        let cookies = match payload {
+            wire::Payload::Unopened => {
+                anyhow::ensure!(
+                    k.routes.borrow().untouched(&snapshot.scope.context_key),
+                    "restore profile already opened"
+                );
+                *s = snapshot.session;
+                emit(Frame::Restored { generation })?;
+                return Ok(HashMap::new());
+            }
+            wire::Payload::Cookies(cookies) => cookies,
+        };
         let since = Instant::now();
         loop {
             if k.routes.borrow_mut().prepare(&route, false)?.is_some() {

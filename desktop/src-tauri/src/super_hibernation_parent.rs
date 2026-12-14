@@ -1,8 +1,8 @@
 //! Parent-only automatic Super sleep. Timer/EOF are never exit evidence.
 use crate::{
     sessiya,
-    super_cookie_escrow::{self, CookieSnapshot, EphemeralKey, Scope},
-    super_hibernation_protocol::{Frame, Prepare, Snapshot, Token, WireKey},
+    super_cookie_escrow::{self, EphemeralKey, Scope},
+    super_hibernation_protocol::{fully_deferred, Frame, Payload, Prepare, Snapshot, Token, WireKey},
     super_lifecycle::{Effect, Event, Intent, Machine, Phase, Stamp, StopKind},
 };
 use serde::Serialize;
@@ -372,11 +372,10 @@ fn snapshot_valid(node: &Node, snapshot: &Snapshot, session: Option<&sessiya::Se
     let Some(key) = node.key.as_ref() else {
         return false;
     };
-    let Ok(clear) = super_cookie_escrow::open(scope, key, &snapshot.sealed) else {
-        return false;
-    };
-    if CookieSnapshot::from_cdp_result(&clear).is_err() {
-        return false;
+    match snapshot.payload(key) {
+        Ok(Payload::Cookies(_)) => {}
+        Ok(Payload::Unopened) if session.is_some_and(fully_deferred) => {}
+        _ => return false,
     }
     let tabs = &snapshot.session.vkladki;
     if tabs.is_empty()

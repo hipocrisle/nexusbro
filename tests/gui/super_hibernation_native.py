@@ -24,7 +24,7 @@ import urllib.parse
 import wave
 
 import psutil
-from resource_soak import foreground
+from resource_soak import foreground, kernel_birth
 from security_native import Device, call, js_wait, painted, require, super_record, wait_for
 from tab_routes import WindowsDevice, click_control, switch_super, rows, painted_interaction_point
 from route_fixture import Fixture as Routes
@@ -167,6 +167,37 @@ def gone(owners):
     return True
 
 
+def measure_owned_tree(read_row):
+    """Sample a complete stable native owner set. No PID leaves the test."""
+    row = read_row()
+    if not row.get('owned_complete'):
+        return None
+    def members(record):
+        return {(m['pid'], m['clock'], m['birth']) for m in record['owned']}
+    expected = members(row)
+    if row['phase'] == 'Running' and row['pid'] not in {m[0] for m in expected}:
+        return None
+    total = 0
+    owners = set()
+    try:
+        for pid, clock, birth in expected:
+            if kernel_birth(pid, clock) != birth:
+                return None
+            process = psutil.Process(pid)
+            owners.add((pid, process.create_time()))
+            size = process.memory_info().private if sys.platform == 'win32' else process.memory_full_info().uss
+            if type(size) is not int or size < 0 or kernel_birth(pid, clock) != birth:
+                return None
+            total += size
+    except (psutil.NoSuchProcess, psutil.AccessDenied, ProcessLookupError):
+        return None
+    after = read_row()
+    if (not after.get('owned_complete') or members(after) != expected
+            or after['phase'] != row['phase'] or after['generation'] != row['generation']):
+        return None
+    return {'processes':len(expected), 'private_bytes':total}, owners
+
+
 class WriterWatch:
     """Bounded real OS sampling; paths/argv remain solely in local memory."""
     def __init__(self,device,writer_pid):
@@ -307,8 +338,47 @@ def run(args):
                 require(row['phase']!='Sleeping' and row['generation']==before['generation'] and row['pid']==before['pid'] and row['profile_reserved'] and row['lease_confirmed'],'Protected Super lost native lease')
                 time.sleep(.1)
             require(not gone(owners),'Protected engine exited')
+        stage='unopened-restored-super'
+        foreground(device);switch_super(client,'hb-a')
+        wait_for(lambda:observed()['hb-a']['phase']=='Running','Deferred Super never started',40)
+        def lazy_super():
+            row=running('hb-a')
+            require(row['live_count']==0 and row['tab_count']==1,'Deferred row became live')
+            return row
+        def assert_lazy_page():
+            js_wait(client,'[...document.querySelectorAll(".pusto button")].some(e=>e.textContent.trim()==="Загрузить вкладку")',
+                    'Deferred page action missing',20)
+            current=rows(client,'hb-a')
+            require(current['aktivnaya']==1 and len(current['vkladki'])==1 and
+                    current['vkladki'][0].get('otlozhena') and not current['vkladki'][0].get('browser_id') and
+                    current['vkladki'][0]['adres']==fixture.url('roundtrip',True),'Deferred session changed')
+            require(not fixture.records('roundtrip'),'Deferred origin contacted before explicit load')
+        assert_lazy_page()
+        before=lazy_super()
+        prior,owners=wait_for(lambda:measure_owned_tree(lazy_super),'No stable deferred engine memory sample',15)
+        require(prior['processes']>0 and prior['private_bytes']>0,'Missing deferred engine memory')
+        stage='unopened-restored-super-exit'
+        activate('hb-b')
+        asleep=wait_for(lambda:next((r for r in [observed()['hb-a']] if r['phase']=='Sleeping'),None),
+                        'Unopened hidden Super never slept',45)
+        require(asleep.get('reason')=='idle' and asleep['pid'] is None and not asleep['profile_reserved']
+                and not asleep['lease_confirmed'] and asleep['generation']==before['generation'],
+                'Deferred sleep lacks clean shutdown and lease release')
+        wait_for(lambda:gone(owners),'Deferred engine tree survived sleep',8)
+        post,_=wait_for(lambda:measure_owned_tree(lambda:observed()['hb-a']),'No complete sleeping sample',10)
+        require(post=={'processes':0,'private_bytes':0},'Sleeping deferred engine retained processes')
+        report['unopened_tree']={'before':prior,'after':post,
+            'metric':'windows_private_commit' if sys.platform=='win32' else 'linux_uss'}
+        print('NEXUSBRO_UNOPENED_TREE '+json.dumps(report['unopened_tree']),flush=True)
+        stage='unopened-restored-super-wake'
+        foreground(device);switch_super(client,'hb-a')
+        wait_for(lambda:observed()['hb-a']['phase']=='Running','Deferred wake never completed',40)
+        require(lazy_super()['generation']>before['generation'],'Deferred wake reused the native generation')
+        assert_lazy_page()
+        report['checks'].append('unopened_exits_native_tree_and_wakes_without_origin_request')
         stage='selected-native-super-protection'
-        activate('hb-a');assert_fresh_history('hb-a')
+        foreground(device);click_control(client,'.pusto button',20)
+        assert_fresh_history('hb-a')
         wait_for(lambda:any(r.get('auth')=='A' and r.get('storage') for r in latest_proof('roundtrip')),'Initial server cookie/storage proof absent',30)
         before=running('hb-a');time.sleep(7);require(running('hb-a')['pid']==before['pid'],'Selected main Super slept')
         report['checks'].append('selected_main_native_super_remains_running_beyond_test_idle')

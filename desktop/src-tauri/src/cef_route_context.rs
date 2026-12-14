@@ -131,6 +131,7 @@ pub struct Registry {
     keep_chrome_sessions: bool,
     legacy_key: String,
     bootstrap: RouteBootstrap,
+    context_requested: bool,
     entries: HashMap<(String, bool), Entry>,
     browser_routes: HashMap<i32, String>,
 }
@@ -187,6 +188,7 @@ impl Registry {
                 && crate::cef_timezone::desired().is_ok_and(|zone| !zone.is_empty()),
             legacy_key,
             bootstrap,
+            context_requested: false,
             entries: HashMap::new(),
             browser_routes: HashMap::new(),
         })
@@ -261,6 +263,7 @@ impl Registry {
                 settings.persist_session_cookies = i32::from(self.keep_chrome_sessions);
             }
             let state = Arc::new(AtomicU8::new(0));
+            self.context_requested = true;
             let context = request_context_create_context(
                 Some(&settings),
                 Some(&mut Initialized::new(
@@ -354,6 +357,7 @@ impl Registry {
             let mut settings = RequestContextSettings::default();
             settings.cache_path = CefString::from(path.to_string_lossy().as_ref());
             settings.persist_session_cookies = i32::from(self.keep_chrome_sessions);
+            self.context_requested = true;
             let context = request_context_create_context(
                 Some(&settings),
                 Some(&mut Initialized::new(state.clone(), String::new(), false)),
@@ -394,6 +398,12 @@ impl Registry {
         if self.private || self.entries.len()!=1 {return false;}
         let Some(entry)=self.entries.get(&(key.to_owned(),false))else{return false;};
         entry.state.compare_exchange(1,4,Ordering::AcqRel,Ordering::Acquire).is_ok()
+    }
+    /// Monotonic across failures and clear_private(). An empty map alone
+    /// does not prove that no renderer, cookie store or worker ever existed.
+    pub fn untouched(&self, key: &str) -> bool {
+        !self.private && !self.context_requested && self.entries.is_empty()
+            && self.browser_routes.is_empty() && self.bootstrap.inherit.key == key
     }
     /// Conservative first scope: exactly one initialized, ordinary native context.
     pub fn hibernation_context(&self) -> Option<(String, RequestContext)> {
