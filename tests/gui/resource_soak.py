@@ -132,7 +132,7 @@ def lifecycle(value):
 
 
 class Fixture:
-    def __init__(self, audio_seconds=2, report_every=1):
+    def __init__(self, audio_seconds=2, report_every=1, consume=False):
         self.lock = threading.Lock()
         self.hits = collections.Counter()
         self.media = collections.deque(maxlen=1500)
@@ -172,8 +172,8 @@ class Fixture:
                         owner.hits[(s, t)] += 1
                     if (s, t) == (0, 0):
                         body = b'''<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#185541}button{position:fixed;left:0;top:0;width:130px;height:70px;background:rgb(123,31,162);border:0;color:white}button span{position:absolute;left:5px;bottom:3px;font:12px sans-serif}</style><button id="start"><span>Start media</span></button><script>
-let a=null,trusted=false,played=0,last=0,reports=0;function report(){if(!a)return;let n=a.currentTime;if(!a.paused){let d=n-last;if(d<0)d+=a.duration;if(d>=0&&d<4)played+=d;}last=n;if(reports++ % REPORT_EVERY)return;fetch('/media-proof?'+new URLSearchParams({position:n,duration:Number.isFinite(a.duration)?a.duration:0,played,paused:a.paused,trusted}),{cache:'no-store'}).catch(()=>{});}
-start.onclick=async e=>{if(!e.isTrusted||a)return;trusted=true;a=new Audio('/audio.wav');a.loop=true;a.volume=.1;await a.play();setInterval(report,1000);report();};</script>'''.replace(b'REPORT_EVERY', str(report_every).encode('ascii'))
+let a=null,trusted=false,played=0,last=0,reports=0;function report(){if(!a)return;let n=a.currentTime;if(!a.paused){let d=n-last;if(d<0)d+=a.duration;if(d>=0&&d<4)played+=d;}last=n;if(reports++ % REPORT_EVERY)return;fetch('/media-proof?'+new URLSearchParams({position:n,duration:Number.isFinite(a.duration)?a.duration:0,played,paused:a.paused,trusted}),{cache:'no-store'})READ_BODY.catch(()=>{});}
+start.onclick=async e=>{if(!e.isTrusted||a)return;trusted=true;a=new Audio('/audio.wav');a.loop=true;a.volume=.1;await a.play();setInterval(report,1000);report();};</script>'''.replace(b'REPORT_EVERY', str(report_every).encode('ascii')).replace(b'READ_BODY', b'.then(response=>response.text())' if consume else b'')
                     else:
                         body = b'<!doctype html><meta charset="utf-8"><style>body{height:5000px;background:#185541;color:white}</style><h1>Quiet resource fixture</h1>'
                     content_type = 'text/html'
@@ -496,8 +496,8 @@ def run(args):
         require(re.fullmatch('[0-9a-f]{64}', args.package_sha256) is not None, 'Package SHA256 required')
         audio_seconds = 30 if args.media_case == 'long-loop' else 2
         report_every = 5 if args.media_case == 'sparse-http' else 1
-        report.update(audio_seconds=audio_seconds, report_every=report_every)
-        fixture = Fixture(audio_seconds, report_every)
+        report.update(audio_seconds=audio_seconds, report_every=report_every, media_case=args.media_case)
+        fixture = Fixture(audio_seconds, report_every, args.media_case == 'consume')
         base = 'http://127.0.0.1:' + str(fixture.server.server_port)
         owned_root = out / 'private-device'
         if sys.platform == 'win32':
@@ -817,7 +817,7 @@ def main():
     parser.add_argument('--parent-delta-mb', type=int, default=64)
     parser.add_argument('--parent-slope-mb-hour', type=int, default=32)
     parser.add_argument('--repeat-sleep', action='store_true')
-    parser.add_argument('--media-case', choices=['normal','long-loop','sparse-http'], default='normal')
+    parser.add_argument('--media-case', choices=['normal','long-loop','sparse-http','consume'], default='normal')
     args = parser.parse_args()
     if args.media_case != 'normal' and (not args.diagnostic_pilot or args.baseline or args.repeat_sleep):
         parser.error('Media controls are isolated diagnostic pilots only')

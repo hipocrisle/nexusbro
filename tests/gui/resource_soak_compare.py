@@ -23,16 +23,41 @@ def windows(samples):
     return quiet
 
 
+def profile_slopes(samples):
+    """MiB/minute. Drop startup and require stable, independent native groups."""
+    groups = ('audio', 'selected', 'quiet')
+    points = []
+    for row in samples:
+        t = row['elapsed_seconds']
+        if not (120 <= t < 780 and row['native_members_complete'] and not row['skipped_stale_native_members']):
+            continue
+        if not row['topology'] or row['topology'][-2:] != [24, 1000]:
+            continue
+        totals = [sum(v['private_bytes'] for k, v in row['cohorts'].items()
+                      if k.startswith(group + '.')) for group in groups]
+        if all(totals):
+            points.append((t/60, *[n/MIB for n in totals]))
+    assert len(points) >= 120, 'Insufficient comparable samples'
+    times, *values = zip(*points)
+    return {group: round(statistics.linear_regression(times, seq).slope, 3)
+            for group, seq in zip(groups, values)}
+
+
 def compare(directory):
     root = Path(directory)
     meta = json.loads((root / 'results.json').read_text())
     assert meta['completed'] and meta['diagnostic_pilot'] and not meta['acceptance_passed']
-    assert meta['diagnostic_idle_seconds'] == 90 and meta['native_ui_cycles'] == 16
     samples = list(map(json.loads, (root / 'samples.jsonl').read_text().splitlines()))
     assert len(samples) == meta['samples_count']
     for row in samples:
         for key in ('private_bytes', 'processes'):
             assert sum(role[key] for role in row['roles'].values()) == row['owned'][key]
+    if 'diagnostic_idle_seconds' not in meta:
+        assert meta['native_ui_cycles'] == 0
+        print(meta['platform'], meta.get('audio_seconds', 2), meta.get('report_every', 1),
+              meta['media_receipt_count'], profile_slopes(samples))
+        return
+    assert meta['diagnostic_idle_seconds'] == 90 and meta['native_ui_cycles'] == 16
     groups = windows(samples)
     print(meta['platform'], meta['private_metric'], 'MiB, 0/4/8/12/16 wakes, delta')
     roles = sorted({key for group in groups for row in group for key in row['roles']})
