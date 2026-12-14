@@ -123,3 +123,9 @@ mod disk_tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "../../../desktop/src-tauri/src/cef_tab_rows.rs"]
+mod tab_rows;
+#[cfg(test)]
+mod tab_rows_tests;

@@ -15,3 +15,11 @@ Integration contract:
 - `window_recovery::load(root)` returns sanitized, lazy sessions with no native handles/runtime route ACKs. Validate every referenced Super against current definitions before using it.
 - Seed the new ordinary window's session and cached views before creating its WebView, so its initial `okno_gotovo` cannot replace restored tabs with a fresh blank session. A fresh runtime label may differ from the persisted key.
 - Restore only after vault unlock. Preserve independent window sessions and effective route choices; do not call ordinary Super creation or copy cookies/auth between profiles.
+
+## Обслуживание вкладок CEF
+
+`cargo test --manifest-path tests/session_recovery_harness/Cargo.toml tab_rows_tests -- --nocapture`
+
+Тесты вызывают рабочий код сессии и обслуживания строк. Вместо объектов браузера используются числовые идентификаторы. Проверяются отказ открытия с повторным использованием ID, фоновое открытие с ожиданием маршрута, завершение прохода, сон и пробуждение строки.
+
+`saved_pages_before_after` воспроизводит два участка алгоритма v0.2.42 на 1000 строках, из которых 24 имеют активный объект браузера. За 100 проходов, включая первый, тест считает обращения к таблице браузеров при синхронизации строк. Для одного открытия он отдельно считает суммарный размер существующих URL, заголовков и условных иконок по 1024 байта, для которых заново выделена память. Метрики описывают только эти операции. Потребление RAM и нагрузку CPU всего дерева процессов нужно измерять в нативном тесте.

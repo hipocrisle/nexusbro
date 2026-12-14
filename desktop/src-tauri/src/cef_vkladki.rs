@@ -1,3 +1,5 @@
+#[path = "cef_tab_rows.rs"]
+mod tab_rows;
 #[path = "cef_web_popup.rs"]
 pub(crate) mod web_popup;
 #[path = "cef_super_restart.rs"]
@@ -379,7 +381,6 @@ thread_local! {static PRIVATE_IDS:std::cell::RefCell<std::collections::HashSet<u
 struct Konteyner {
     okno: u32,
     routes: std::rc::Rc<std::cell::RefCell<crate::cef_route_context::Registry>>,
-    choices:std::cell::RefCell<HashMap<u64,crate::tab_routes::RouteChoice>>,
     #[cfg(target_os = "linux")]
     svyaz: x11rb::rust_connection::RustConnection,
 }
@@ -408,7 +409,7 @@ impl Konteyner {
                     &CreateWindowAux::new().colormap(ekran.default_colormap).background_pixel(0x171a24),
                 )?
                 .check()?;
-            Ok(Self { okno, svyaz, routes,choices:Default::default() })
+            Ok(Self { okno, svyaz, routes })
         }
         #[cfg(target_os = "windows")]
         {
@@ -433,7 +434,7 @@ impl Konteyner {
             crate::fon_konteynera::set(okno.0 as usize as u64,0x171a24);
             Ok(Self {
                 okno: okno.0 as usize as u32,
-                routes,choices:Default::default(),
+                routes,
             })
         }
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -502,14 +503,14 @@ fn sozdat_brauzer(
     adres: &str,
     tx: &Sender<Sobytie>,
     privatnaya:bool,
+    choice: &crate::tab_routes::RouteChoice,
 ) -> anyhow::Result<Option<Browser>> {
-    let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();
-    let Some(route)=k.routes.borrow().descriptor(&choice)else{return Ok(None);};
-    sozdat_brauzer_routed_choice(k,id,adres,tx,privatnaya,&route,&choice)
+    let Some(route)=k.routes.borrow().descriptor(choice)else{return Ok(None);};
+    sozdat_brauzer_routed_choice(k,id,adres,tx,privatnaya,&route,choice)
 }
 fn sozdat_brauzer_routed(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute)->anyhow::Result<Option<Browser>>{
-    let choice=k.choices.borrow().get(&id).cloned().unwrap_or_default();
-    sozdat_brauzer_routed_choice(k,id,adres,tx,privatnaya,route,&choice)
+    // Only the inert hibernation carrier has no session row.
+    sozdat_brauzer_routed_choice(k,id,adres,tx,privatnaya,route,&crate::tab_routes::RouteChoice::Inherit)
 }
 fn sozdat_brauzer_routed_choice(k:&Konteyner,id:u64,adres:&str,tx:&Sender<Sobytie>,privatnaya:bool,route:&crate::tab_routes::NativeRoute,choice:&crate::tab_routes::RouteChoice)->anyhow::Result<Option<Browser>>{
     let privatnaya=privatnaya||crate::privatnost::process_privatnyj();
@@ -606,7 +607,6 @@ pub fn rabotat(
         .map(Sessiya::novaya)
         .unwrap_or_else(|| Sessiya::zagruzit(profil));
     if crate::privatnost::process_privatnyj(){for v in &mut s.vkladki{v.privatnaya=true;}}
-    for v in &s.vkladki{k.choices.borrow_mut().insert(v.id,v.route.clone());}
     let (tx, rx) = channel();
     #[cfg(target_os = "windows")]
     let (rx, event_relay) = crate::cef_events::relay(&tx, rx, Sobytie::Komanda(Komanda::ObnovitInterfeys), request_wake)?;
@@ -614,14 +614,13 @@ pub fn rabotat(
     let restored_scroll=if std::env::args().any(|a|a=="--nb-restore-escrow"){
         cef_super_hibernation::restore_startup(&k,&mut s,&tx,&rx)?
     }else{HashMap::new()};
-    for v in &s.vkladki{k.choices.borrow_mut().insert(v.id,v.route.clone());}
     reserve_popup_ids(&k,&mut s,&tx);
     web_popup::set_locked(initially_locked);
     let mut brauzery = HashMap::new();
     if initially_locked{for tab in &mut s.vkladki{tab.otlozhena=true;}let _=sistema::pokazat(k.okno,false);}
     for v in &s.vkladki {
         if !initially_locked && !v.otlozhena {
-            if let Some(browser)=sozdat_brauzer(&k, v.id, &v.adres, &tx, v.privatnaya)?{brauzery.insert(v.id,browser);}
+            if let Some(browser)=sozdat_brauzer(&k, v.id, &v.adres, &tx, v.privatnaya,&v.route)?{brauzery.insert(v.id,browser);}
         }
     }
     pokazat(&s, &brauzery);
@@ -660,7 +659,7 @@ pub fn rabotat(
         brauzery,
         deferred_actions:Default::default(),pending_downloads:Default::default(),data_requests:Default::default(),route_attempts:Default::default(),sleep_requests:Default::default(),memory_registrations:Default::default(),memory_last_used:Default::default(),memory_next_scan:std::time::Instant::now(),memory_enabled:crate::nastrojki::zagruzit().memory_saver,memory_minutes:crate::nastrojki::zagruzit().memory_saver_minutes,memory_scroll:restored_scroll,hibernate:Default::default(),
         razmer,
-        devtools: HashMap::new(), devtools_pending:HashMap::new(), devtools_procent:40,devtools_pixels:None, ui_last:String::new(), perevody:HashMap::new(),perevod_avto:HashMap::new(),perevod_due:HashMap::new(),perevod_ui:HashMap::new(),
+        devtools: HashMap::new(), devtools_pending:HashMap::new(), devtools_procent:40,devtools_pixels:None, ui_last:None, row_maintenance:Default::default(), perevody:HashMap::new(),perevod_avto:HashMap::new(),perevod_due:HashMap::new(),perevod_ui:HashMap::new(),
         label:String::new(), extras:HashMap::new(), closed_labels:Default::default(), closing:false, browser_locked:initially_locked, browser_lock_generation:initial_lock_generation, force_private:crate::privatnost::process_privatnyj(),
     };
     #[cfg(target_os = "windows")]
@@ -876,7 +875,8 @@ struct Rabota {
     devtools_pending:HashMap<u64,std::time::Instant>,
     devtools_procent: u32,
     devtools_pixels:Option<u32>,
-    ui_last: String,
+    ui_last: Option<(u64,bool,u32)>,
+    row_maintenance: tab_rows::Maintenance,
     perevody: HashMap<u64,(String,Registration)>,
     perevod_avto:HashMap<u64,String>,
     perevod_due:HashMap<u64,std::time::Instant>,
@@ -915,15 +915,15 @@ impl Rabota {
         for extra in self.extras.values_mut(){extra.app_shutdown_close();}
     }
     fn restart_restore_pages(&mut self)->bool {
+        self.row_maintenance.invalidate();
         if !self.hibernate.app_shutdown_cancel(){return false;}
         self.closing=false;
         let wanted:Vec<_>=self.s.vkladki.iter().filter(|v|!v.otlozhena&&!self.brauzery.contains_key(&v.id)).cloned().collect();
         let mut recovered=true;
         for tab in wanted {
             // Retain the exact old route/profile. Never fall back to direct.
-            self.k.choices.borrow_mut().insert(tab.id,tab.route.clone());
             if tab.route_pending {recovered=false;continue;}
-            match sozdat_brauzer(&self.k,tab.id,&tab.adres,&self.tx,tab.privatnaya||self.force_private){
+            match sozdat_brauzer(&self.k,tab.id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,&tab.route){
                 Ok(Some(browser))=>{
                     let identity=browser.identifier();self.brauzery.insert(tab.id,browser);
                     if let Some(row)=self.s.vkladki.iter_mut().find(|v|v.id==tab.id){row.browser_id=identity;row.zagruzka=row.adres!="about:blank";}
@@ -1047,7 +1047,6 @@ impl Rabota {
                         Ok(Some(_))=>{
                             if actual!=0&&self.k.routes.borrow().key_for_browser(actual).as_deref()==Some(prepared.key.as_str()){
                                 // Alias change to exactly the same effective route: no reload.
-                                self.k.choices.borrow_mut().insert(id,attempt.route.clone());
                                 self.k.routes.borrow_mut().bind(attempt.route.clone(),prepared.clone());
                                 if let Some(browser)=self.brauzery.get(&id){web_popup::record_opener(self.k.okno,id,browser,attempt.route.clone(),prepared.key.clone(),tab.privatnaya||self.force_private);}
                                 if let Some(tab)=self.s.vkladki.iter_mut().find(|v|v.id==id){tab.route=attempt.route.clone();tab.route_pending=false;tab.route_error=None;}
@@ -1072,11 +1071,11 @@ impl Rabota {
                                 match sozdat_brauzer_routed_choice(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,prepared,&attempt.route){
                                     Ok(Some(browser))=>{
                                         let identity=browser.identifier();self.brauzery.insert(id,browser);
-                                        self.k.choices.borrow_mut().insert(id,attempt.route.clone());self.k.routes.borrow_mut().bind(attempt.route.clone(),prepared.clone());
+                                        self.k.routes.borrow_mut().bind(attempt.route.clone(),prepared.clone());
                                         if let Some(tab)=self.s.vkladki.iter_mut().find(|v|v.id==id){tab.route=attempt.route.clone();tab.route_pending=false;tab.route_error=None;tab.browser_id=identity;tab.otlozhena=false;tab.zagruzka=tab.adres!="about:blank";tab.nazad=false;tab.vpered=false;}
                                         route_result(&self.tx,id,attempt.generation,attempt.expected,None);changed=true;continue;
                                     }
-                                    Ok(None)=>{},Err(_)=>{self.k.choices.borrow_mut().insert(id,tab.route.clone());failure=Some("Не удалось создать страницу на выбранном пути".into());}
+                                    Ok(None)=>{},Err(_)=>{failure=Some("Не удалось создать страницу на выбранном пути".into());}
                                 }
                             }
                         }
@@ -1087,7 +1086,7 @@ impl Rabota {
             if let Some(mut error)=failure{
                 eprintln!("NEXUSBRO_ROUTE_RESULT browser={} attempt={} ok=false guard={}",attempt.expected,attempt.generation,route_guard_code(&error));
                 if attempt.closed&&attempt.expected!=0&&!self.brauzery.contains_key(&id){
-                    match sozdat_brauzer(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private){
+                    match sozdat_brauzer(&self.k,id,&tab.adres,&self.tx,tab.privatnaya||self.force_private,&tab.route){
                         Ok(Some(browser))=>{let identity=browser.identifier();self.brauzery.insert(id,browser);if let Some(tab)=self.s.vkladki.iter_mut().find(|v|v.id==id){tab.browser_id=identity;tab.otlozhena=false;}},
                         _=>{error="Не удалось открыть новый путь и восстановить прежнюю страницу; выберите путь повторно".into();}
                     }
@@ -1099,7 +1098,6 @@ impl Rabota {
         }
         let wanted:Vec<_>=self.s.vkladki.iter().filter(|t|!t.otlozhena&&!t.route_pending&&t.route_error.is_none()&&!self.brauzery.contains_key(&t.id)&&!self.route_attempts.contains_key(&t.id)).cloned().collect();
         for tab in wanted{
-            self.k.choices.borrow_mut().insert(tab.id,tab.route.clone());
             let descriptor=self.k.routes.borrow().descriptor(&tab.route);
             if descriptor.is_none(){
                 let Some(generation)=tab.route_generation.checked_add(1)else{continue;};
@@ -1112,7 +1110,7 @@ impl Rabota {
                     if let Some(row)=self.s.vkladki.iter_mut().find(|v|v.id==tab.id){row.route_error=Some("Безопасный профиль маршрута недоступен".into());}changed=true;continue;
                 }
             }
-            match sozdat_brauzer(&self.k,tab.id,&tab.adres,&self.tx,tab.privatnaya){
+            match sozdat_brauzer(&self.k,tab.id,&tab.adres,&self.tx,tab.privatnaya,&tab.route){
                 Ok(Some(browser))=>{let identity=browser.identifier();self.brauzery.insert(tab.id,browser);if let Some(row)=self.s.vkladki.iter_mut().find(|v|v.id==tab.id){row.browser_id=identity;row.zagruzka=row.adres!="about:blank";}changed=true;},
                 Ok(None)=>{},Err(_)=>{if let Some(row)=self.s.vkladki.iter_mut().find(|v|v.id==tab.id){row.route_error=Some("Не удалось открыть страницу".into());}changed=true;}
             }
@@ -1134,6 +1132,7 @@ impl Rabota {
         self.devtools.contains_key(&self.s.aktivnaya) || self.extras.values().any(Self::has_live_devtools)
     }
     fn set_browser_locked(&mut self, locked:bool, generation:u64){
+        self.row_maintenance.invalidate();
         if generation<self.browser_lock_generation{return;}
         self.browser_lock_generation=generation;
         self.browser_locked=locked;
@@ -1188,12 +1187,17 @@ impl Rabota {
                 self.restart_abort_tick();
             }
         }
+        // Events and pending operations always get a full pass. Idle ticks still
+        // run native visibility, media, downloads, sleep and all deadlines.
+        let refresh_rows = self.row_maintenance.begin(!incoming.is_empty(),
+            !self.route_attempts.is_empty() || !self.deferred_actions.is_empty()
+            || !self.pending_downloads.is_empty() || self.closing || self.s.vkladki.is_empty());
         if crate::cef_app_shutdown::active(){
             if self.hibernate.committed()&&!self.hibernate.stopped(){return self.hibernate_shag(incoming);}
             return self.app_shutdown_tick(incoming);
         }
         if self.hibernate.active()||self.hibernate.stopped(){return self.hibernate_shag(incoming);}
-        self.route_tick()?;
+        if refresh_rows { self.route_tick()?; }
         if !self.data_requests.is_empty(){
             let contexts=self.k.routes.borrow_mut().all_owned();
             if !matches!(&contexts,Ok(None))||self.data_requests[0].0.elapsed().as_secs()>10{
@@ -1220,8 +1224,8 @@ impl Rabota {
         let closed:Vec<_>=self.extras.iter().filter(|(_,e)|e.closing&&e.brauzery.is_empty()).map(|(label,_)|label.clone()).collect();
         for label in closed{if let Some(extra)=self.extras.remove(&label){web_popup::unregister_host(extra.k.okno);}println!("NB-UI {}",serde_json::json!({"tip":"okno-closed","label":label}));std::io::stdout().flush()?;}
 
-        if self.label.is_empty() && !self.s.vkladki.iter().chain(self.extras.values().flat_map(|e|e.s.vkladki.iter())).any(|v|v.privatnaya)
-            && !web_popup::has_private()&&self.k.routes.borrow().has_private(){
+        if self.label.is_empty() && self.k.routes.borrow().has_private() && !web_popup::has_private()
+            && !self.s.vkladki.iter().chain(self.extras.values().flat_map(|e|e.s.vkladki.iter())).any(|v|v.privatnaya){
             crate::zagruzki::zakryt_privatnye();self.k.routes.borrow_mut().clear_private();PRIVATE_IDS.with(|ids|ids.borrow_mut().clear());
             let _=self.tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"private-ended"})));
         }
@@ -1233,7 +1237,7 @@ impl Rabota {
             brauzery,
             deferred_actions,pending_downloads,data_requests,route_attempts,sleep_requests,memory_registrations,memory_last_used,memory_next_scan,memory_enabled,memory_minutes,memory_scroll,hibernate,
             razmer,
-            devtools, devtools_pending, devtools_procent, devtools_pixels, ui_last, perevody, perevod_avto, perevod_due, perevod_ui, label, extras, closed_labels, closing, browser_locked, browser_lock_generation, force_private,
+            devtools, devtools_pending, devtools_procent, devtools_pixels, ui_last, row_maintenance, perevody, perevod_avto, perevod_due, perevod_ui, label, extras, closed_labels, closing, browser_locked, browser_lock_generation, force_private,
             #[cfg(target_os = "windows")]
             native_visibility,
             ..
@@ -1302,7 +1306,7 @@ impl Rabota {
                         if let Sobytie::Komanda(Komanda::Pereyti { adres, .. }) = &sobytie {
                             v.adres = adres.clone();
                         }
-                        if let Some(browser)=sozdat_brauzer(k, id, &v.adres, tx, v.privatnaya)?{brauzery.insert(id,browser);}
+                        if let Some(browser)=sozdat_brauzer(k, id, &v.adres, tx, v.privatnaya,&v.route)?{brauzery.insert(id,browser);}
                         v.otlozhena = false;v.zagruzka=v.adres!="about:blank";
                         razbuzhen = Some(id);
                     }
@@ -1335,9 +1339,9 @@ impl Rabota {
                     if s.vkladki.len()>=4096||s.vkladki.iter().any(|r|r.id==popup.tab_id){web_popup::bootstrap_ready(ticket,false);continue;}
                     let active=s.aktivnaya;
                     let mut row=Sessiya::novaya(&popup.initial_url).vkladki.remove(0);
-                    row.id=popup.tab_id;row.route=popup.route.clone();row.privatnaya=popup.private;row.browser_id=popup.browser.identifier();row.otlozhena=false;
+                    row.id=popup.tab_id;row.route=popup.route;row.privatnaya=popup.private;row.browser_id=popup.browser.identifier();row.otlozhena=false;
                     let actual=popup.browser.main_frame().map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default();if !actual.is_empty(){row.adres=actual;}
-                    let insert_at=s.vkladki.iter().position(|v|v.id==popup.opener_tab).map(|i|i+1).unwrap_or(s.vkladki.len());s.vkladki.insert(insert_at,row);k.choices.borrow_mut().insert(popup.tab_id,popup.route);brauzery.insert(popup.tab_id,popup.browser);
+                    let insert_at=s.vkladki.iter().position(|v|v.id==popup.opener_tab).map(|i|i+1).unwrap_or(s.vkladki.len());s.vkladki.insert(insert_at,row);brauzery.insert(popup.tab_id,popup.browser);
                     if popup.private{PRIVATE_IDS.with(|ids|{ids.borrow_mut().insert(popup.tab_id);});}
                     if !popup.background{s.aktivnaya=popup.tab_id;fokus=true;}else{s.aktivnaya=active;}
                     web_popup::adopted(ticket);izmeneno=true;layout_dirty=true;
@@ -1583,12 +1587,11 @@ impl Rabota {
                     child_s.aktivnaya=child_s.vkladki[active].id;child_s.sleduyushchaya=base+child_s.vkladki.len() as u64;
                     reserve_popup_ids(&child_k,&mut child_s,&child_tx);
                     let mut child_b=HashMap::new();
-                    for tab in &child_s.vkladki{child_k.choices.borrow_mut().insert(tab.id,tab.route.clone());}
                     let tab=&child_s.vkladki[active];
-                    match sozdat_brauzer(&child_k,tab.id,&tab.adres,&child_tx,tab.privatnaya){Ok(b)=>{if let Some(b)=b{child_b.insert(tab.id,b);}},Err(e)=>{eprintln!("cef: страница нового окна: {e}");println!("NB-UI {}",serde_json::json!({"tip":"okno-closed","label":new_label}));std::io::stdout().flush()?;continue;}}
+                    match sozdat_brauzer(&child_k,tab.id,&tab.adres,&child_tx,tab.privatnaya,&tab.route){Ok(b)=>{if let Some(b)=b{child_b.insert(tab.id,b);}},Err(e)=>{eprintln!("cef: страница нового окна: {e}");println!("NB-UI {}",serde_json::json!({"tip":"okno-closed","label":new_label}));std::io::stdout().flush()?;continue;}}
                     let hwnd=child_k.okno;let size=child_k.razmer();
                     let session=child_s.clone();
-                    extras.insert(new_label.clone(),Rabota{k:child_k,s:child_s,tx:child_tx,rx:child_rx,#[cfg(target_os = "windows")] _event_relay:child_event_relay,#[cfg(target_os = "windows")] native_visibility:Default::default(),brauzery:child_b,deferred_actions:Default::default(),pending_downloads:Default::default(),data_requests:Default::default(),route_attempts:Default::default(),sleep_requests:Default::default(),memory_registrations:Default::default(),memory_last_used:Default::default(),memory_next_scan:std::time::Instant::now(),memory_enabled:crate::nastrojki::zagruzit().memory_saver,memory_minutes:crate::nastrojki::zagruzit().memory_saver_minutes,memory_scroll:Default::default(),hibernate:Default::default(),razmer:size,devtools:HashMap::new(),devtools_pending:HashMap::new(),devtools_procent:40,devtools_pixels:None,ui_last:String::new(),perevody:HashMap::new(),perevod_avto:HashMap::new(),perevod_due:HashMap::new(),perevod_ui:HashMap::new(),label:new_label.clone(),extras:HashMap::new(),closed_labels:Default::default(),closing:false,browser_locked:*browser_locked,browser_lock_generation:*browser_lock_generation,force_private:privatnaya||crate::privatnost::process_privatnyj()});
+                    extras.insert(new_label.clone(),Rabota{k:child_k,s:child_s,tx:child_tx,rx:child_rx,#[cfg(target_os = "windows")] _event_relay:child_event_relay,#[cfg(target_os = "windows")] native_visibility:Default::default(),brauzery:child_b,deferred_actions:Default::default(),pending_downloads:Default::default(),data_requests:Default::default(),route_attempts:Default::default(),sleep_requests:Default::default(),memory_registrations:Default::default(),memory_last_used:Default::default(),memory_next_scan:std::time::Instant::now(),memory_enabled:crate::nastrojki::zagruzit().memory_saver,memory_minutes:crate::nastrojki::zagruzit().memory_saver_minutes,memory_scroll:Default::default(),hibernate:Default::default(),razmer:size,devtools:HashMap::new(),devtools_pending:HashMap::new(),devtools_procent:40,devtools_pixels:None,ui_last:None, row_maintenance:Default::default(),perevody:HashMap::new(),perevod_avto:HashMap::new(),perevod_due:HashMap::new(),perevod_ui:HashMap::new(),label:new_label.clone(),extras:HashMap::new(),closed_labels:Default::default(),closing:false,browser_locked:*browser_locked,browser_lock_generation:*browser_lock_generation,force_private:privatnaya||crate::privatnost::process_privatnyj()});
                     println!("NB-UI {}",serde_json::json!({"tip":"okno-ready","label":new_label,"hwnd":hwnd,"sessiya":session}));std::io::stdout().flush()?;
                     continue;
                 }
@@ -1668,26 +1671,18 @@ impl Rabota {
                     let Some(opener)=s.vkladki.iter().find(|v|v.id==opener_id&&brauzery.contains_key(&opener_id))else{continue;};
                     let private=privatnaya||opener.privatnaya||*force_private;
                     let opener_route=opener.route.clone();
-                    let active=s.aktivnaya;
-                    let mut next=s.clone();let id=next.dobavit(&adres);
-                    {let tab=next.vkladki.iter_mut().find(|v|v.id==id).unwrap();tab.privatnaya=private;tab.route=opener_route.clone();}
-                    k.choices.borrow_mut().insert(id,opener_route);
-                    if background{next.aktivnaya=active;}
-                    match sozdat_brauzer(k,id,&adres,tx,private){
-                        Ok(browser)=>{if let Some(browser)=browser{brauzery.insert(id,browser);}*s=next;fokus=true;if !background{fokus_klaviatury=true;}}
+                    match tab_rows::append(s,brauzery,&adres,private,opener_route,background,
+                        |id,route| sozdat_brauzer(k,id,&adres,tx,private,route)) {
+                        Ok(())=>{fokus=true;if !background{fokus_klaviatury=true;}}
                         Err(_)=>eprintln!("cef: не удалось открыть ссылку в новой вкладке"),
                     }
                 }
                 Sobytie::Komanda(Komanda::Novaya { adres }|Komanda::NovayaPrivatnaya { adres }) => {
                     if label.is_empty(){*closing=false;}
-                    let mut novaya = s.clone();
                     let private=private_command||*force_private;
-                    let id = novaya.dobavit(&adres);
-                    novaya.vkladki.iter_mut().find(|v|v.id==id).unwrap().privatnaya=private;
-                    match sozdat_brauzer(&k, id, &adres, &tx, private) {
-                        Ok(b) => {
-                            if let Some(b)=b{brauzery.insert(id, b);}
-                            *s = novaya;
+                    match tab_rows::append(s,brauzery,&adres,private,Default::default(),false,
+                        |id,route| sozdat_brauzer(k,id,&adres,tx,private,route)) {
+                        Ok(()) => {
                             fokus = true;
                             fokus_klaviatury = true;
                         }
@@ -1698,22 +1693,20 @@ impl Rabota {
                 Sobytie::Komanda(Komanda::Skachat{adres,privatnaya})=>{
                     let privatnaya=privatnaya||*force_private;
                     let target=s.vkladki.iter().find(|v|v.id==s.aktivnaya&&v.privatnaya==privatnaya).or_else(||s.vkladki.iter().find(|v|v.privatnaya==privatnaya&&brauzery.contains_key(&v.id))).map(|v|v.id);
-                    let target=if let Some(id)=target{id}else{let id=s.dobavit("about:blank");s.vkladki.iter_mut().find(|v|v.id==id).unwrap().privatnaya=privatnaya;if let Some(browser)=sozdat_brauzer(k,id,"about:blank",tx,privatnaya)?{brauzery.insert(id,browser);}fokus=true;id};
+                    let target=if let Some(id)=target{id}else{let id=s.dobavit("about:blank");s.vkladki.iter_mut().find(|v|v.id==id).unwrap().privatnaya=privatnaya;if let Some(browser)=sozdat_brauzer(k,id,"about:blank",tx,privatnaya,&crate::tab_routes::RouteChoice::Inherit)?{brauzery.insert(id,browser);}fokus=true;id};
                     if let Some(h)=brauzery.get(&target).and_then(|b|b.host()){h.start_download(Some(&CefString::from(adres.as_str())));}
                     else{if let Some(tab)=s.vkladki.iter_mut().find(|v|v.id==target){tab.otlozhena=false;}let queue=pending_downloads.entry(target).or_default();if queue.len()<4{queue.push(adres);}}
                 }
                 Sobytie::Komanda(Komanda::VosstanovitZakrytuyu) => {
                     if let Some((index, old))=s.zakrytye.iter().enumerate().next_back().map(|(i,row)|(i,row.clone())) {
                         if let Some(id)=s.restore_closed(index,old.id,&old.adres,&old.route,s.sleduyushchaya) {
-                            k.choices.borrow_mut().insert(id,old.route.clone());
-                            if let Some(browser)=sozdat_brauzer(k,id,&old.adres,tx,false)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
+                            if let Some(browser)=sozdat_brauzer(k,id,&old.adres,tx,false,&old.route)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
                         }
                     }
                 }
                 Sobytie::Komanda(Komanda::RestoreClosed{id,index,address,route,expected_next}) => {
                     if let Some(id)=s.restore_closed(index,id,&address,&route,expected_next) {
-                        k.choices.borrow_mut().insert(id,route);
-                        if let Some(browser)=sozdat_brauzer(k,id,&address,tx,false)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
+                        if let Some(browser)=sozdat_brauzer(k,id,&address,tx,false,&route)?{brauzery.insert(id,browser);}fokus=true;fokus_klaviatury=true;
                     }
                 }
                 Sobytie::Komanda(Komanda::Vybrat { id }) => {
@@ -1986,13 +1979,10 @@ impl Rabota {
                             "view-source:{}",
                             v.adres.strip_prefix("view-source:").unwrap_or(&v.adres)
                         );
-                        let mut next = s.clone();
                         let private=v.privatnaya;let route=v.route.clone();
-                        let n = next.dobavit(&adres);{let tab=next.vkladki.iter_mut().find(|v|v.id==n).unwrap();tab.privatnaya=private;tab.route=route.clone();}k.choices.borrow_mut().insert(n,route);
-                        match sozdat_brauzer(k, n, &adres, tx, private) {
-                            Ok(b) => {
-                                if let Some(b)=b{brauzery.insert(n, b);}
-                                *s = next;
+                        match tab_rows::append(s,brauzery,&adres,private,route,false,
+                            |id,route| sozdat_brauzer(k,id,&adres,tx,private,route)) {
+                            Ok(()) => {
                                 fokus = true;
                                 fokus_klaviatury = true;
                             }
@@ -2118,7 +2108,7 @@ impl Rabota {
                     else{let _=tx.send(Sobytie::Sluzhebnoe(serde_json::json!({"tip":"ochistka-zavershena","token":token,"error":"Подождите завершения текущей операции"})));}
                 }
                 Sobytie::Komanda(Komanda::ObnovitInterfeys)=>{
-                    ui_last.clear();
+                    *ui_last=None;
                     let mut status=perevod_ui.get(&s.aktivnaya).cloned().unwrap_or_else(||serde_json::json!({"tip":"perevod","id":s.aktivnaya,"original":true}));
                     status["auto"]=serde_json::json!(s.vkladki.iter().find(|v|v.id==s.aktivnaya).is_some_and(|v|avto_dlya(perevod_avto,s.aktivnaya,&v.adres)));
                     let _=tx.send(Sobytie::Sluzhebnoe(status));
@@ -2301,11 +2291,11 @@ impl Rabota {
         if s.vkladki.is_empty() && !*closing && !*browser_locked {
             let id = s.dobavit("about:blank");
             let private=*force_private;s.vkladki.iter_mut().find(|v|v.id==id).unwrap().privatnaya=private;
-            if let Some(browser)=sozdat_brauzer(&k, id, "about:blank", &tx, private)?{brauzery.insert(id,browser);}
+            if let Some(browser)=sozdat_brauzer(&k, id, "about:blank", &tx, private,&crate::tab_routes::RouteChoice::Inherit)?{brauzery.insert(id,browser);}
             fokus = true;
             izmeneno = true;
         }
-        if !s.vkladki.is_empty() && !s.vkladki.iter().any(|v| v.id == s.aktivnaya) {
+        if refresh_rows && !s.vkladki.is_empty() && !s.vkladki.iter().any(|v| v.id == s.aktivnaya) {
             s.aktivnaya = s.vkladki[0].id;
             fokus = true;
         }
@@ -2321,7 +2311,7 @@ impl Rabota {
             // соседней вкладки тоже не должно будить спящую автоматически.
             if fokus_klaviatury && !brauzery.contains_key(&s.aktivnaya) {
                 if let Some(v) = s.vkladki.iter_mut().find(|v| v.id == s.aktivnaya) {
-                    if let Some(browser)=sozdat_brauzer(k, v.id, &v.adres, tx, v.privatnaya)?{brauzery.insert(v.id,browser);}
+                    if let Some(browser)=sozdat_brauzer(k, v.id, &v.adres, tx, v.privatnaya,&v.route)?{brauzery.insert(v.id,browser);}
                     v.otlozhena = false;v.zagruzka=v.adres!="about:blank";
                 }
             }
@@ -2360,13 +2350,8 @@ impl Rabota {
                 std::io::stdout().flush()?;
             }
         }
-        for tab in &mut s.vkladki{
-            let identity=brauzery.get(&tab.id).map(|b|b.identifier()).unwrap_or(0);
-            if tab.browser_id!=identity{tab.browser_id=identity;izmeneno=true;}
-            if identity==0&&tab.route_error.is_some()&&!tab.route_pending&&tab.zagruzka{
-                tab.zagruzka=false;izmeneno=true;
-            }
-        }
+        izmeneno |= row_maintenance.finish(s,refresh_rows || fokus || izmeneno,
+            |id| brauzery.get(&id).map(|b| b.identifier()));
         let novyj = k.razmer();
         if let Some((w,h))=novyj{web_popup::update_host(k.okno,Mesto{x:0,y:0,w,h},Vec::new());}
         let pending_ids:Vec<_>=devtools_pending.keys().copied().collect();
@@ -2406,8 +2391,11 @@ impl Rabota {
         }
         }
         *razmer=novyj;
-        let tools_ui=serde_json::json!({"tip":"devtools","id":s.aktivnaya,"open":has_tools,"procent":*devtools_procent}).to_string();
-        if *ui_last!=tools_ui {let mut data:serde_json::Value=serde_json::from_str(&tools_ui)?;data["label"]=serde_json::json!(label);println!("NB-UI {data}");std::io::stdout().flush()?;*ui_last=tools_ui; }
+        let tools_ui=(s.aktivnaya,has_tools,*devtools_procent);
+        if *ui_last!=Some(tools_ui) {
+            let data=serde_json::json!({"tip":"devtools","id":s.aktivnaya,"open":has_tools,"procent":*devtools_procent,"label":label});
+            println!("NB-UI {data}");std::io::stdout().flush()?;*ui_last=Some(tools_ui);
+        }
         if izmeneno {
             if label.is_empty(){println!("NB-VKLADKI {}", serde_json::to_string(&s)?);}else{println!("NB-UI {}",serde_json::json!({"tip":"okno-session","label":label,"sessiya":s}));}
             std::io::stdout().flush()?;
