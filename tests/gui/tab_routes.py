@@ -539,8 +539,16 @@ def route_popup(device):
             import pyautogui
             pyautogui.click(*point, button='left')
         else:
+            # WebKitGTK may report zero screen coordinates. Use the actual
+            # focused decoration-free popup on the isolated X display.
+            env = {**os.environ, 'DISPLAY':device.display}
+            require(popup.js('document.hasFocus()'), 'Route popup lost focus')
+            geo = subprocess.check_output(['xdotool','getwindowfocus','getwindowgeometry','--shell'],
+                                          env=env, text=True, timeout=5)
+            fields = dict(line.split('=',1) for line in geo.splitlines() if '=' in line)
+            point = round(int(fields['X'])+x*scale), round(int(fields['Y'])+y*scale)
             subprocess.run(['xdotool','mousemove',str(point[0]),str(point[1]),'click',str(button)],
-                           env={**os.environ,'DISPLAY':device.display},check=True,timeout=5)
+                           env=env,check=True,timeout=5)
     popup.mouse = mouse
     return popup
 

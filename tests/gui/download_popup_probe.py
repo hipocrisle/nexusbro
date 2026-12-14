@@ -12,7 +12,8 @@ def connect_popup(device,timeout=10):
   for index in range(2):
    candidate=None;keep=False
    try:
-    candidate=Client(display=device.display,port=device.inspector,page_index=index)
+    candidate=Client(display=device.display,port=device.inspector,page_index=index,
+                     exclude_path=getattr(getattr(device,'client',None),'inspector_path',None))
     label=candidate.js('window.__TAURI_INTERNALS__?.metadata.currentWindow.label')
     if isinstance(label,str) and label.startswith('menu-'):
      keep=True;return candidate

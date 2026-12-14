@@ -7,12 +7,16 @@ import urllib.request
 import websocket
 
 class Client:
-    def __init__(self, display=':94', port=9223, page_index=0):
+    def __init__(self, display=':94', port=9223, page_index=0, exclude_path=None):
         self.display = display
         index=urllib.request.urlopen(f'http://127.0.0.1:{port}',timeout=2).read().decode()
         routes=re.findall(r'/socket/\d+/\d+/WebPage',index)
+        # WebKit accepts one inspector per page. Attaching twice disconnects
+        # the owner, and enumeration order can change as popup windows open.
+        routes=[path for path in routes if path != exclude_path]
         if len(routes)<=page_index:raise ConnectionError('WebKit ещё не создал страницу')
-        self.ws = websocket.create_connection(f'ws://127.0.0.1:{port}'+routes[page_index], timeout=5)
+        self.inspector_path = routes[page_index]
+        self.ws = websocket.create_connection(f'ws://127.0.0.1:{port}'+self.inspector_path, timeout=5)
         self.target = 'page-7'
         self.seq = 0
         self.ws.settimeout(.3)
