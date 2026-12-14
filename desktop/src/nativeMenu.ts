@@ -38,3 +38,11 @@ export function openTabSearchPanel(anchor:DOMRect):Promise<void>{
  tabSearchPending=tracked;
  return tracked;
 }
+
+export function openRoutePanel(anchor:DOMRect, id:string, tabId:number, generation:number){
+ return invoke('popup_menu_open',{
+  items:[{text:'Сеть вкладки',enabled:true}],theme:popupTheme(),view:'route',
+  x:Math.max(0,anchor.right-380),y:anchor.bottom+6,
+  route:{id,tab_id:tabId,generation},
+ });
+}

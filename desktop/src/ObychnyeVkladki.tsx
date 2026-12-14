@@ -5,14 +5,14 @@ import WindowControls from "./WindowControls";
 import BookmarkBar from "./BookmarkBar";
 import "./addressSuggestions.css";
 import AddressMenu from "./AddressMenu";
-import {popupMenu} from "./nativeMenu";
+import {popupMenu,openRoutePanel} from "./nativeMenu";
 import BrowserMenu from "./BrowserMenu";
 import DownloadStatusButton from "./DownloadStatusButton";
 import {shortcutKey} from "./shortcuts";
 import {addressDown,addressUp,type AddressPointer} from "./addressSelection";
 import {addressCompletion} from "./addressCompletion";
-import {TabRouteButton,TabRouteDialog,useTabRouteChoices} from "./TabRouteSelector";
-import {routeLabel,routeStateKnown,type SelectableTabRoute,type TabRouteState} from "./tabRouteTypes";
+import {TabRouteButton,useTabRouteChoices} from "./TabRouteSelector";
+import {routeLabel,routeStateKnown,type TabRouteState} from "./tabRouteTypes";
 import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -54,11 +54,10 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
   const [youtubeBusy,setYoutubeBusy]=useState(false);
   const [networkFailure,setNetworkFailure]=useState<{owner:string;tabId:number;generation:number;code:number}|null>(null);
   useEffect(()=>{setNetworkFailure(null);},[id]);
-  const [routeDialog,setRouteDialog]=useState<{owner:string;tabId:number}|null>(null);
+  const [routeOpen,setRouteOpen]=useState(false);
   const routeOwner=useRef(id),routesAlive=useRef(true);
   routeOwner.current=id;
   useEffect(()=>{routesAlive.current=true;return()=>{routesAlive.current=false;};},[]);
-  useEffect(()=>{setRouteDialog(null);},[id]);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const addressPointer=useRef<AddressPointer>(null);
   const addressMenuOpen=useRef(false);
@@ -131,17 +130,19 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
   sessiyaRef.current = sessiya;
   const aktivnaya = sessiya?.vkladki.find((v) => v.id === sessiya.aktivnaya);
   const routeOptions=useTabRouteChoices(id,aktivnaya?.route_generation);
-  const routeTarget=routeDialog?.owner===id?sessiya?.vkladki.find(tab=>tab.id===routeDialog.tabId):undefined;
-  useEffect(()=>{if(routeDialog&&!routeTarget)setRouteDialog(null);},[routeDialog,routeTarget]);
-  function openTabRoute(tab:Vkladka){if(id&&routeStateKnown(tab)&&!tab.memory_pending&&!tab.route_pending)setRouteDialog({owner:id,tabId:tab.id});}
-  async function applyTabRoute(tabId:number,route:SelectableTabRoute,expectedGeneration:number){
-    const owner=id,current=sessiyaRef.current?.vkladki.find(tab=>tab.id===tabId);
-    if(!owner||routeOwner.current!==owner||!current||current.memory_pending||current.route_pending||current.route_generation!==expectedGeneration)throw Error("Состояние вкладки изменилось. Откройте выбор пути заново.");
-    await invoke('tab_route_set',{id:owner,tabId,route,expectedGeneration});
-    if(!routesAlive.current||routeOwner.current!==owner)return;
-    const revision=routeSessionRevision.current;
-    const latest=await invoke<Sessiya>('obychnye_spisok',{id:owner});
-    if(routesAlive.current&&routeOwner.current===owner&&routeSessionRevision.current===revision){routeSessionRevision.current++;setReceivedSession({owner,data:latest});}
+  async function openTabRoute(tab:Vkladka){
+    const owner=id,button=document.querySelector('.tab-route-button');
+    if(!button||!owner||!routeStateKnown(tab)||tab.memory_pending||tab.route_pending)return;
+    setRouteOpen(true);
+    try{
+      await openRoutePanel(button.getBoundingClientRect(),owner,tab.id,tab.route_generation!);
+      if(!routesAlive.current||routeOwner.current!==owner)return;
+      const revision=routeSessionRevision.current;
+      const latest=await invoke<Sessiya>('obychnye_spisok',{id:owner});
+      if(routesAlive.current&&routeOwner.current===owner&&routeSessionRevision.current===revision){routeSessionRevision.current++;setReceivedSession({owner,data:latest});}
+    }catch(error){
+      if(routesAlive.current&&routeOwner.current===owner)setOshibka(String(error));
+    }finally{setRouteOpen(false);}
   }
   useEffect(()=>{
     let alive=true;
@@ -530,7 +531,7 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
           </div>
         );
       })()}
-      <DownloadStatusButton superId={id}/><TabRouteButton tab={aktivnaya} choices={routeOptions.choices} onOpen={()=>{if(aktivnaya)openTabRoute(aktivnaya);}}/>{children}<BrowserMenu label="Меню NexusBro" items={[
+      <DownloadStatusButton superId={id}/><TabRouteButton expanded={routeOpen} tab={aktivnaya} choices={routeOptions.choices} onOpen={()=>{if(aktivnaya)openTabRoute(aktivnaya);}}/>{children}<BrowserMenu label="Меню NexusBro" items={[
        ...(youtubeCandidate(aktivnaya)?[{label:"Открыть в лёгком режиме YouTube",disabled:youtubeBusy,action:()=>poslat({deystvie:"youtube_light",id:aktivnaya!.id})},null]:[]),
        {label:`Удалить данные супер-вкладки «${nazvanie}»…`,shortcut:"Ctrl+Shift+Delete",keepsHidden:true,action:()=>{window.dispatchEvent(new CustomEvent("nexusbro-clear-data"));}},null,
        {label:"Сохранить страницу…",shortcut:"Ctrl+S",disabled:!aktivnaya,action:()=>{if(aktivnaya)void poslat({deystvie:"sohranit_stranitsu",id:aktivnaya.id});}},
@@ -557,7 +558,6 @@ export default function ObychnyeVkladki({ id, nazvanie, children, novayaStranica
     </div>}
     <BookmarkBar visible={panelZakladok} onOpen={(url,newTab)=>poslat(newTab||!aktivnaya?{deystvie:"novaya",adres:url}:{deystvie:"pereyti",id:aktivnaya.id,adres:url})}/>
     <AddressMenu input={pole} onChange={setAdres} onError={setOshibka} onMenuState={open=>{addressMenuOpen.current=open;}}/>
-    {routeTarget&&routeDialog?.owner===id&&id&&<TabRouteDialog key={`${id}:${routeTarget.id}`} owner={id} tab={routeTarget} choices={routeOptions.choices} choicesError={routeOptions.error} onRefresh={()=>void routeOptions.refresh()} onApply={(route,generation)=>applyTabRoute(routeTarget.id,route,generation)} onClose={()=>setRouteDialog(null)} onError={setOshibka}/>}
     {passwordOffer&&<div className="password-offer" role="status"><span>Сохранить логин <strong>{passwordOffer.username}</strong> для {passwordOffer.origin}?</span><button disabled={savingPassword} onClick={async()=>{setSavingPassword(true);try{await invoke('security_passwords',{action:'save_draft',data:{draft_id:passwordOffer.draft_id,username:passwordOffer.username}});setPasswordOffer(null);}catch(e){setOshibka(String(e));}finally{setSavingPassword(false);}}}>Сохранить пароль</button><button onClick={()=>{void invoke('security_passwords',{action:'discard_draft',data:{draft_id:passwordOffer.draft_id}}).catch(()=>{});setPasswordOffer(null);}}>Не сейчас</button></div>}
     {translation && <div className="translation-bar" role="status"><strong>Перевод на русский</strong><span>{translation.error || (translation.total ? `${translation.done} из ${translation.total}` : "Подготавливаю текст…")}</span>{translation.error&&<button onClick={()=>{if(aktivnaya)void poslat({deystvie:"perevesti",id:aktivnaya.id});}}>Повторить</button>}<label className="translation-auto" title="Переводить страницы этого сайта в этой вкладке до выключения режима или закрытия вкладки"><input type="checkbox" checked={!!translation.auto} onChange={e=>{if(aktivnaya)void poslat({deystvie:"perevod_avto",id:aktivnaya.id,enabled:e.target.checked});}}/>Автоперевод этого сайта</label><button onClick={()=>{if(aktivnaya)void poslat({deystvie:"perevod_original",id:aktivnaya.id});}}>Показать оригинал и выключить</button></div>}
     {toolsOpen && <div className="tools-bar"><strong>Инструменты: {aktivnaya?.zagolovok}</strong><span title={aktivnaya?.adres}>Супер-вкладка «{nazvanie}» · {aktivnaya?.adres}</span><button aria-label="Закрыть инструменты разработчика" onClick={()=>{if(aktivnaya)void poslat({deystvie:"instrumenty",id:aktivnaya.id});}}>×</button></div>}

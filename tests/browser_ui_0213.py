@@ -32,6 +32,60 @@ try:
   address=page.get_by_label('Адрес страницы',exact=True);address.fill('https://example.test/enter');address.press('Enter');expect(page.get_by_role('dialog',name='Сеть вкладки',exact=True)).not_to_be_visible();assert page.evaluate("window.__args.some(x=>x.cmd==='obychnaya_komanda'&&x.args.komanda.deystvie==='pereyti')")
   assert page.locator('.library-shortcuts').count()==0
   network=page.get_by_role('button',name='Сеть вкладки',exact=True);expect(network).to_have_class('tab-route-button')
+  expect(network.locator('i')).to_have_count(0)
+  expect(network.locator('svg')).to_have_count(1)
+  def route_state(state):
+   page.evaluate("""state=>window.__callbacks[window.__events['obychnye-izmenilis']]({payload:{id:'layout',sessiya:{
+    aktivnaya:1,vkladki:[{id:1,adres:'https://example.test/',zagolovok:'One',route_generation:7,
+    route:{kind:'inherit'},route_pending:state==='pending',route_error:state==='error'?'Ошибка пути':null}]
+   }}})""",state)
+   expect(network).to_have_attribute('data-route-state',state)
+   return network.locator('svg').evaluate('el=>getComputedStyle(el).color')
+  original_theme=page.evaluate('document.documentElement.dataset.tema')
+  for theme in ['nexus','svetlaya','sliva']:
+   page.evaluate('theme=>document.documentElement.dataset.tema=theme',theme)
+   colors={route_state(state) for state in ['error','pending','applied']}
+   assert len(colors)==3
+   assert network.locator('svg').evaluate("""el=>{
+    const ref=document.createElement('span');ref.style.color='var(--akcent)';el.parentNode.append(ref);
+    const ok=getComputedStyle(el).color===getComputedStyle(ref).color;ref.remove();return ok;
+   }""")
+  page.evaluate('theme=>document.documentElement.dataset.tema=theme',original_theme)
+  before=page.evaluate("window.__calls.filter(x=>x==='pokazat_dvizhki').length")
+  network.click()
+  expect(network).to_have_attribute('aria-expanded','true')
+  params=page.evaluate("window.__args.filter(x=>x.cmd==='popup_menu_open').at(-1).args")
+  assert params['view']=='route' and params['route']=={'id':'layout','tab_id':1,'generation':7}
+  assert page.evaluate("window.__calls.filter(x=>x==='pokazat_dvizhki').length")==before
+  page.keyboard.press('Escape')
+  expect(network).to_have_attribute('aria-expanded','false')
+  popup=context.new_page()
+  popup.set_viewport_size({'width':380,'height':480})
+  popup.add_init_script(mock+"""
+  window.__TAURI_INTERNALS__.invoke=async(cmd,args)=>{
+   window.__args.push({cmd,args});
+   if(cmd==='popup_menu_data')return """+json.dumps(params)+""";
+   if(cmd==='popup_route_action'){
+    const a=args.action;
+    if(a.kind==='snapshot')return {tab:{id:1,route:{kind:'inherit'},route_generation:7,zagolovok:'One'},
+     choices:{inheritLabel:'Fixture',inheritIsSubscription:true,connections:[]}};
+    if(a.kind==='nodes')return [{name:'Test node',selected:false}];
+    if(a.kind==='check')return {ip:'192.0.2.1',ms:20,checked:1700000000};
+   }
+  };
+  """)
+  popup.goto(f'http://127.0.0.1:{server.server_port}/?popup=menu')
+  panel=popup.get_by_role('dialog',name='Сеть вкладки')
+  panel.get_by_role('button',name='Проверить IP').click()
+  expect(panel).to_contain_text('192.0.2.1')
+  panel.get_by_role('combobox',name='Узел подписки вкладки').click()
+  popup.get_by_role('option',name='Test node').click()
+  panel.get_by_role('button',name='Применить путь').click()
+  popup.wait_for_function("window.__args.some(x=>x.cmd==='popup_menu_dismiss')")
+  assert popup.evaluate("window.__args.find(x=>x.args?.action?.kind==='apply').args.action")=={
+    'kind':'apply','generation':7,'route':{'kind':'inherit'},'node':'Test node'}
+  assert popup.evaluate("!window.__args.some(x=>x.cmd==='pokazat_dvizhki')")
+  popup.close()
   buttons=[network,page.get_by_role('button',name='Защита супер-вкладки',exact=True),page.get_by_role('button',name='Меню NexusBro',exact=True)]
   boxes=[b.bounding_box() for b in buttons];assert all(b['width']>=32 and b['height']==32 for b in boxes),boxes;assert boxes[0]['x']<boxes[1]['x']<boxes[2]['x'],boxes
   expect(page.locator('.protection-button .protection-count')).to_have_text('0')

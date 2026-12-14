@@ -1600,7 +1600,7 @@ pub fn run() {
                 app_restart, app_prepare_update,
                 updater_resumable::app_download_update_resumable,
                 updater_resumable::app_install_downloaded_update,
-                popup_menu::popup_menu_open,popup_menu::popup_menu_data,popup_menu::popup_menu_ready,
+                popup_menu::popup_route_action,popup_menu::popup_menu_open,popup_menu::popup_menu_data,popup_menu::popup_menu_ready,
                 popup_menu::popup_menu_choose,popup_menu::popup_menu_dismiss,popup_menu::popup_menu_lock,
                 popup_menu::popup_downloads_list,popup_menu::popup_download_action,
                 popup_menu::popup_tab_search_snapshot,popup_menu::popup_tab_search_activate,
@@ -1814,7 +1814,7 @@ pub fn run() {
             let label = invoke.message.webview_ref().label();
             let command = invoke.message.command();
             if label.starts_with("menu-") && !matches!(command,
-                "popup_menu_data" | "popup_menu_ready" | "popup_menu_choose" | "popup_menu_dismiss" | "popup_menu_lock" | "popup_downloads_list" | "popup_download_action" | "popup_tab_search_snapshot" | "popup_tab_search_activate" | "plugin:event|listen" | "plugin:event|unlisten")
+                "popup_route_action" | "popup_menu_data" | "popup_menu_ready" | "popup_menu_choose" | "popup_menu_dismiss" | "popup_menu_lock" | "popup_downloads_list" | "popup_download_action" | "popup_tab_search_snapshot" | "popup_tab_search_activate" | "plugin:event|listen" | "plugin:event|unlisten")
             {
                 invoke.resolver.reject("Меню не имеет доступа к этой операции");
                 return true;

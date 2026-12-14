@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from security_native import require, wait_for
 from youtube_paired_native import super_record, switch_super
-from tab_routes import click_control
+from tab_routes import click_control, route_popup, wait_route_closed
 from youtube_player_native import native_app_identity, native_app_identity_alive
 from youtube_embed_home_probe import (SandboxedDevice, LocalWindowManager,
                                       local_close, validate_private_root,
@@ -104,8 +104,7 @@ window.__netConfirm=null;
   try{
    const v=await window.__TAURI_INTERNALS__.invoke('tab_route_check_ip',
     {id:'network-test',tabId:__TAB_ID__,expectedGeneration:tab.route_generation});
-   const s=document.querySelector('.tab-route-dialog .tab-route-exit span');
-   const text=s?s.textContent:'';
+   const text=__DISPLAY_TEXT__;
    const validIp=x=>{if(typeof x!=='string'||!x.length||x.length>45)return false;
     const v4=x.split('.');
     if(v4.length===4&&v4.every(p=>/^\d{1,3}$/.test(p)&&+p<=255))return true;
@@ -226,8 +225,9 @@ def main():
         click_control(client, '.obychnaya[data-id="1"][aria-selected="true"]', 10)
         wait_for(lambda: Page.hits > 0, 'direct_tab_not_loaded', 30)
         report['checks']['tab1_direct_loaded_in_cef'] = True
+        popup = None
         def dialog_state():
-            value = client.js(DOM_PROBE_JS)
+            value = popup.js(DOM_PROBE_JS) if popup else None
             return value if isinstance(value, dict) else None
 
         def physical(selector, action, timeout=10):
@@ -235,17 +235,21 @@ def main():
             click_control(client, selector, timeout)
 
         def open_dialog_and_check(tab_id):
+            nonlocal popup
             physical('button[aria-label="Сеть вкладки"]', 'open_network_dialog')
+            popup = route_popup(device)
             wait_for(lambda: (dialog_state() or {}).get('open') is True,
                      'network_dialog_missing', 10)
-            physical('.tab-route-exit button', 'check_ip_click')
+            own('check_ip_click')
+            click_control(popup, '.tab-route-exit button', 10)
             wait_for(lambda: (lambda state: state.get('checking') is False and (state.get('error') is True or state.get('domIpValid') is True))(dialog_state() or {}),
                      'check_ip_ui_busy', 30)
             return dialog_state() or {}
 
         def readonly_confirm(tab_id):
             own('readonly_confirm')
-            client.js(CONFIRM_JS.replace('__TAB_ID__', str(int(tab_id))))
+            text = popup.js("document.querySelector('.tab-route-exit span').textContent")
+            client.js(CONFIRM_JS.replace('__TAB_ID__', str(int(tab_id))).replace('__DISPLAY_TEXT__', json.dumps(text)))
             record = wait_for(
                 lambda: client.js('window.__netConfirm||null'),
                 'readonly_confirm_missing', 30)
@@ -276,8 +280,11 @@ def main():
         else:
             require(record.get('countryNull') is True, 'country_shape_unknown')
             report['country_proof'] = 'unknown_ipify_fallback'
-        physical('button[aria-label="Закрыть сеть вкладки"]', 'close_dialog')
-        wait_for(lambda: dialog_state() is None, 'dialog_not_closed', 10)
+        own('close_dialog')
+        click_control(popup, 'button[aria-label="Закрыть сеть вкладки"]', 10)
+        popup.close()
+        popup = None
+        wait_route_closed(client)
         report['checks']['dialog_closed_physically'] = True
 
         report['stage'] = 'tab2-inherit-check'

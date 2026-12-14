@@ -525,6 +525,31 @@ def select(client, owner, identifier, timeout=30, *, allow_loading=False):
     target_dom(client, owner, identifier, remaining())
 
 
+def route_popup(device):
+    from download_popup_probe import connect_popup
+    popup = connect_popup(device)
+    js_wait(popup, 'document.hasFocus() && !!document.querySelector("[data-tab-route-root] [role=combobox]")',
+            'Actual route popup absent')
+    # The isolated popup cannot call general window IPC. Read its own native
+    # position from the browser and keep all input physical.
+    def mouse(x, y, button=1):
+        left, top, scale = popup.js('[window.screenX,window.screenY,devicePixelRatio||1]')
+        point = round((left+x)*scale), round((top+y)*scale)
+        if sys.platform == 'win32':
+            import pyautogui
+            pyautogui.click(*point, button='left')
+        else:
+            subprocess.run(['xdotool','mousemove',str(point[0]),str(point[1]),'click',str(button)],
+                           env={**os.environ,'DISPLAY':device.display},check=True,timeout=5)
+    popup.mouse = mouse
+    return popup
+
+
+def wait_route_closed(client):
+    js_wait(client, 'document.querySelector(".tab-route-button")?.getAttribute("aria-expanded")==="false"',
+            'Native route popup stayed open', 40)
+
+
 def choose(client, label):
     client.click('[role="combobox"][aria-label="Выберите путь вкладки"]')
     js_wait(client, '!!document.querySelector(".vybor-popup [role=option]")', 'Route dropdown did not open')
@@ -1320,7 +1345,8 @@ def apply_ui(client, label, owner, identifier, screenshot=None):
         route_open_trace_begin(client,owner,identifier)
     try:
         client.click('button[aria-label="Сеть вкладки"]')
-        js_wait(client, '!!document.querySelector("[data-tab-route-root] [role=combobox]")', 'Actual route dialog absent')
+        popup = route_popup(client.route_trace_device)
+        js_wait(client, 'document.querySelector(".tab-route-button")?.getAttribute("aria-expanded")==="true"', 'Owner did not open popup')
         if tracing:
             require(client.js('window.__routeOpenDiagnostic?.state?.counts?.click?.trusted_route??-1')==1,
                     'Single physical route click did not reach trusted DOM')
@@ -1336,12 +1362,13 @@ def apply_ui(client, label, owner, identifier, screenshot=None):
         raise
     finally:
         if tracing:route_open_trace_finish(client)
-    choose(client, label)
+    choose(popup, label)
     if screenshot:
         from PIL import ImageGrab
-        painted(client)
+        painted(popup)
         ImageGrab.grab(**({'xdisplay':client.display} if sys.platform!='win32' else {})).save(screenshot)
-    client.text_button('Применить путь')
+    popup.text_button('Применить путь')
+    return popup
 
 
 def assert_receipt(fixture, case, lane, auth, storage, *, tls=False):
@@ -1353,8 +1380,8 @@ def assert_receipt(fixture, case, lane, auth, storage, *, tls=False):
 def apply_route_ack(client, owner, identifier, label, expected, screenshot=None):
     """Physical selector actions, then authoritative native replacement ACK."""
     before = row(client, owner, identifier)
-    apply_ui(client, label, owner, identifier, screenshot=screenshot)
-    js_wait(client, '!document.querySelector("[data-tab-route-root]")', 'Route selection stayed open; native application was not confirmed', 40)
+    apply_ui(client, label, owner, identifier, screenshot=screenshot).close()
+    wait_route_closed(client)
 
     def replacement():
         current = row(client, owner, identifier)
@@ -1565,8 +1592,8 @@ def run(args):
         # Real UI change and native ACK: route/generation/browser identity are read only after the transaction.
         select(client, 'routes-a', 5)
         before = row(client, 'routes-a', 5)
-        apply_ui(client, 'Fixture B', 'routes-a', 5)
-        js_wait(client, '!document.querySelector("[data-tab-route-root]")', 'Route UI did not close after ACK', 40)
+        apply_ui(client, 'Fixture B', 'routes-a', 5).close()
+        wait_route_closed(client)
         def acknowledged_replacement():
             current = row(client, 'routes-a', 5)
             if (current['route'] == connection('B')
@@ -1619,15 +1646,17 @@ def run(args):
             subprocess.run(['xdotool','type','--clearmodifiers','--','synthetic unsaved draft'],env={**os.environ,'DISPLAY':device.display},check=True)
         wait_for(lambda:fixture.records('draft-typed'),'Real draft input did not reach the page')
         before_draft=row(client,'routes-a',8)
-        apply_ui(client,'Fixture B','routes-a',8)
+        popup = apply_ui(client,'Fixture B','routes-a',8)
         wait_for(lambda:row(client,'routes-a',8).get('route_error'),'Actual beforeunload did not cancel route change',40)
         after_draft=row(client,'routes-a',8)
         require(after_draft['route']==before_draft['route'] and after_draft['browser_id']==before_draft['browser_id']
                 and after_draft['route_generation']==before_draft['route_generation']+1 and not after_draft['route_pending'],
                 'Beforeunload refusal changed the unsaved document or profile')
-        js_wait(client,'document.querySelector("[data-tab-route-root] [role=alert]")?.textContent.includes("Сохраните")',
+        js_wait(popup,'document.querySelector("[data-tab-route-root] [role=alert]")?.textContent.includes("Сохраните")',
                 'Actual refusal did not show a safe actionable reason',20)
-        client.text_button('Отмена')
+        popup.text_button('Отмена')
+        popup.close()
+        wait_route_closed(client)
         report['checks'].append('actual_beforeunload_route_refusal_preserves_unsaved_page_and_shows_reason')
         report['coverage']['refusal']='passed'
 

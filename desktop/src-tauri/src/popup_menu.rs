@@ -29,10 +29,19 @@ pub struct Theme {
 #[derive(Clone, Serialize)]
 pub struct MenuData {
     view: Option<String>,
+    route: Option<RouteTarget>,
     items: Vec<Option<Entry>>,
     theme: Theme,
 }
+#[derive(Clone, Deserialize, Serialize)]
+pub struct RouteTarget {
+    id: String,
+    tab_id: u64,
+    generation: u64,
+}
+
 struct Pending {
+    route_engine: Option<u64>,
     owner: String,
     data: MenuData,
     ready: bool,
@@ -98,8 +107,9 @@ pub async fn popup_menu_open(
     x: f64,
     y: f64,
     view: Option<String>,
+    route: Option<RouteTarget>,
 ) -> Result<Option<usize>, String> {
-    if view.as_deref().is_some_and(|v| !matches!(v,"downloads"|"tabs")) {
+    if view.as_deref().is_some_and(|v| !matches!(v,"downloads"|"tabs"|"route")) {
         return Err("Неизвестный вид панели".into());
     }
     let downloads = view.as_deref() == Some("downloads");
@@ -120,6 +130,17 @@ pub async fn popup_menu_open(
     {
         return Err("Неверные параметры меню".into());
     }
+    let route_engine = match (&route, view.as_deref()) {
+        (Some(target), Some("route")) => {
+            let (engine, tab) = route_tab(&app, window.label(), target)?;
+            if tab.route_generation != target.generation || tab.route_pending || tab.memory_pending {
+                return Err("Состояние вкладки изменилось".into());
+            }
+            Some(engine)
+        }
+        (None, Some("route")) | (Some(_), _) => return Err("Неверная вкладка".into()),
+        _ => None,
+    };
     let download_rows = if downloads { crate::zagruzki::zagruzki_spisok().await.len().clamp(1, 3) } else { 0 };
     let owner = window.label().to_string();
     let previous = app
@@ -196,6 +217,10 @@ pub async fn popup_menu_open(
         width = (520. * monitor_scale).min(max_w);
         height = (570. * monitor_scale).min(max_h);
     }
+    if route.is_some() {
+        width = (380. * monitor_scale).min(max_w);
+        height = (480. * monitor_scale).min(max_h);
+    }
     let left = anchor_x.clamp(
         area_position.x as f64 + margin,
         area_position.x as f64 + margin + (area_size.width as f64 - 2. * margin - width).max(0.),
@@ -212,7 +237,8 @@ pub async fn popup_menu_open(
         label.clone(),
         Pending {
             owner: owner.clone(),
-            data: MenuData { items, theme, view },
+            route_engine,
+            data: MenuData { items, theme, view, route },
             ready: false,
             seen_focus: false,
             sender,
@@ -545,4 +571,127 @@ pub async fn popup_tab_search_activate(app: tauri::AppHandle, window: WebviewWin
     crate::tab_search::tab_search_activate(app.clone(),app.state::<crate::Sostoyanie>(),entry).await?;
     finish(&app,window.label(),None,false);
     Ok(())
+}
+
+fn route_tab(
+    app: &tauri::AppHandle,
+    owner: &str,
+    target: &RouteTarget,
+) -> Result<(u64, crate::sessiya::Obychnaya), String> {
+    let state = app.state::<crate::Sostoyanie>();
+    if owner == "main" && state.aktivnaya.lock().unwrap().as_ref() != Some(&target.id) {
+        return Err("Супервкладка переключена".into());
+    }
+    crate::tab_route_parent::session_tab(&state, owner, &target.id, target.tab_id)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RouteAction {
+    Snapshot,
+    Nodes {
+        connection_id: String,
+    },
+    Check {
+        generation: u64,
+    },
+    Apply {
+        generation: u64,
+        route: crate::tab_routes::RouteChoice,
+        node: Option<String>,
+    },
+}
+
+#[tauri::command]
+pub async fn popup_route_action(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    action: RouteAction,
+) -> Result<serde_json::Value, String> {
+    use crate::tab_route_parent as routes;
+    use crate::tab_routes::RouteChoice;
+    use serde_json::json;
+    if crate::browser_lock::locked_global() {
+        return Err("Браузер заблокирован".into());
+    }
+    // Only the registered opener determines the engine and tab. Never expose the session.
+    let (label, target, engine) = {
+        let state = app.state::<PopupMenuState>();
+        let menus = state.menus.lock().unwrap();
+        let menu = menus.get(window.label()).ok_or("Меню закрыто")?;
+        (
+            menu.owner.clone(),
+            menu.data.route.clone().ok_or("Нет вкладки")?,
+            menu.route_engine,
+        )
+    };
+    let owner = app.get_webview_window(&label).ok_or("Окно закрыто")?;
+    let validate = || {
+        let (current, tab) = route_tab(&app, &label, &target)?;
+        if Some(current) != engine || tab.memory_pending || tab.route_pending {
+            return Err("Состояние вкладки изменилось. Откройте меню заново.".to_string());
+        }
+        Ok(tab)
+    };
+    let tab = validate()?;
+    let id = target.id.clone();
+    match action {
+        RouteAction::Snapshot => {
+            let choices = routes::tab_route_choices(owner, app.state(), id).await?;
+            Ok(json!({"choices":choices,"tab":{
+                "id":tab.id,"zagolovok":tab.zagolovok,"route":tab.route,
+                "route_generation":tab.route_generation,"route_error":tab.route_error
+            }}))
+        }
+        RouteAction::Nodes { connection_id } => {
+            let nodes =
+                routes::tab_route_subscription_nodes(owner, app.state(), id, connection_id).await?;
+            Ok(json!(nodes))
+        }
+        RouteAction::Check { generation } => {
+            routes::tab_route_check_ip(app.clone(), owner, app.state(), id, tab.id, generation)
+                .await
+        }
+        RouteAction::Apply {
+            generation,
+            mut route,
+            node,
+        } => {
+            if tab.route_generation != generation {
+                return Err("Путь изменился. Проверьте выбор.".into());
+            }
+            if let Some(name) = node {
+                let source = match &route {
+                    RouteChoice::Inherit => "__inherit__".to_owned(),
+                    RouteChoice::Connection { id } => id.as_str().to_owned(),
+                    _ => return Err("Выберите подписку".into()),
+                };
+                let selected = routes::tab_route_select_subscription_node(
+                    app.clone(),
+                    owner.clone(),
+                    app.state(),
+                    id.clone(),
+                    source,
+                    name,
+                )
+                .await?;
+                validate()?;
+                route = RouteChoice::Connection {
+                    id: crate::tab_routes::ConnectionId::parse(&selected)
+                        .map_err(|_| "Некорректный узел подписки")?,
+                };
+            }
+            routes::tab_route_set(
+                app.clone(),
+                owner,
+                app.state(),
+                id,
+                tab.id,
+                route,
+                generation,
+            )
+            .await?;
+            Ok(serde_json::Value::Null)
+        }
+    }
 }

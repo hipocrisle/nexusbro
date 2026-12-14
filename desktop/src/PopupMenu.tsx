@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './PopupMenu.css';
+import {RoutePanel} from './TabRouteSelector';
 import TabSearch from './TabSearch';
 import DownloadPanel from './DownloadPanel';
 import {shortcutKey} from './shortcuts';
@@ -30,7 +31,7 @@ export default function PopupMenu(){
   panel.current?.getBoundingClientRect();
   void invoke('popup_menu_ready').then(()=>{
    if(cancelled)return;
-   if(menu.view==='tabs'||menu.view==='downloads'){
+   if(menu.view==='tabs'||menu.view==='downloads'||menu.view==='route'){
     const first=panel.current?.querySelector<HTMLElement>('input')||panel.current?.querySelector<HTMLElement>('button:not(:disabled)');
     (first||panel.current)?.focus();
    }else{
@@ -39,6 +40,12 @@ export default function PopupMenu(){
   }).catch(()=>{});
   return()=>{cancelled=true;};
  },[menu]);
+ if(menu?.view==='route')return <div ref={panel} className="route-panel" tabIndex={-1} onKeyDown={event=>{
+  if(event.ctrlKey&&event.shiftKey&&shortcutKey(event)==='l'){event.preventDefault();void invoke('popup_menu_lock');}
+  if(event.key==='Escape'&&!event.defaultPrevented)void dismiss(true);
+ }}>
+  <RoutePanel onClose={()=>void dismiss(true)}/>
+ </div>;
  return <div ref={panel} className={menu?.view==='tabs'?'tab-search-popup':menu?.view==='downloads'?'downloads-panel':'nexus-popup-menu'} data-kbd={kbd?'1':undefined} tabIndex={-1} role={menu?.view==='tabs'||menu?.view==='downloads'?'dialog':'menu'} aria-label={menu?.view==='tabs'?'Поиск по вкладкам':menu?.view==='downloads'?'Загрузки':'Меню NexusBro'} onPointerMove={()=>{if(kbd)setKbd(false);}} onContextMenu={e=>e.preventDefault()} onKeyDown={e=>{
   if(menu?.view==='downloads'&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&shortcutKey(e)==='j'){e.preventDefault();void select(0);return;}
   if(e.ctrlKey&&e.shiftKey&&!e.altKey&&shortcutKey(e)==='l'){e.preventDefault();void invoke('popup_menu_lock');return;}

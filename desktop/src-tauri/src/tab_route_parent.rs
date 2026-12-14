@@ -360,7 +360,7 @@ pub async fn tab_route_select_subscription_node(
     Ok(new_id)
 }
 
-fn session_tab(
+pub(crate) fn session_tab(
     s: &crate::Sostoyanie,
     label: &str,
     super_id: &str,
