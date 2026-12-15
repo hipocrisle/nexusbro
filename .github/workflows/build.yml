@@ -466,6 +466,7 @@ jobs:
           OLD_PORT=$(sysctl -n net.ipv4.ip_unprivileged_port_start)
           trap 'sudo sysctl -w net.ipv4.ip_unprivileged_port_start="$OLD_PORT" >/dev/null' EXIT
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0 >/dev/null
+          python3 tests/gui/profile_commit_native.py --exe "$BIN" --cef "$CEF"
           NEXUSBRO_TEST_COLD_CEF=1 python3 tests/gui/app_shutdown_native.py --exe "$BIN" --cef "$CEF" --out .dev-check/app-shutdown --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm
       - name: Run shard — routes-sleep (routes, hibernation, late cookie, downloads, page save)
         if: matrix.shard == 'routes-sleep'
@@ -574,6 +575,7 @@ jobs:
           python tests/gui/browser_essentials_native.py --exe $BIN --cef $CEF --out .dev-check/browser-essentials; if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/gui/hibernation_cookie_probe.py --exe $BIN --cef $CEF --out .dev-check/hibernation-cookie; if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:NEXUSBRO_TEST_COLD_CEF = '1'
+          python tests/gui/profile_commit_native.py --exe $BIN --cef $CEF; if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/gui/app_shutdown_native.py --exe $BIN --cef $CEF --out .dev-check/app-shutdown --video-webm .dev-check/youtube-media-fixture/video.webm --audio-webm .dev-check/youtube-media-fixture/audio.webm; if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Run shard — routes-sleep (routes, hibernation, downloads, page save, memory, background)
         if: matrix.shard == 'routes-sleep'

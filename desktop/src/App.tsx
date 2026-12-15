@@ -434,10 +434,21 @@ export default function App() {
       if (otvet === null) return;
       sohranit = otvet;
     }
-    await invoke<Otvet>("zakryt", { id, sohranit });
-    const spisok = await invoke<Vidno[]>("spisok");
-    setVkladki(spisok);
-    setAktivnaya(await invoke<string | null>("aktivnaya"));
+    await closeSuper(id, sohranit);
+  }
+
+  async function closeSuper(id: string, sohranit: boolean) {
+    setOshibka("");
+    try {
+      const result = await invoke<Otvet>("zakryt", { id, sohranit });
+      if (!result.ok) throw new Error(result.soobshchenie);
+      setVkladki(await invoke<Vidno[]>("spisok"));
+      setAktivnaya(await invoke<string | null>("aktivnaya"));
+    } catch (error) {
+      setOshibka(error instanceof Error ? error.message : String(error));
+      // The saved copy may have committed while the open list stayed intact.
+      void invoke<Vidno[]>("spisok").then(setVkladki).catch(() => {});
+    }
   }
 
   // Трёхкнопочный вопрос «сохранить?» — window.confirm умеет только два.
@@ -558,7 +569,7 @@ export default function App() {
                 void popupMenu([
                   {text:"Настройки",action:()=>nachatPravku(v)},
                   {text:"Сохранить",action:async()=>{await invoke("sohranit_vkladku",{id:v.id});setVkladki(await invoke<Vidno[]>("spisok"));}},
-                  {text:"Сохранить и закрыть",action:async()=>{await invoke("zakryt",{id:v.id,sohranit:true});setVkladki(await invoke<Vidno[]>("spisok"));setAktivnaya(await invoke<string|null>("aktivnaya"));}},
+                  {text:"Сохранить и закрыть",action:()=>closeSuper(v.id,true)},
                   {text:"Закрыть…",action:()=>zakrytVkladku(v.id,v.nazvanie)},
                   {text:"Перезагрузить",action:async()=>{const o=await invoke<Otvet>("perezagruzit",{id:v.id});if(!o.ok)setOshibka(o.soobshchenie);setVkladki(await invoke<Vidno[]>("spisok"));}}
                 ],e.clientX,e.clientY,setOshibka).catch(err=>setOshibka(String(err)));

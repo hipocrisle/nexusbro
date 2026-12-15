@@ -199,28 +199,39 @@ fn fajl_sohranennyh() -> std::path::PathBuf {
         .join("sohranennye.json")
 }
 
+// A missing list is normal on first launch. A failed read or malformed list
+// must never be treated as an empty collection by a read-modify-write.
+fn read_super_list(path: &std::path::Path, label: &str) -> Result<Vec<Nastrojki>, String> {
+    match sessiya::recovery_read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|_| format!("Повреждён список {label} супервкладок. Файл сохранён без изменений.")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(format!("Не удалось прочитать список {label} супервкладок.")),
+    }
+}
+
 fn zagruzit_spisok() -> Vec<Nastrojki> {
-    std::fs::read_to_string(fajl_spiska())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    read_super_list(&fajl_spiska(), "открытых").unwrap_or_else(|e| {
+        zapisat_v_zhurnal(e);
+        Vec::new()
+    })
+}
+
+fn saved_for_update() -> Result<Vec<Nastrojki>, String> {
+    read_super_list(&fajl_sohranennyh(), "сохранённых")
 }
 
 fn zagruzit_sohranennye() -> Vec<Nastrojki> {
-    std::fs::read_to_string(fajl_sohranennyh())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    saved_for_update().unwrap_or_default()
 }
 
-fn sohranit_spisok(v: &[Nastrojki]) {
-    let f = fajl_spiska();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    if let Ok(bytes) = serde_json::to_vec_pretty(&v) {
-        let _ = sessiya::durable_replace(&f, &bytes);
-    }
+fn sohranit_spisok(v: &[Nastrojki]) -> Result<(), String> {
+    let path = fajl_spiska();
+    read_super_list(&path, "открытых")?;
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?;
+    if bytes.len() > 64 * 1024 * 1024 { return Err("Список открытых супервкладок слишком большой".into()); }
+    sessiya::durable_replace(&path, &bytes)
+        .map_err(|_| "Не удалось записать список открытых супервкладок".to_string())
 }
 
 pub(crate) fn sohranit_sohranennye(v: &[Nastrojki]) -> Result<(), String> {
@@ -228,7 +239,8 @@ pub(crate) fn sohranit_sohranennye(v: &[Nastrojki]) -> Result<(), String> {
     let d = f.parent().ok_or_else(|| "Нет каталога профилей".to_string())?;
     std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
-    sessiya::durable_replace(&f, &bytes).map_err(|e| e.to_string())
+    if bytes.len() > 64 * 1024 * 1024 { return Err("Список сохранённых супервкладок слишком большой".into()); }
+    sessiya::durable_replace(&f, &bytes).map_err(|_| "Не удалось записать список сохранённых супервкладок".to_string())
 }
 
 struct Vkladka {
@@ -463,7 +475,10 @@ async fn otkryt(
             Vkladka { nastrojki: nastrojki.clone(), proc: None, okno: None, zapas_pid: None, nash_proxy: None, inherit_route: None, route_settings: None, tunnel: None, zapusk_idet: false, zapusk_id: 0, kanal: None, obychnye: None, hibernate:Default::default() },
         );
         let vse: Vec<Nastrojki> = v.values().map(|x| x.nastrojki.clone()).collect();
-        sohranit_spisok(&vse);
+        if let Err(error) = sohranit_spisok(&vse) {
+            v.remove(&id);
+            return Ok(net(error));
+        }
     }
     if window.label()!="main"{return okna_app::vybrat(app,s,window,id).await;}
     Ok(zapustit_vnutri(&app, &s, &id).await)
@@ -1032,20 +1047,15 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, mut nastrojki:
     let was_running=s.vkladki.lock().unwrap().get(&nastrojki.id).is_some_and(|v|v.proc.is_some()||v.zapusk_idet);
     let stopped_engine=if was_running&&nuzhen_restart{match ostanovit_dlya_izmeneniya(&app,&s,&nastrojki.id).await{Ok(engine)=>Some(engine),Err(error)=>return Ok(net(error))}}else{None};
     if app_shutdown_parent::is_draining(){return Ok(net("Браузер завершает работу; настройки не изменены."));}
-    let rabotaet = {
-        let mut v = s.vkladki.lock().unwrap();
-        match v.get_mut(&nastrojki.id) {
-            Some(vk) => {
-                vk.nastrojki = nastrojki.clone();
-                was_running
-            }
-            None => return Ok(net("такой супер-вкладки нет")),
-        }
-    };
+    let rabotaet = was_running;
     {
-        let v = s.vkladki.lock().unwrap();
-        let vse: Vec<Nastrojki> = v.values().map(|x| x.nastrojki.clone()).collect();
-        sohranit_spisok(&vse);
+        let mut v = s.vkladki.lock().unwrap();
+        if !v.contains_key(&nastrojki.id) { return Ok(net("такой супер-вкладки нет")); }
+        let vse = v.values().map(|vk| {
+            if vk.nastrojki.id == nastrojki.id { nastrojki.clone() } else { vk.nastrojki.clone() }
+        }).collect::<Vec<_>>();
+        if let Err(error) = sohranit_spisok(&vse) { return Ok(net(error)); }
+        v.get_mut(&nastrojki.id).unwrap().nastrojki = nastrojki.clone();
     }
     let archive = nastrojki.clone();
     tauri::async_runtime::spawn_blocking(move || supervkladki::obnovit_sohranennye(|list| {
@@ -1068,7 +1078,7 @@ async fn izmenit(app: tauri::AppHandle, s: State<'_, Sostoyanie>, mut nastrojki:
             {
                 let mut v = s.vkladki.lock().unwrap();
                 if let Some(vk) = v.get_mut(&nastrojki.id) { vk.nastrojki = staraya.clone(); }
-                sohranit_spisok(&v.values().map(|vk| vk.nastrojki.clone()).collect::<Vec<_>>());
+                sohranit_spisok(&v.values().map(|vk| vk.nastrojki.clone()).collect::<Vec<_>>())?;
             }
             let archive = staraya.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || supervkladki::obnovit_sohranennye(|list| {
@@ -1128,40 +1138,46 @@ async fn zakryt(app: tauri::AppHandle, s: State<'_, Sostoyanie>, id: String, soh
     if generation != browser_lock::generation() || browser_lock::locked_global() {
         return Err("Состояние блокировки изменилось; повторите действие".into());
     }
+    let Some(_edit) = SuperEditGuard::acquire(&id) else {
+        return Ok(net("Супервкладка ещё изменяется. Повторите закрытие."));
+    };
     let _sync_mutation=browser_sync::mutation("super",&id);
     if !sohranit {
         let settings=s.vkladki.lock().map_err(|_|"Список занят")?.get(&id).map(|v|v.nastrojki.clone());
         if let Some(settings)=settings{browser_sync::archive_super(&app.state::<std::sync::Arc<secure_vault::VaultState>>(),&settings,"local_delete")?;}
     }
+    // Lock order matches sync and backup (live -> saved). Commit the destination
+    // first. A crash between renames leaves two references to one profile.
+    let handle = app.clone();
+    let owner = id.clone();
+    let (vk, mut deletion) = tauri::async_runtime::spawn_blocking(move || {
+        let state: State<Sostoyanie> = handle.state();
+        let mut live = state.vkladki.lock().map_err(|_| "Список занят")?;
+        if app_shutdown_parent::is_draining() { return Err("Браузер завершает работу".to_string()); }
+        let current = live.get(&owner).ok_or("Такой супервкладки нет")?;
+        let _saved = supervkladki::SOHRANENNYE.lock().map_err(|_| "Сохранённые супервкладки заняты")?;
+        let mut saved = saved_for_update()?;
+        let before = saved.len();
+        saved.retain(|n| n.id != owner);
+        if sohranit || before != saved.len() {
+            if sohranit { saved.push(current.nastrojki.clone()); }
+            sohranit_sohranennye(&saved)?;
+        }
+        let remaining = live.iter().filter(|(key,_)| *key != &owner)
+            .map(|(_,v)| v.nastrojki.clone()).collect::<Vec<_>>();
+        sohranit_spisok(&remaining)?;
+        let guard = DeletionGuard::new();
+        Ok((live.remove(&owner).expect("checked while locked"), guard))
+    }).await.map_err(|_| "Запись списков супервкладок прервана")??;
     okna_app::zakryt_super(&app,&s,&id);
-    {let engine=s.vkladki.lock().unwrap().get(&id).map(|v|v.zapusk_id);if let Some(engine)=engine{youtube_fullscreen_parent::release_super(&app,&id,engine);}}
+    youtube_fullscreen_parent::release_super(&app,&id,vk.zapusk_id);
     perevod::otmenit_super(&id);
-    let (udalena, mut deletion) = {
-        let mut v = s.vkladki.lock().unwrap();
-        if app_shutdown_parent::is_draining(){return Err("Браузер завершает работу".into());}
-        let guard=v.contains_key(&id).then(DeletionGuard::new);
-        (v.remove(&id),guard)
-    };
-    let Some(vk) = udalena else {
-        return Ok(net("такой супер-вкладки нет"));
-    };
     v_zhurnal_granica("zakryt", &id, "останавливаю движок");
-    let nastrojki = vk.nastrojki;
     tauri::async_runtime::spawn_blocking(move || {
         ostanovit_resursy(vk.proc, vk.nash_proxy, vk.tunnel);
     }).await.map_err(|_|"Завершение удаляемой супервкладки не подтверждено")?;
-    if let Some(guard)=deletion.as_mut(){guard.stopped=true;}
+    deletion.stopped = true;
     v_zhurnal_granica("zakryt", &id, "движок остановлен");
-    {
-        let v = s.vkladki.lock().unwrap();
-        let vse: Vec<Nastrojki> = v.values().map(|x| x.nastrojki.clone()).collect();
-        sohranit_spisok(&vse);
-    }
-    let id_biblioteki = id.clone();
-    tauri::async_runtime::spawn_blocking(move || supervkladki::obnovit_sohranennye(|list| {
-        list.retain(|n| n.id != id_biblioteki);
-        if sohranit { list.push(nastrojki); }
-    })).await.map_err(|e| e.to_string())??;
     if !sohranit {
         if !privatnost::eto_id(&id){browser_sync::record_delete("super",&id)?;}
         let id_profilya = id.clone();
@@ -1211,7 +1227,10 @@ async fn vosstanovit(app: tauri::AppHandle,window:tauri::WebviewWindow, s: State
         }
         v.insert(id.clone(), Vkladka { nastrojki: nastrojki.clone(), proc: None, okno: None, zapas_pid: None, nash_proxy: None, inherit_route: None, route_settings: None, tunnel: None, zapusk_idet: false, zapusk_id: 0, kanal: None, obychnye: None, hibernate:Default::default() });
         let vse: Vec<Nastrojki> = v.values().map(|x| x.nastrojki.clone()).collect();
-        sohranit_spisok(&vse);
+        if let Err(error) = sohranit_spisok(&vse) {
+            v.remove(&id);
+            return Ok(net(error));
+        }
     }
     if window.label()!="main"{return okna_app::vybrat(app,s,window,id).await;}
     Ok(zapustit_vnutri(&app, &s, &id).await)
@@ -1230,7 +1249,7 @@ async fn udalit_sohranennuyu(app: tauri::AppHandle, s: State<'_, Sostoyanie>, id
     let _sync_mutation=browser_sync::mutation("super",&id);
     let otkryta = s.vkladki.lock().map_err(|e| e.to_string())?.contains_key(&id);
     if !otkryta&&!privatnost::eto_id(&id){
-        if let Some(settings)=zagruzit_sohranennye().into_iter().find(|n|n.id==id){browser_sync::archive_super(&app.state::<std::sync::Arc<secure_vault::VaultState>>(),&settings,"local_delete")?;}
+        if let Some(settings)=saved_for_update()?.into_iter().find(|n|n.id==id){browser_sync::archive_super(&app.state::<std::sync::Arc<secure_vault::VaultState>>(),&settings,"local_delete")?;}
         browser_sync::record_delete("super",&id)?;
     }
     tauri::async_runtime::spawn_blocking(move || {

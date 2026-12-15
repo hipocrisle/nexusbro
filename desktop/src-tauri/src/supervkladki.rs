@@ -13,7 +13,7 @@ pub fn ikona_dopustima(ikona: &str) -> bool {
 }
 pub fn obnovit_sohranennye(f: impl FnOnce(&mut Vec<Nastrojki>)) -> Result<(), String> {
     let _lock = SOHRANENNYE.lock().map_err(|e| e.to_string())?;
-    let mut list = zagruzit_sohranennye(); f(&mut list); sohranit_sohranennye(&list)
+    let mut list = saved_for_update()?; f(&mut list); sohranit_sohranennye(&list)
 }
 #[tauri::command]
 pub async fn sohranit_vkladku(app: tauri::AppHandle, s: State<'_, Sostoyanie>, id: String) -> Result<Otvet, String> {
@@ -26,7 +26,9 @@ pub async fn sohranit_vkladku(app: tauri::AppHandle, s: State<'_, Sostoyanie>, i
 }
 #[tauri::command]
 pub async fn peremestit_super(app: tauri::AppHandle, s: State<'_, Sostoyanie>, id: String, pered: Option<String>) -> Result<Otvet, String> {
-    let list = {
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<Otvet, String> {
+        let s: State<Sostoyanie> = handle.state();
         let mut map = s.vkladki.lock().map_err(|e| e.to_string())?;
         let mut order: Vec<_> = map.values().map(|v| (v.nastrojki.poryadok, v.nastrojki.id.clone())).collect();
         order.sort();
@@ -36,10 +38,16 @@ pub async fn peremestit_super(app: tauri::AppHandle, s: State<'_, Sostoyanie>, i
         order.remove(from);
         let to = pered.and_then(|id| order.iter().position(|n| n == &id)).unwrap_or(order.len());
         order.insert(to, id);
-        for (i, id) in order.iter().enumerate() { map.get_mut(id).unwrap().nastrojki.poryadok = i as i64; }
-        map.values().map(|v| v.nastrojki.clone()).collect::<Vec<_>>()
-    };
-    tauri::async_runtime::spawn_blocking(move || { sohranit_spisok(&list); }).await.map_err(|e| e.to_string())?;
+        let list = order.iter().enumerate().map(|(i,id)| {
+            let mut item = map[id].nastrojki.clone();
+            item.poryadok = i as i64;
+            item
+        }).collect::<Vec<_>>();
+        sohranit_spisok(&list)?;
+        for item in list { map.get_mut(&item.id).unwrap().nastrojki.poryadok = item.poryadok; }
+        Ok(da())
+    }).await.map_err(|e| e.to_string())??;
+    if !result.ok { return Ok(result); }
     let _ = app.emit("vkladki-izmenilis", ""); Ok(da())
 }
 
