@@ -233,7 +233,10 @@ export default function App() {
   }
 
   const [oshibka, setOshibka] = useState("");
-  const [zanyat, setZanyat] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const switchSequence = useRef(0);
+  const zanyat = editing || switching;
   const [zarezano, setZarezano] = useState(0);
   const mesto = useRef<HTMLDivElement>(null);
 
@@ -256,7 +259,10 @@ export default function App() {
     invoke<boolean>("dvizhok_est").then(setDvizhokEst);
     invoke<Vidno[]>("spisok").then(setVkladki);
     void invoke<Nastrojki[]>("sohranennye").then(rows=>setCloudSaved(Array.isArray(rows)?rows:[])).catch(()=>{});
-    invoke<string | null>("aktivnaya").then(setAktivnaya);
+    const initialSwitch = switchSequence.current;
+    invoke<string | null>("aktivnaya").then(active => {
+      if (initialSwitch === switchSequence.current) setAktivnaya(active);
+    });
     soobshchitMesto();
 
     window.addEventListener("resize", soobshchitMesto);
@@ -269,7 +275,9 @@ export default function App() {
     const otpiska = listen<string>("vkladki-izmenilis", async () => {
       const [rows,saved]=await Promise.all([invoke<Vidno[]>("spisok"),invoke<Nastrojki[]>("sohranennye")]);
       setVkladki(rows);setCloudSaved(Array.isArray(saved)?saved:[]);cloud.refresh();
-      setAktivnaya(await invoke<string | null>("aktivnaya"));
+      const sequence = switchSequence.current;
+      const active = await invoke<string | null>("aktivnaya");
+      if (sequence === switchSequence.current) setAktivnaya(active);
       soobshchitMesto();
     });
     // Счётчик резки обновляется по событию из ядра (без фонового поллинга).
@@ -288,7 +296,7 @@ export default function App() {
   }, [soobshchitMesto]);
 
   async function dobavit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, privatnaya=false, cvet="", ikona="", timezone="") {
-    setZanyat(true);
+    setEditing(true);
     setOshibka("");
     const id = (privatnaya?"pvt-":"sv") + Date.now().toString(36);
     try {
@@ -317,7 +325,7 @@ export default function App() {
       setAktivnaya(id);
       setTimeout(soobshchitMesto, 100);
     } finally {
-      setZanyat(false);
+      setEditing(false);
       setDialog(false);
       // Движки прятали, пока диалог открыт, — возвращаем активный.
       await invoke("pokazat_dvizhki", { vidno: true });
@@ -352,7 +360,7 @@ export default function App() {
 
   async function pravit(nazvanie: string, proxy: string, adres: string, rezat: boolean, pustaya: boolean, proxy_uzel: string, _privatnaya=false, cvet="", ikona="", timezone="") {
     if (!pravka) return;
-    setZanyat(true);
+    setEditing(true);
     setOshibka("");
     let success = false;
     try {
@@ -368,7 +376,7 @@ export default function App() {
       success = true;
     } catch (e) { setOshibka(String(e)); }
     finally {
-      setZanyat(false);
+      setEditing(false);
       if (success) { setDialog(false); setPravka(null); }
       if (success) await invoke("pokazat_dvizhki", { vidno: true });
     }
@@ -376,21 +384,35 @@ export default function App() {
 
   async function pereklyuchit(id: string) {
     const vk = vkladki.find((v) => v.id === id);
-    // Если движок ещё не поднят, это займёт несколько секунд — говорим об этом.
-    if (vk && !vk.zapushchena) setZanyat(true);
+    // A cold launch can finish after a later selection already became visible.
+    const sequence = ++switchSequence.current;
+    const current = () => sequence === switchSequence.current;
+    setSwitching(!vk?.zapushchena);
     setOshibka("");
-    const o = await invoke<Otvet>("pereklyuchit", { id });
-    setZanyat(false);
-    if (!o.ok) {
-      setOshibka(o.soobshchenie);
-      return;
-    }
-    setAktivnaya(id);
-    // Warm switches already apply the native geometry. ResizeObserver handles
-    // layout changes and vkladki-izmenilis refreshes the list on lifecycle events.
-    if (!vk?.zapushchena) {
-      setVkladki(await invoke<Vidno[]>("spisok"));
-      soobshchitMesto();
+    try {
+      const o = await invoke<Otvet>("pereklyuchit", { id });
+      if (!current()) return;
+      if (!o.ok) throw new Error(o.soobshchenie);
+      setAktivnaya(id);
+      // A warm switch already applies native geometry. ResizeObserver handles
+      // layout changes and vkladki-izmenilis refreshes the list on lifecycle events.
+      if (!vk?.zapushchena) {
+        const rows = await invoke<Vidno[]>("spisok");
+        if (!current()) return;
+        setVkladki(rows);
+        soobshchitMesto();
+      }
+    } catch (error) {
+      if (!current()) return;
+      setOshibka(error instanceof Error ? error.message : String(error));
+      setSwitching(false);
+      // The engine can select an owner before a launch fails.
+      try {
+        const active = await invoke<string | null>("aktivnaya");
+        if (current()) setAktivnaya(active);
+      } catch { /* Keep the original error visible. */ }
+    } finally {
+      if (current()) setSwitching(false);
     }
   }
 
