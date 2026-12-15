@@ -32,6 +32,7 @@ const journal={vklyuchena:true,zarezano:17,udaleny_elementy:3,propushcheno:101,p
 function Host(){
  const [value,setValue]=useState({...poUmolchaniyu});
  const [open,setOpen]=useState(true);
+ React.useLayoutEffect(()=>{document.documentElement.dataset.tema=value.tema;},[value.tema]);
  window.__externalSettings=patch=>setValue(previous=>({...previous,...patch}));window.__externalState=value;
  const mode=new URLSearchParams(location.search).get('mode')||'settings';
  const save=async(n)=>{window.__saveCalls.push(structuredClone(n));window.__inFlight++;window.__maxInFlight=Math.max(window.__maxInFlight,window.__inFlight);
@@ -48,8 +49,8 @@ createRoot(document.getElementById('root')).render(<Host/>);
 INIT = r'''
 window.__saveCalls=[];window.__saved=null;window.__closed=0;window.__inFlight=0;window.__maxInFlight=0;window.__rejectSaves=false;
 window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
- if(cmd==='plugin:app|version')return '0.2.30';
- if(cmd==='popup_menu_data')return {items:[{text:'Новое окно',enabled:true},{text:'Недоступно',enabled:false}],theme:{colors:{'--fon2':[43,44,49],'--tekst':[234,235,239],'--tiho':[161,164,174],'--kraj':[65,67,75],'--fon3':[54,56,63]},font_family:'sans-serif',font_size:14}};
+ if(cmd==='plugin:app|version')return __APP_VERSION__;
+ if(cmd==='popup_menu_data')return {items:[{text:'Новое окно',enabled:true},{text:'Недоступно',enabled:false},null,{text:'Закрыть окно\tCtrl+Shift+W',enabled:true}],theme:{colors:{'--fon2':[43,44,49],'--tekst':[234,235,239],'--tiho':[161,164,174],'--kraj':[65,67,75],'--fon3':[54,56,63]},font_family:'sans-serif',font_size:14}};
  if(cmd==='popup_menu_ready'||cmd==='popup_menu_choose'||cmd==='popup_menu_dismiss')return null;
  throw new Error('Unexpected mocked command: '+cmd);
 }};
@@ -66,6 +67,40 @@ def assert_contained(page):
         loc = page.locator(selector)
         if loc.count():
             assert loc.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), selector+' horizontal overflow'
+
+
+def check_theme_layout(page, artifact_dir):
+    nav = page.get_by_role('navigation', name='Разделы настроек')
+    for width, rail, columns in [(1100, 180, 4), (1100, 320, 2), (900, 180, 2), (768, 180, 2), (720, 180, 2), (700, 320, 1)]:
+        page.set_viewport_size({'width':width,'height':650})
+        page.locator('.okno').evaluate("(e,w)=>e.style.setProperty('--reika-w',w+'px')",rail)
+        assert_contained(page)
+        assert page.locator('.theme-grid').evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==columns, (width,rail)
+        assert page.locator('.theme-option').evaluate_all("bs=>bs.every(b=>b.scrollWidth<=b.clientWidth+1)")
+        assert nav.locator('[aria-current=page]').count()==1
+        if width==1100 and rail==180:
+            assert nav.get_by_role('button',name='Вкладки и поиск').locator('span').evaluate(
+                'e=>e.offsetHeight<=parseFloat(getComputedStyle(e).lineHeight)+1')
+        selected = page.locator('.theme-option[aria-pressed=true]')
+        assert selected.locator('svg').count()==1
+        assert selected.evaluate("""b=>{
+            const tick=b.querySelector('svg').getBoundingClientRect();
+            const swatch=b.querySelector('.theme-swatch').getBoundingClientRect();
+            return tick.top>=swatch.bottom && tick.right<=b.getBoundingClientRect().right;
+        }""")
+    page.locator('.okno').evaluate("e=>e.style.setProperty('--reika-w','180px')")
+    page.set_viewport_size({'width':1100,'height':800})
+    for name, theme in [('Светлая','svetlaya'),('Графит','grafit')]:
+        page.get_by_role('button',name=name,exact=True).click()
+        page.wait_for_function("theme=>document.documentElement.dataset.tema===theme",arg=theme)
+        if artifact_dir:
+            page.locator('.settings-workspace').screenshot(animations='disabled',path=str(pathlib.Path(artifact_dir)/f'settings-{theme}.png'))
+    page.set_viewport_size({'width':900,'height':540})
+    nav.get_by_role('button',name='Горячие клавиши').click()
+    content = page.locator('.settings-content')
+    assert content.evaluate("e=>{e.scrollTop=e.scrollHeight;return e.scrollTop>0}")
+    nav.get_by_role('button',name='Внешний вид').click()
+    assert content.evaluate('e=>e.scrollTop')==0, 'Previous section scroll hid title'
 
 
 def run():
@@ -88,7 +123,8 @@ def run():
                 page.on('pageerror',lambda e: errors.append(str(e)))
                 url=f'http://127.0.0.1:{server.server_port}/'
                 page.on('request',lambda r: external.append(r.url) if not r.url.startswith(url) else None)
-                page.add_init_script(INIT)
+                version=json.loads((ROOT/'desktop/src-tauri/tauri.conf.json').read_text(encoding='utf-8'))['version']
+                page.add_init_script(INIT.replace('__APP_VERSION__', json.dumps(version)))
                 page.goto(url)
                 expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
                 assert page.get_by_role('button',name='Сохранить',exact=True).count()==0
@@ -121,8 +157,10 @@ def run():
                     pathlib.Path(artifact_dir).mkdir(parents=True,exist_ok=True)
                     page.set_viewport_size({'width':1100,'height':800})
                     page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Внешний вид',exact=True).click()
-                    page.screenshot(path=str(pathlib.Path(artifact_dir)/'settings.png'))
+                    page.screenshot(animations='disabled',path=str(pathlib.Path(artifact_dir)/'settings.png'))
                 page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Внешний вид',exact=True).click()
+                check_theme_layout(page, artifact_dir)
+                results.append('settings-adaptive-grid/selection/section-scroll')
                 page.evaluate('window.__saveDelay=200')
                 page.get_by_role('button',name='Nexus',exact=True).click()
                 page.get_by_role('button',name='Слива',exact=True).click()
@@ -200,6 +238,9 @@ def run():
                 page.get_by_role('button',name='События',exact=True).click()
                 search=page.get_by_role('textbox',name='Поиск в журнале защиты')
                 search.fill('doubleclick')
+                expect(search).to_be_focused()
+                expect(search).to_have_css('outline-style','none')
+                expect(page.locator('.protection-search')).to_have_css('outline-style','solid')
                 expect(page.locator('.protection-entry')).to_have_count(1)
                 page.locator('.protection-entry summary').click()
                 expect(page.get_by_text('doubleclick.net',exact=True)).to_be_visible()
@@ -219,7 +260,7 @@ def run():
                 search.fill('')
                 if artifact_dir:
                     page.set_viewport_size({'width':1100,'height':800})
-                    page.screenshot(path=str(pathlib.Path(artifact_dir)/'protection.png'))
+                    page.screenshot(animations='disabled',path=str(pathlib.Path(artifact_dir)/'protection.png'))
                 page.goto(url+'?mode=protection&empty')
                 expect(page.get_by_text('Заблокированных событий пока нет',exact=True)).to_be_visible()
                 for strong in page.locator('.protection-statistics strong').all():
@@ -230,7 +271,16 @@ def run():
                 expect(page.get_by_role('menuitem',name='Новое окно',exact=True)).to_be_visible()
                 expect(page.get_by_role('menuitem',name='Недоступно',exact=True)).to_be_disabled()
                 assert page.locator('.nexus-popup-menu').evaluate("e=>getComputedStyle(e).backgroundColor")=='rgb(43, 44, 49)'
-                results.append('owned-popup-theme/disabled-action')
+                menu=page.get_by_role('menu',name='Меню NexusBro')
+                expect(menu).to_be_focused()
+                page.keyboard.press('ArrowDown')
+                expect(menu.get_by_role('menuitem',name='Новое окно')).to_be_focused()
+                page.keyboard.press('ArrowDown')
+                last=menu.get_by_role('menuitem',name='Закрыть окно')
+                expect(last).to_be_focused()
+                expect(last).to_have_css('outline-style','solid')
+                expect(last.locator('kbd')).to_have_text('Ctrl+Shift+W')
+                results.append('owned-popup-theme/disabled-action/keyboard-focus')
                 assert not errors,errors
                 assert not external,external
                 browser.close()

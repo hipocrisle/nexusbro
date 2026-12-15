@@ -36,6 +36,8 @@
 .protection-journal-tabs button { padding: 7px 12px; color: var(--tiho); background: transparent; border: 0; border-radius: 7px; font-size: 12px; cursor: pointer; }
 .protection-journal-tabs button.selected { background: var(--fon3, var(--kraj)); color: var(--tekst); }
 .protection-search { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 160px; background: var(--fon2); border: 1px solid var(--kraj); border-radius: 9px; padding: 0 11px; color: var(--tiho); }
+.protection-search:focus-within { outline: 2px solid var(--akcent); outline-offset: 2px; }
+.protection-workspace .protection-search input:focus { outline: none; }
 .protection-search input { width: 100%; min-width: 0; height: 36px; border: 0; color: var(--tekst); background: transparent; outline-offset: 0; font-size: 12px; }
 .protection-journal-tools > .vybor { width: 210px; flex: none; }
 .protection-journal-tools .vybor > button { min-height: 38px; border-radius: 9px; padding: 8px 12px; font-size: 12px; }

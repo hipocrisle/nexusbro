@@ -4,16 +4,27 @@
 .settings-workspace .settings-header{flex:0 0 94px;height:94px;padding:20px 30px;align-items:center;background:var(--fon)}
 .settings-workspace .settings-header h2{font-size:23px;font-weight:550;letter-spacing:-.45px;line-height:1.35}
 .settings-workspace .settings-caption{display:block;font-size:12px;color:var(--tiho);margin-bottom:4px}
-.settings-workspace .settings-layout{min-width:0;overflow:hidden}
-.settings-workspace .settings-nav{flex:0 0 190px;padding:20px 10px 16px;overflow:auto;min-height:0;scrollbar-width:thin;background:var(--fon)}
-.settings-workspace .settings-nav button{width:100%;min-height:42px;flex-shrink:0;padding:10px 12px;gap:10px;font:inherit;font-size:13px;line-height:1.5;border-radius:10px}
+.settings-workspace .settings-layout{min-width:0;overflow:hidden;container:settings-layout / inline-size}
+.settings-workspace .settings-nav{
+  display:flex;flex-direction:column;gap:4px;flex:0 0 202px;min-height:0;
+  padding:20px 10px 16px;overflow:auto;scrollbar-width:thin;border-right:1px solid var(--kraj)
+}
+.settings-workspace .settings-nav button{
+  display:flex;align-items:center;gap:9px;flex-shrink:0;min-height:42px;padding:10px;
+  border:0;border-radius:10px;background:transparent;color:color-mix(in srgb,var(--tekst) 68%,var(--tiho));
+  text-align:left;font:inherit;font-size:13px;line-height:1.45;cursor:pointer
+}
 .settings-workspace .settings-nav button svg{flex:0 0 18px}
-.settings-workspace .settings-nav button.selected{background:var(--fon2);color:var(--tekst)}
+.settings-workspace .settings-nav button:hover{background:var(--fon3);color:var(--tekst)}
+.settings-workspace .settings-nav button.selected{
+  background:color-mix(in srgb,var(--akcent) 12%,var(--fon));
+  color:var(--tekst);font-weight:600
+}
 .settings-workspace .settings-nav button.selected svg{color:var(--akcent)}
-.settings-workspace .settings-nav button:hover{background:var(--fon2)}
 .settings-workspace .settings-version{padding:16px 12px 0;font-size:11px}
-.settings-workspace .settings-content{flex:1 1 0;min-width:0;padding:28px 32px 32px;gap:20px;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin;align-items:stretch}
+.settings-workspace .settings-content{container:settings-content / inline-size;flex:1 1 0;min-width:0;padding:28px 32px 32px;gap:20px;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin;align-items:stretch}
 .settings-workspace .settings-content>*{flex-shrink:0;min-width:0}
+.settings-workspace .settings-content>h3+.muted{margin-top:-12px}
 .settings-workspace .settings-content h3{font-size:19px;line-height:1.4;font-weight:550;letter-spacing:-.25px}
 .settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{display:grid;grid-template-columns:minmax(150px,1fr) minmax(170px,42%);align-items:center;gap:8px 24px;min-height:68px;padding-bottom:18px;border-bottom:1px solid var(--kraj);color:var(--tekst);line-height:1.5;font-size:13px}
 .settings-workspace .settings-content label>small{grid-column:2}
@@ -24,14 +35,22 @@
 .settings-workspace .galka input{width:17px;height:17px;flex:0 0 17px;margin:3px 0 0}
 .settings-workspace .galka span{gap:6px;font-size:13px}
 .settings-workspace .galka small{line-height:1.65}
-.settings-workspace .theme-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.settings-workspace .theme-option{min-width:0;min-height:96px;padding:10px;border-radius:11px;gap:8px;border-color:var(--kraj);background:var(--fon);font-size:12px}
-.settings-workspace .theme-swatch{height:44px;border-radius:7px}
+.settings-workspace .theme-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.settings-workspace .theme-option{
+  display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px;border-radius:11px;
+  border:1px solid var(--kraj);background:var(--fon);color:var(--tekst);font:inherit;font-size:12px;cursor:pointer
+}
+.settings-workspace .theme-option:hover{background:var(--fon3);border-color:var(--tiho)}
+.settings-workspace .theme-option.selected{background:var(--fon2);border-color:var(--akcent);box-shadow:0 0 0 1px var(--akcent)}
+.settings-workspace .theme-swatch{height:50px;width:100%;border-radius:7px}
+.settings-workspace .theme-label{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:18px;text-align:left}
+.settings-workspace .theme-label svg{flex:none;padding:2px;background:var(--akcent);color:var(--fon);border-radius:50%;stroke-width:2.5}
+@container settings-content (max-width:615px){.settings-workspace .theme-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container settings-content (max-width:295px){.settings-workspace .theme-grid{grid-template-columns:1fr}}
 .settings-workspace .about-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .settings-workspace .about-actions button{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:7px 13px;border:1px solid var(--kraj);border-radius:9px;background:var(--fon2);color:var(--tekst);font:inherit;font-size:12px;cursor:pointer}
 .settings-workspace .about-actions button:hover{border-color:var(--akcent);background:var(--fon3)}
 .settings-workspace .about-update-status{font-size:12px;color:var(--tiho)}
-.settings-workspace .theme-option.selected{background:var(--fon2);border-color:var(--akcent)}
 .settings-workspace .font-preview,.settings-workspace .info-card{padding:18px 20px;border-radius:12px;box-shadow:none}
 .settings-workspace .settings-tip{border:0;padding:14px 16px;border-radius:10px;line-height:1.65}
 .settings-workspace .connection-list{display:flex;flex-direction:column;gap:8px}
@@ -51,8 +70,22 @@
 .settings-workspace .settings-save-error button{background:var(--fon2);color:var(--tekst);border:1px solid var(--kraj);padding:6px 12px;flex-shrink:0;cursor:pointer}
 .settings-workspace .settings-field-error{color:#e99797}
 .settings-workspace button:focus-visible,.settings-workspace input:focus-visible{outline:2px solid var(--akcent);outline-offset:3px}
-@media(max-width:1100px){.settings-workspace .settings-nav{flex-basis:170px;padding-inline:8px}.settings-workspace .settings-nav button{padding-inline:10px;font-size:12px}.settings-workspace .settings-content{padding-inline:24px}.settings-workspace .theme-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{grid-template-columns:minmax(120px,1fr) minmax(130px,46%);gap:8px 16px}}
-@media(max-width:760px){.settings-workspace .settings-header{padding-inline:18px}.settings-workspace .settings-nav{flex-basis:54px;padding:14px 5px}.settings-workspace .settings-nav button{justify-content:center;padding:10px 0}.settings-workspace .settings-nav button>span,.settings-workspace .settings-version{display:none}.settings-workspace .settings-content{padding:22px 18px;gap:16px}.settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{grid-template-columns:1fr;gap:9px}.settings-workspace .settings-content label>small{grid-column:1}.settings-workspace .settings-autosave-footer{padding-inline:18px}}
+@container settings-layout (max-width:880px){
+  .settings-workspace .settings-nav{flex-basis:178px;padding-inline:8px}
+  .settings-workspace .settings-nav button{padding-inline:8px;font-size:12px}
+  .settings-workspace .settings-content{padding-inline:24px}
+}
+@container settings-layout (max-width:565px){
+  .settings-workspace .settings-nav{flex-basis:54px;padding:14px 5px}
+  .settings-workspace .settings-nav button{justify-content:center;padding:10px 0}
+  .settings-workspace .settings-nav button>span,.settings-workspace .settings-version{display:none}
+  .settings-workspace .settings-content{padding:22px 18px;gap:16px}
+}
+@container settings-content (max-width:480px){
+  .settings-workspace .settings-content>label:not(.galka),.settings-workspace .settings-pair>label{grid-template-columns:1fr;gap:9px}
+  .settings-workspace .settings-content label>small{grid-column:1}
+}
+@media(max-width:760px){.settings-workspace .settings-header,.settings-workspace .settings-autosave-footer{padding-inline:18px}}
 
 .new-page-presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:-6px}
 .new-page-presets button{min-height:30px;padding:5px 11px;border-radius:8px;border:1px solid var(--kraj);background:var(--fon2);color:var(--tiho);font-size:12px;cursor:pointer}

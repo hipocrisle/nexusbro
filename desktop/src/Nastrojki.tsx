@@ -120,15 +120,14 @@ export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updat
         {sectionNames.map(([key, icon, label]) => <button key={key} type="button" className={section === key ? "selected" : ""} aria-current={section === key ? "page" : undefined} title={label} onClick={() => { commitNewPage(); setSection(key); }}><Icon name={icon} /><span>{label}</span></button>)}
         <button type="button" title="Пароли, аккаунт и синхронизация" onClick={()=>window.dispatchEvent(new Event("nexusbro-security"))}><Icon name="shield"/><span>Пароли, аккаунт и синхронизация</span></button>
         <small className="settings-version">NexusBro {version || "…"}</small>
-      </nav><div className="settings-content">
+      </nav><div key={section} className="settings-content">
         {section === "vid" && <><h3>Ваше рабочее пространство</h3><p className="muted">Тема, шрифт и плотность интерфейса.</p>
           <div className="theme-grid">{temy.map((t) => <button type="button" key={t.id} className={"theme-option" + (n.tema === t.id ? " selected" : "")} aria-pressed={n.tema === t.id} onClick={() => field("tema", t.id)}>
             <span className={"theme-swatch theme-mockup" + (t.split ? " theme-mockup-split" : "")} aria-hidden="true" style={{ "--m-rail": t.rail, "--m-bg": t.bg, "--m-tab": t.tab, "--m-accent": t.accent, "--m-border": t.border } as CSSProperties}>
               <span className="tm-rail"><i className="tm-dot active" /><i className="tm-dot" /><i className="tm-cta" /></span>
               <span className="tm-main"><span className="tm-top"><i className="tm-tab active" /><i className="tm-tab" /></span><span className="tm-canvas"><i className="tm-bar" /><i className="tm-accent" /></span></span>
             </span>
-            <span>{t.name}</span>
-            {n.tema === t.id && <Icon name="check" size={14} />}
+            <span className="theme-label">{t.name}{n.tema === t.id && <Icon name="check" size={18} />}</span>
           </button>)}</div>
           <label>Шрифт интерфейса<Vybor aria-label="Шрифт интерфейса" value={n.shrift} onChange={(e) => field("shrift", e.target.value)}>{Object.keys(shrifty).map((id) => <option key={id} value={id}>{({ system: "Системный", segoe: "Segoe UI", arial: "Arial", verdana: "Verdana", georgia: "Georgia", consolas: "Consolas" } as Record<string, string>)[id]}</option>)}</Vybor><small>Если шрифт не установлен, используется системная замена.</small></label>
           <div className="settings-pair"><label>Размер текста<Vybor aria-label="Размер текста" value={n.razmer_shrifta} onChange={(e) => field("razmer_shrifta", Number(e.target.value))}>{[12,13,14,15,16,18,20].map((v) => <option key={v} value={v}>{v} px</option>)}</Vybor></label>

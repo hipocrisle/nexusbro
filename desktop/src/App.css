@@ -285,10 +285,6 @@ button.zashchita-knopka { display:flex; align-items:center; gap:6px; border:1px 
 .icon-button { display:flex; align-items:center; justify-content:center; width:32px; height:32px; border:0; border-radius:8px; background:transparent; color:var(--tiho); cursor:pointer; flex-shrink:0; }
 .icon-button:hover { background:var(--fon3); color:var(--tekst); }
 .settings-layout { display:flex; flex:1; min-height:0; }
-.settings-nav { flex:0 0 210px; padding:18px 12px; display:flex; flex-direction:column; gap:5px; border-right:1px solid var(--kraj); background:var(--fon2); }
-.settings-nav button { display:flex; align-items:center; gap:10px; border:0; border-radius:9px; padding:11px 12px; background:transparent; color:var(--tiho); text-align:left; cursor:pointer; font-size:13px; }
-.settings-nav button:hover,.settings-nav button.selected { background:var(--fon3); color:var(--tekst); }
-.settings-nav button.selected { color:var(--akcent); }
 .settings-version { margin-top:auto; padding:14px 12px 0; color:var(--tiho); font-size:11px; }
 .settings-content { padding:24px 28px; flex:1; min-width:0; overflow:auto; display:flex; flex-direction:column; gap:18px; }
 .settings-content h3 { font-size:18px; letter-spacing:-.3px; margin:0; }
@@ -296,11 +292,6 @@ button.zashchita-knopka { display:flex; align-items:center; gap:6px; border:1px 
 .muted { color:var(--tiho); font-size:13px; }
 .settings-footer { padding:16px 28px; border-top:1px solid var(--kraj); }
 .settings-pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
-.theme-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
-.theme-option { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:9px; padding:10px; background:var(--fon2); color:var(--tekst); border:1px solid var(--kraj); border-radius:10px; cursor:pointer; font-size:11px; }
-.theme-option.selected { border-color:var(--akcent); box-shadow:0 0 0 1px var(--akcent); }
-.theme-option svg { position:absolute; top:12px; right:8px; color:var(--tekst); background:var(--fon); border-radius:50%; }
-.theme-swatch { display:block; height:28px; width:100%; border-radius:5px; }
 .font-preview,.info-card { background:var(--fon2); border:1px solid var(--kraj); border-radius:12px; padding:16px; }
 .font-preview small { display:block; font-size:12px; margin-top:8px; color:var(--tiho); }
 .settings-tip { padding:12px 14px; border-left:2px solid var(--akcent); background:var(--fon2); color:var(--tiho); font-size:12px; border-radius:0 8px 8px 0; }
@@ -332,7 +323,7 @@ button.zashchita-knopka { display:flex; align-items:center; gap:6px; border:1px 
 :root[data-plotnost="kompaktno"] .polosa { min-height:38px; }
 :root[data-plotnost="kompaktno"] .navigaciya { min-height:38px; }
 :root[data-plotnost="kompaktno"] .vkladka { min-height:34px; padding:5px 8px; }
-@media(max-width:700px) { .settings-nav { flex-basis:150px; padding:12px 6px; } .settings-nav button { padding:9px 6px; font-size:11px; gap:6px; } .settings-content { padding:18px; } .theme-grid { grid-template-columns:repeat(2,1fr); } .zashchita-knopka span { display:none; } }
+@media(max-width:700px) { .zashchita-knopka span { display:none; } }
 .favicon { display:flex; align-items:center; justify-content:center; }
 .favicon img { width:16px; height:16px; object-fit:contain; }
 .spinner { width:13px; height:13px; border:2px solid var(--tiho); border-top-color:transparent; border-radius:50%; animation:spin .8s linear infinite; }
