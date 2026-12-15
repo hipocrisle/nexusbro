@@ -8,10 +8,12 @@ foreign Explorer windows are never closed, and no blanket except→success.
 """
 import sys
 import unittest
+import tempfile
+from types import SimpleNamespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0] / 'gui'))
-from downloads_windows_native import close_owned_editor, close_owned_explorer
+from downloads_windows_native import close_owned_editor, close_owned_explorer, exit_snapshot, finish_cleanup
 
 
 class FakeNoSuch(Exception):
@@ -37,6 +39,28 @@ class Proc:
         if self.running_error:
             raise self.running_error
         return self.running_after
+
+
+class ShutdownReportTest(unittest.TestCase):
+    def test_timeout_survives_cleanup_failure(self):
+        report = {'blocked_reason': 'shutdown_timeout'}
+        finish_cleanup(report, False)
+        self.assertEqual(report, {'blocked_reason': 'shutdown_timeout', 'completed': False, 'cleanup_completed': False})
+        clean_exit = {'completed': True}
+        finish_cleanup(clean_exit, False)
+        self.assertEqual(clean_exit['blocked_reason'], 'cleanup_failed')
+        self.assertFalse(clean_exit['completed'])
+
+    def test_exit_snapshot_does_not_read_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            device = SimpleNamespace(data=Path(tmp), app=SimpleNamespace(poll=lambda: None))
+            self.assertEqual(exit_snapshot(device), {'parent_running': True, 'receipt': 'missing'})
+            receipt = device.data/'app-shutdown-receipt.json'
+            receipt.touch()
+            self.assertEqual(exit_snapshot(device)['receipt'], 'empty')
+            receipt.write_bytes(b'not a clean shutdown')
+            device.app = None
+            self.assertEqual(exit_snapshot(device), {'parent_running': False, 'receipt': 'nonempty'})
 
 
 class EditorCleanupTest(unittest.TestCase):

@@ -195,6 +195,26 @@ def initial_report():
             'cleanup_completed': False}
 
 
+def exit_snapshot(device):
+    # No IPC to a closing browser. A file's presence alone never proves clean exit.
+    facts = {'parent_running': device.app is not None and device.app.poll() is None}
+    try:
+        size = (device.data / 'app-shutdown-receipt.json').lstat().st_size
+        facts['receipt'] = 'nonempty' if size else 'empty'
+    except FileNotFoundError:
+        facts['receipt'] = 'missing'
+    except OSError:
+        facts['receipt'] = 'unavailable'
+    return facts
+
+
+def finish_cleanup(report, cleanup):
+    report['cleanup_completed'] = cleanup
+    if not cleanup:
+        report['completed'] = False
+        report.setdefault('blocked_reason', 'cleanup_failed')
+
+
 def run(args):
     report = initial_report(); device = None; root = None; client = None
     fixture = Fixture(); close_attempted = False; editor = None; before_windows = None; download_dir = None
@@ -324,18 +344,26 @@ def run(args):
             except Exception:
                 report['folder_proof'] = 'unclosed'
         report['stage'] = 'normal-owned-exit'; close_attempted = True
-        close_for_privacy(client, device, report)
+        closing = time.monotonic()
+        try:
+            close_for_privacy(client, device, report)
+        except subprocess.TimeoutExpired:
+            report['blocked_reason'] = 'shutdown_timeout'
+            report['exit_snapshot'] = exit_snapshot(device)
+            raise
+        finally:
+            report['exit_seconds'] = round(time.monotonic()-closing, 3)
         report['completed'] = True
         report['full_acceptance'] = bool(report['open_completed'] and report['folder_completed'])
         report['stage'] = 'complete'
     except Blocked as error:
         report['blocked_reason'] = str(error)
     except Exception as error:
-        report['blocked_reason'] = 'downloads_windows_unavailable'
+        report.setdefault('blocked_reason', 'downloads_windows_unavailable')
         report['exception_type'] = type(error).__name__
         import traceback
         report['exception_sites'] = [{'file':Path(frame.filename).name[:100],'line':frame.lineno,'function':frame.name[:100]} for frame in traceback.extract_tb(error.__traceback__)[-4:]]
-        if client is not None:
+        if client is not None and not close_attempted:
             report['failure_page_pixel']={}
             try:page_pixel_sample(client,report['failure_page_pixel'])
             except Exception as observed:report['failure_page_pixel_error_type']=type(observed).__name__
@@ -374,8 +402,7 @@ def run(args):
                 report['cleanup_components']['root_error'] = {'type':type(error).__name__,'errno':error.errno,'winerror':getattr(error,'winerror',None)}
         os.environ.pop('NEXUSBRO_TEST_DOWNLOAD_DIR', None)
         cleanup = cleanup and editor_gone and folder_gone
-        report['cleanup_completed'] = cleanup
-        if not cleanup: report['completed'] = False; report['blocked_reason'] = 'cleanup_failed'
+        finish_cleanup(report, cleanup)
         if not report.get('owned_exit', {}).get('clean_shutdown_receipt_verified'): report['completed'] = False
         report['wall_seconds'] = round(time.monotonic() - started, 3)
         (out / 'result.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')

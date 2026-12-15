@@ -2,6 +2,10 @@ name: Native two-hour resource soak (explicit experiment)
 on:
   workflow_dispatch:
     inputs:
+      download_exit:
+        description: Run five Windows download and shutdown checks instead of the resource experiment
+        type: boolean
+        default: false
       build_run:
         description: Existing build artifact run (never rebuild)
         required: true
@@ -89,7 +93,56 @@ permissions:
   contents: read
   actions: read
 jobs:
+  download-exit:
+    if: inputs.download_exit
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require matching desktop code and a successful build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_run }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '.head_sha + ":" + .conclusion')" = "$SOURCE:success"
+          git diff --exit-code "$SOURCE" HEAD -- desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexusbro-windows
+          path: pkg
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+      - name: Repeat download, file open, folder open and normal exit
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem pkg -Recurse -Filter *.exe)
+          if ($files.Count -ne 1) { throw 'Expected one Windows installer' }
+          7z x -y $files[0].FullName '-oinstalled' | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install Pillow pyautogui pywinauto psutil websocket-client cryptography
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($i in 1..5) {
+            python tests/gui/downloads_windows_native.py --exe installed/nexusbro.exe --cef installed --out "exit-$i"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $result = Get-Content "exit-$i/result.json" -Raw | ConvertFrom-Json
+            if (!$result.owned_exit.clean_shutdown_receipt_verified) { throw 'No clean exit receipt' }
+            Write-Host "Verified exit $i in $($result.exit_seconds) seconds"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-download-exit
+          path: exit-*/result.json
+          retention-days: 7
+
   soak:
+    if: ${{ !inputs.download_exit }}
     name: Native resource experiment (${{ matrix.platform }})
     strategy:
       fail-fast: false
