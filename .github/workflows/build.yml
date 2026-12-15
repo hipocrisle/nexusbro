@@ -628,9 +628,53 @@ jobs:
             .dev-check/*/*.log
           retention-days: 7
 
+  upgrade:
+    name: Installed profile upgrade (${{ matrix.os }})
+    needs: package
+    if: >-
+      (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) &&
+      !inputs.linux_only && !inputs.frontend_only
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: nexusbro-windows
+            suffix: exe
+          - os: ubuntu-24.04
+            artifact: nexusbro-linux
+            suffix: deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: candidate
+      - name: Fetch signed baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.42 --dir previous --pattern '*.${{ matrix.suffix }}' --pattern '*.${{ matrix.suffix }}.sig'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y xvfb xdotool libnss3-tools libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+      - if: runner.os == 'Windows'
+        run: python -m pip install pyautogui pywinauto
+      - run: python -m pip install Pillow psutil websocket-client cryptography
+      - run: python tests/gui/upgrade_native.py
+
   release:
     name: Verify signatures, publish release & verify public CDN
-    needs: [frontend, unit-and-server, package, gui-linux, gui-windows]
+    needs: [frontend, unit-and-server, package, gui-linux, gui-windows, upgrade]
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.linux_only && !inputs.frontend_only
     runs-on: ubuntu-latest
     permissions:
