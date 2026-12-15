@@ -575,9 +575,16 @@ fn reserve_popup_ids(k:&Konteyner,s:&mut Sessiya,tx:&Sender<Sobytie>){
  let ids=if web_popup::pool_len(k.okno)<8{let mut ids=Vec::new();for _ in 0..32{if let Some(next)=s.sleduyushchaya.checked_add(1).filter(|n|*n<u64::MAX-1024){ids.push(s.sleduyushchaya);s.sleduyushchaya=next;}else{break;}}ids}else{Vec::new()};
  let(w,h)=k.razmer().unwrap_or((1200,700));web_popup::register_host(k.okno,Mesto{x:0,y:0,w,h},k.routes.clone(),tx.clone(),ids);
 }
-fn pokazat(s: &Sessiya, b: &HashMap<u64, Browser>) {
+fn pokazat(_container: &Konteyner, s: &Sessiya, b: &HashMap<u64, Browser>) {
+    let selected = (!s.vkladki.iter().any(|v| v.id == s.aktivnaya && v.memory_pending))
+        .then_some(s.aktivnaya);
     for (id, b) in b {
-        let _ = sistema::pokazat(handle(b), *id == s.aktivnaya && !s.vkladki.iter().any(|v|v.id==*id&&v.memory_pending));
+        let visible = selected == Some(*id);
+        // Keep X11 request ordering and checked errors on the owning connection.
+        #[cfg(target_os = "linux")]
+        let _ = sistema::pokazat_x11(&_container.svyaz, handle(b), visible);
+        #[cfg(not(target_os = "linux"))]
+        let _ = sistema::pokazat(handle(b), visible);
     }
 }
 
@@ -623,7 +630,7 @@ pub fn rabotat(
             if let Some(browser)=sozdat_brauzer(&k, v.id, &v.adres, &tx, v.privatnaya,&v.route)?{brauzery.insert(v.id,browser);}
         }
     }
-    pokazat(&s, &brauzery);
+    pokazat(&k, &s, &brauzery);
     let tx_stdin = tx.clone();
     std::thread::spawn(move || {
         for l in std::io::stdin().lock().lines() {
@@ -934,7 +941,7 @@ impl Rabota {
         for extra in self.extras.values_mut(){recovered=extra.restart_restore_pages()&&recovered;}
         if self.browser_locked {
             for browser in self.brauzery.values(){let _=sistema::pokazat(handle(browser),false);}
-        }else{pokazat(&self.s,&self.brauzery);}
+        }else{pokazat(&self.k,&self.s,&self.brauzery);}
         #[cfg(target_os="windows")]
         self.sync_native_visibility();
         if self.route_publish().is_err(){recovered=false;}
@@ -1120,7 +1127,7 @@ impl Rabota {
         let ready:Vec<_>=self.pending_downloads.keys().filter(|id|self.brauzery.contains_key(id)).copied().collect();
         for id in ready{if let Some(downloads)=self.pending_downloads.remove(&id){if let Some(host)=self.brauzery.get(&id).and_then(|b|b.host()){for url in downloads{host.start_download(Some(&CefString::from(url.as_str())));}}}}
         self.deferred_actions.retain(|id,_|self.s.vkladki.iter().any(|t|t.id==*id));self.pending_downloads.retain(|id,_|self.s.vkladki.iter().any(|t|t.id==*id));
-        if changed{pokazat(&self.s,&self.brauzery);self.route_publish()?;}Ok(())
+        if changed{pokazat(&self.k,&self.s,&self.brauzery);self.route_publish()?;}Ok(())
     }
     #[cfg(target_os = "windows")]
     fn sync_native_visibility(&mut self) {
@@ -2315,7 +2322,7 @@ impl Rabota {
                     v.otlozhena = false;v.zagruzka=v.adres!="about:blank";
                 }
             }
-            pokazat(&s, &brauzery);
+            pokazat(k, s, brauzery);
         }
         // Restore the selected native Widget before focusing it. It may have
         // been hidden while its public Browser HWND remained alive.
@@ -2381,7 +2388,11 @@ impl Rabota {
             let panel=if has_tools { devtools_pixels.unwrap_or(w * *devtools_procent / 100).max(280).min(w.saturating_sub(280)) } else {0};
             for (id,b) in brauzery.iter() {
                 let width=if *id==s.aktivnaya && has_tools {w.saturating_sub(panel+6)} else {w};
-                let _=sistema::peremestit(handle(b),Mesto{x:0,y:0,w:width,h});
+                let bounds = Mesto{x:0,y:0,w:width,h};
+                #[cfg(target_os = "linux")]
+                let _ = sistema::peremestit_x11(&k.svyaz, handle(b), bounds);
+                #[cfg(not(target_os = "linux"))]
+                let _ = sistema::peremestit(handle(b), bounds);
             }
             for (id,okno) in devtools.iter() {
                 let active=!*browser_locked&&*id==s.aktivnaya;

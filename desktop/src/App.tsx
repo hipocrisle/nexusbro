@@ -386,8 +386,12 @@ export default function App() {
       return;
     }
     setAktivnaya(id);
-    setVkladki(await invoke<Vidno[]>("spisok"));
-    soobshchitMesto();
+    // Warm switches already apply the native geometry. ResizeObserver handles
+    // layout changes and vkladki-izmenilis refreshes the list on lifecycle events.
+    if (!vk?.zapushchena) {
+      setVkladki(await invoke<Vidno[]>("spisok"));
+      soobshchitMesto();
+    }
   }
 
   async function zakrytVkladku(id: string, nazvanie: string, e?: React.MouseEvent) {

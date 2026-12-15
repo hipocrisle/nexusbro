@@ -135,6 +135,10 @@ pub mod sistema {
 
     pub fn peremestit(chuzhoe: u32, m: Mesto) -> Result<()> {
         let (conn, _) = svyaz()?;
+        peremestit_x11(&conn, chuzhoe, m)
+    }
+
+    pub(crate) fn peremestit_x11(conn: &RustConnection, chuzhoe: u32, m: Mesto) -> Result<()> {
         conn.configure_window(
             chuzhoe,
             &ConfigureWindowAux::new().x(m.x).y(m.y).width(m.w).height(m.h),
@@ -144,6 +148,10 @@ pub mod sistema {
 
     pub fn pokazat(chuzhoe: u32, vidno: bool) -> Result<()> {
         let (conn, _) = svyaz()?;
+        pokazat_x11(&conn, chuzhoe, vidno)
+    }
+
+    pub(crate) fn pokazat_x11(conn: &RustConnection, chuzhoe: u32, vidno: bool) -> Result<()> {
         if vidno {
             conn.map_window(chuzhoe)?.check()?;
             conn.configure_window(
