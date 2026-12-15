@@ -132,7 +132,7 @@ def lifecycle(value):
 
 
 class Fixture:
-    def __init__(self, audio_seconds=2, report_every=1, consume=True):
+    def __init__(self, audio_seconds=2, report_every=1, consume=True, latency=False):
         self.lock = threading.Lock()
         self.hits = collections.Counter()
         self.media = collections.deque(maxlen=1500)
@@ -176,6 +176,9 @@ let a=null,trusted=false,played=0,last=0,reports=0;function report(){if(!a)retur
 start.onclick=async e=>{if(!e.isTrusted||a)return;trusted=true;a=new Audio('/audio.wav');a.loop=true;a.volume=.1;await a.play();setInterval(report,1000);report();};</script>'''.replace(b'REPORT_EVERY', str(report_every).encode('ascii')).replace(b'READ_BODY', b'.then(response=>response.text())' if consume else b'')
                     else:
                         body = b'<!doctype html><meta charset="utf-8"><style>body{height:5000px;background:#185541;color:white}</style><h1>Quiet resource fixture</h1>'
+                    if latency:
+                        from native_latency import color
+                        body = ('<!doctype html><style>body{background:rgb%s}</style>' % (color(s,t),)).encode()
                     content_type = 'text/html'
                 else:
                     self.send_error(404); return
@@ -497,7 +500,7 @@ def run(args):
         audio_seconds = 30 if args.media_case == 'long-loop' else 2
         report_every = 5 if args.media_case == 'sparse-http' else 1
         report.update(audio_seconds=audio_seconds, report_every=report_every, media_case=args.media_case)
-        fixture = Fixture(audio_seconds, report_every, args.media_case != 'unread')
+        fixture = Fixture(audio_seconds, report_every, args.media_case != 'unread', args.latency)
         base = 'http://127.0.0.1:' + str(fixture.server.server_port)
         owned_root = out / 'private-device'
         if sys.platform == 'win32':
@@ -526,7 +529,8 @@ def run(args):
                 os.environ.pop('NEXUSBRO_TEST_SUPER_IDLE_SECONDS', None)
         # WindowsDevice returns the inspector; both implementations also retain it.
         require(client is not None, 'Owned app inspector unavailable')
-        time.sleep(2)
+        if not args.latency:
+            time.sleep(2)
         policy = call(client, 'nastrojki_poluchit')
         require(policy.get('memory_saver', True) is True and policy.get('memory_saver_minutes', 30) == 30, 'Normal automatic30min policy differs')
         report['normal_idle_policy_minutes'] = 30
@@ -561,6 +565,15 @@ def run(args):
         require(not fixture.hits, 'Cold saved fixtures caused unsolicited navigation')
         if not args.baseline:
             lifecycle(call(client, 'super_lifecycle_snapshot'))
+        if args.latency:
+            from native_latency import measure
+            stage = 'native-latency'
+            js_wait(client, '!!document.querySelector(".vkladka[data-super-id=soak-1]")', 'Initial controls missing', 20)
+            foreground(device)
+            measure(client, report, psutil.Process(device.app.pid).create_time(), warmup_load_guard)
+            require(set(fixture.hits)=={(i,t) for i in (1,2,3) for t in (1,2)}, 'Unexpected fixture loads')
+            report['completed'] = True
+            return 0
         for index in range(8):
             report['warmup_super_index'] = index
             stage = 'warmup-super-foreground-and-selection'
@@ -802,6 +815,8 @@ def run(args):
         if sampler and 'minute_aggregates' not in report:
             report['minute_aggregates'] = aggregates(sampler.samples)
         (out / 'results.json').write_text(json.dumps(report, indent=2) + '\n')
+        if args.latency and report.get('cleanup_failure_classes'):
+            raise RuntimeError('Latency fixture cleanup failed')
     print(json.dumps({k: report[k] for k in ('completed', 'acceptance_passed', 'baseline', 'diagnostic_pilot', 'hibernation_acceptance')}))
     return code
 
@@ -818,7 +833,10 @@ def main():
     parser.add_argument('--parent-slope-mb-hour', type=int, default=32)
     parser.add_argument('--repeat-sleep', action='store_true')
     parser.add_argument('--media-case', choices=['normal','long-loop','sparse-http','unread'], default='normal')
+    parser.add_argument('--latency',action='store_true')
     args = parser.parse_args()
+    if args.latency and (not args.diagnostic_pilot or args.baseline or args.repeat_sleep or args.media_case!='normal'):
+        parser.error('Latency is a standalone diagnostic')
     if args.media_case != 'normal' and (not args.diagnostic_pilot or args.baseline or args.repeat_sleep):
         parser.error('Media controls are isolated diagnostic pilots only')
     if args.repeat_sleep and (not args.diagnostic_pilot or args.baseline or args.seconds < 810):
