@@ -71,13 +71,22 @@ def assert_contained(page):
 
 def check_theme_layout(page, artifact_dir):
     nav = page.get_by_role('navigation', name='Разделы настроек')
-    for width, rail, columns in [(1100, 180, 4), (1100, 320, 2), (900, 180, 2), (768, 180, 2), (720, 180, 2), (700, 320, 1)]:
+    for width, rail, columns in [(1100, 180, 4), (1100, 320, 2), (900, 180, 2), (900, 400, 2), (768, 180, 2), (720, 180, 2), (700, 320, 1)]:
         page.set_viewport_size({'width':width,'height':650})
         page.locator('.okno').evaluate("(e,w)=>e.style.setProperty('--reika-w',w+'px')",rail)
         assert_contained(page)
         assert page.locator('.theme-grid').evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==columns, (width,rail)
         assert page.locator('.theme-option').evaluate_all("bs=>bs.every(b=>b.scrollWidth<=b.clientWidth+1)")
         assert nav.locator('[aria-current=page]').count()==1
+        if width==900 and rail==400:
+            icons = []
+            for name in ('Приватность', 'Пароли, аккаунт и синхронизация'):
+                button = nav.get_by_role('button', name=name, exact=True)
+                expect(button).to_be_visible()
+                expect(button.locator('span')).to_be_hidden()
+                expect(button.locator('svg')).to_be_visible()
+                icons.append(button.locator('svg path').get_attribute('d'))
+            assert all(icons) and icons[0]!=icons[1], 'Compact privacy and password icons must differ'
         if width==1100 and rail==180:
             assert nav.get_by_role('button',name='Вкладки и поиск').locator('span').evaluate(
                 'e=>e.offsetHeight<=parseFloat(getComputedStyle(e).lineHeight)+1')
@@ -160,7 +169,7 @@ def run():
                     page.screenshot(animations='disabled',path=str(pathlib.Path(artifact_dir)/'settings.png'))
                 page.get_by_role('navigation',name='Разделы настроек').get_by_role('button',name='Внешний вид',exact=True).click()
                 check_theme_layout(page, artifact_dir)
-                results.append('settings-adaptive-grid/selection/section-scroll')
+                results.append('settings-adaptive-grid/selection/section-scroll/compact-nav')
                 page.evaluate('window.__saveDelay=200')
                 page.get_by_role('button',name='Nexus',exact=True).click()
                 page.get_by_role('button',name='Слива',exact=True).click()

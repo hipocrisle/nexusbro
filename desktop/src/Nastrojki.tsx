@@ -118,7 +118,7 @@ export default function Nastrojki({ value, onSave, onClose, onCheckUpdate, updat
       <header className="settings-header"><div><span className="settings-caption">NexusBro</span><h2>Настройки</h2></div><button type="button" className="icon-button" aria-label="Закрыть настройки" onClick={() => { void closeSettings(); }}><Icon name="close" /></button></header>
       <div className="settings-layout"><nav className="settings-nav" aria-label="Разделы настроек">
         {sectionNames.map(([key, icon, label]) => <button key={key} type="button" className={section === key ? "selected" : ""} aria-current={section === key ? "page" : undefined} title={label} onClick={() => { commitNewPage(); setSection(key); }}><Icon name={icon} /><span>{label}</span></button>)}
-        <button type="button" title="Пароли, аккаунт и синхронизация" onClick={()=>window.dispatchEvent(new Event("nexusbro-security"))}><Icon name="shield"/><span>Пароли, аккаунт и синхронизация</span></button>
+        <button type="button" title="Пароли, аккаунт и синхронизация" onClick={()=>window.dispatchEvent(new Event("nexusbro-security"))}><Icon name="lock"/><span>Пароли, аккаунт и синхронизация</span></button>
         <small className="settings-version">NexusBro {version || "…"}</small>
       </nav><div key={section} className="settings-content">
         {section === "vid" && <><h3>Ваше рабочее пространство</h3><p className="muted">Тема, шрифт и плотность интерфейса.</p>
