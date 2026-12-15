@@ -745,6 +745,26 @@ try:
         if cfg['shrift']=='arial':break
         time.sleep(.1)
     assert cfg['shrift']=='arial',cfg
+    if not a.baseline:
+        # Exercise the actual WebView2 buttons and persistence, restoring the
+        # original palette before continuing the other pixel-based checks.
+        theme_names = {'nexus':'Nexus','temnaya':'Полночь','svetlaya':'Светлая',
+                       'grafit':'Графит','okean':'Океан','sliva':'Слива',
+                       'pesok':'Песок','sistemnaya':'Как в системе'}
+        original_theme = cfg['tema']
+        alternate = 'grafit' if original_theme == 'svetlaya' else 'svetlaya'
+        for theme_id in (alternate, original_theme):
+            tile = ui(theme_names[theme_id], ['Button'])
+            tile_rect = tile.rectangle()
+            assert tile_rect.width() > 0 and tile_rect.height() > 0, 'Empty theme button'
+            tile.click_input()
+            deadline = time.monotonic()+10
+            while time.monotonic()<deadline:
+                saved = json.loads((data/'nastrojki.json').read_text(encoding='utf-8'))
+                if saved['tema']==theme_id: break
+                time.sleep(.1)
+            assert saved['tema']==theme_id and saved['shrift']=='arial', 'Theme and font not saved together'
+        results.append({'native_theme_changed_and_restored_with_font':True})
     ui('Закрыть настройки',['Button']).click_input()
     deadline=time.monotonic()+10
     while time.monotonic()<deadline and any(x.element_info.name=='Закрыть настройки' for x in uia_descendants(win)):time.sleep(.1)

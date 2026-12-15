@@ -115,6 +115,17 @@ def verify_updater(client, device, visible_cef, checks):
         subprocess.run(['xdotool','windowfocus','--sync',xid],env=env,check=True,timeout=5)
         client.click('button[title="Настройки NexusBro"]')
         client.wait('!!document.querySelector("button[title=\\"Обновления и версия\\"]")', timeout=10)
+        layout = client.js("""(() => {
+            const grid=document.querySelector('.settings-workspace .theme-grid');
+            const selected=grid.querySelectorAll('.theme-option[aria-pressed=true]');
+            const tile=selected[0], tick=tile.querySelector('.theme-label svg').getBoundingClientRect();
+            const swatch=tile.querySelector('.theme-swatch').getBoundingClientRect();
+            return {selected:selected.length, columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+                    fits:grid.scrollWidth<=grid.clientWidth+1 && Array.from(grid.children).every(b=>b.scrollWidth<=b.clientWidth+1),
+                    checkBelow:tick.width>0 && tick.top>=swatch.bottom && tick.right<=tile.getBoundingClientRect().right+1};
+        })()""")
+        assert layout['selected']==1 and layout['columns'] in (1,2,4) and layout['fits'] and layout['checkBelow'], layout
+        checks.append({'native_settings_theme_layout':layout})
         client.click('button[title="Обновления и версия"]')
         client.wait('!!document.querySelector(".settings-workspace button[title=\\"Проверить обновления\\"]")', timeout=10)
         client.click('.settings-workspace button[title="Проверить обновления"]')
