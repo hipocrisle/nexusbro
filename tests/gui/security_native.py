@@ -1378,6 +1378,8 @@ def run(args):
         except subprocess.TimeoutExpired:
             server_process.kill()
             server_process.wait(timeout=3)
+        offline_url = 'https://offline-bookmark.fixture.invalid/'
+        call(ca, 'zakladki_sohranit', adres=offline_url, nazvanie='Offline fixture', papka='')
         cloud_click_sync(ca, device=a, expected='error')
         require(call(ca, 'security_account', action='status')['logged_in'], 'Network outage unexpectedly revoked the account session')
         cloud_refresh(ca)
@@ -1407,6 +1409,25 @@ def run(args):
         cloud_state(ca, selected='selected', receipt=True)
         cloud_layouts(ca, a, 'cloud-real-network-recovered')
         checkpoint('native_same_db_and_secrets_authenticated_server_recovery_restores_green')
+        phase = 'routes-and-bookmarks-after-outage'
+        route_selection = {**off, 'bookmarks': True, 'routes': True, 'supers': ['retained-super']}
+        for client in (ca, cb):
+            call(client, 'security_sync', action='configure', data={'selection': route_selection})
+        report_ok(call(ca, 'security_sync', action='run', timeout=90))
+        route_id = 'nexusbro.v1/route/retained-super'
+        def retained_proxy():
+            return next(x['proxy'] for x in call(cb, 'sohranennye') if x['id']=='retained-super')
+        exchange = call(cb, 'security_sync', action='run', timeout=90)
+        require(not exchange.get('errors') and exchange['conflicts']==[route_id],
+                'Expected a single route conflict after enabling routes')
+        require(retained_proxy()==saved_b['proxy'], 'Conflict overwrote local route')
+        call(cb, 'security_sync', action='resolve', data={'id':route_id,'choice':'remote'}, timeout=60)
+        for _ in range(2):
+            report_ok(call(cb, 'security_sync', action='run', timeout=90))
+            require(retained_proxy()==saved_a['proxy'], 'Resolved route not preserved')
+            books = call(cb, 'biblioteka_spisok', razdel='zakladki')
+            require(sum(x['adres']==offline_url for x in books)==1, 'Offline bookmark missing or duplicated')
+        checkpoint('native_offline_bookmark_once_and_explicit_route_resolution')
         phase = 'ciphertext-and-log-review'
         for device in devices:
             check_encrypted(device)
