@@ -1445,11 +1445,37 @@ try:
         assert refocused['focus_root_is_main'],'Shell keyboard focus root is not the main window'
     else:
         results.append({'shell_focus_root_before':facts})
-    # A real user cannot press three keys in zero milliseconds: 50 ms between
-    # the physical key events of the SAME single chord mirrors human input
-    # timing (WebView2 evaluates accelerator modifiers per event). Same lock
-    # gate, no retry, no programmatic lock; native journal gates unchanged.
-    gui.hotkey('ctrl','shift','l',interval=.05)
+    def native_facts():
+        info=GuiThreadInfo();info.cbSize=ctypes.sizeof(info)
+        assert u.GetGUIThreadInfo(0,ctypes.byref(info))
+        facts=focus_root_facts(info)
+        return {'foreground_is_main':int(u.GetForegroundWindow() or 0)==int(main_hwnd),
+            'active_is_main':int(info.hwndActive or 0)==int(main_hwnd),
+            'focus_root_is_main':facts['focus_root_is_main'],
+            'focus_is_child_of_main':facts['focus_is_child_of_main'],
+            'ctrl_released':(u.GetAsyncKeyState(0x11)&0x8000)==0,
+            'shift_released':(u.GetAsyncKeyState(0x10)&0x8000)==0,
+            'alt_released':(u.GetAsyncKeyState(0x12)&0x8000)==0,
+            'win_released':all((u.GetAsyncKeyState(key)&0x8000)==0 for key in (0x5b,0x5c))}
+    def wait_for_input(stage):
+        samples=[];stable=0;deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            facts=native_facts();samples.append(facts)
+            stable=stable+1 if recovery_shortcut_ready(facts) else 0
+            if stable>=2:break
+            time.sleep(.1)
+        results.append({'recovery_native_input_gate':{'stage':stage,
+            'stable_samples':stable,'samples':samples[-10:]}})
+        assert stable>=2,'Recovery shortcut native foreground/input queue did not become ready'
+
+    wait_for_input('shell-after-unlock')
+    with recovery_l_chord_receipt(native_facts) as observed:
+        gui.hotkey('ctrl','shift','l',interval=.05)
+    results.append({'shell_lock_input':observed})
+    assert len(observed['l_down']) == 1 and not observed.get('observer_error'), 'Expected one L key-down'
+    assert all(observed['l_down'][0][key] for key in (
+        'foreground_is_main','active_is_main','focus_root_is_main','focus_is_child_of_main',
+        'ctrl_down','shift_down','alt_released','win_released')), 'Invalid shell chord target or modifiers'
     ui('Мастер-пароль для разблокировки браузера',['Edit'])
     ImageGrab.grab().save(run/'browser-shell-locked.png')
     ui('Мастер-пароль для разблокировки браузера',['Edit']).click_input();gui.write(browser_master,interval=.01)
@@ -1594,27 +1620,7 @@ try:
             # native foreground/input queue is ready after restart/modal close.
             address=ui('Адрес страницы',['Edit','ComboBox'])
             box=address.rectangle();gui.click((box.left+box.right)//2,(box.top+box.bottom)//2)
-            def native_facts():
-                info=GuiThreadInfo();info.cbSize=ctypes.sizeof(info)
-                assert u.GetGUIThreadInfo(0,ctypes.byref(info))
-                facts=focus_root_facts(info)
-                return {'foreground_is_main':int(u.GetForegroundWindow() or 0)==int(main_hwnd),
-                    'active_is_main':int(info.hwndActive or 0)==int(main_hwnd),
-                    'focus_root_is_main':facts['focus_root_is_main'],
-                    'focus_is_child_of_main':facts['focus_is_child_of_main'],
-                    'ctrl_released':(u.GetAsyncKeyState(0x11)&0x8000)==0,
-                    'shift_released':(u.GetAsyncKeyState(0x10)&0x8000)==0,
-                    'alt_released':(u.GetAsyncKeyState(0x12)&0x8000)==0,
-                    'win_released':all((u.GetAsyncKeyState(key)&0x8000)==0 for key in (0x5b,0x5c))}
-            samples=[];stable=0;deadline=time.monotonic()+5
-            while time.monotonic()<deadline:
-                facts=native_facts();samples.append(facts)
-                stable=stable+1 if recovery_shortcut_ready(facts) else 0
-                if stable>=2:break
-                time.sleep(.1)
-            results.append({'recovery_native_input_gate':{'stage':recovery_stage,
-                'physical_clicks':1,'stable_samples':stable,'samples':samples[-10:]}})
-            assert stable>=2,'Recovery shortcut native foreground/input queue did not become ready'
+            wait_for_input(recovery_stage)
             before=recovery_focus_receipt()
             observed=None
             try:
