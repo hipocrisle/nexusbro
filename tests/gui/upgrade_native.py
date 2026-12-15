@@ -36,7 +36,8 @@ def package(folder, version):
 
 def run(root):
     current = json.loads(Path('desktop/package.json').read_text())['version']
-    old = package('previous', '0.2.42')
+    previous = os.environ['NEXUSBRO_UPGRADE_FROM']
+    old = package('previous', previous)
     new = package('candidate', current)
     if WINDOWS:
         destination = root / 'installed'
@@ -51,7 +52,7 @@ def run(root):
     marker.parent.mkdir(parents=True)
     marker.write_bytes(b'preserve')
     try:
-        for path, version in [(old, '0.2.42'), (new, current)]:
+        for path, version in [(old, previous), (new, current)]:
             if WINDOWS:
                 subprocess.run([str(path), '/S', '/D='+str(destination)], check=True, timeout=180)
             else:
