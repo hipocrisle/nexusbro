@@ -42,4 +42,27 @@ download = source.split('download_started = time.monotonic()', 1)[1].split('tab(
 assert download.index('connect_popup(') < download.index('document.hasFocus()') < download.index('close_panel(') < download.index('GetForegroundWindow()')
 assert 'memory-fixture.bin' in download and 'progress' in download
 assert 'gui.click' not in download and 'invoke(' not in download
-print(json.dumps({'native_page_target_contract':'PASS','prerequisites':len(keys),'physical_clicks_per_action':1,'windows_acceptance':'not_run'}))
+# Elapsed audio time must match the renderer sampling interval even if one
+# loopback POST is delayed. Keep a separate physical-click envelope.
+check_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == 'check_html_playback_clock')
+exec(compile(ast.Module(body=[check_node], type_ignores=[]), '<audio-clock>', 'exec'), namespace)
+check = namespace['check_html_playback_clock']
+interval = dict(started_seconds=54, finished_seconds=69)
+start = dict(click_seconds=17, received_seconds=20.531, sample_seconds=.5,
+             current_time=0, time_origin=123)
+end = dict(click_seconds=72.9, received_seconds=73, sample_seconds=56.45,
+           current_time=55.969209, time_origin=123, duration=120)
+proof = {}
+check(start, end, interval, proof)
+assert abs(proof['drift']) < .02 and end['current_time'] - proof['receipt_elapsed'] > 3
+check({**start, 'received_seconds': 17.1}, {**end, 'received_seconds': 77}, interval, {})
+for bad in (dict(current_time=52.949), dict(current_time=58.951), dict(current_time=0),
+            dict(sample_seconds=54, current_time=53.5, click_seconds=75, received_seconds=76),
+            dict(click_seconds=68.9), dict(time_origin=124), dict(duration=58)):
+    try:
+        check(start, {**end, **bad}, interval, {})
+    except AssertionError:
+        continue
+    raise AssertionError(f'Invalid playback proof accepted: {bad}')
+print(json.dumps({'native_page_target_contract':'PASS','html_clock_contract':'PASS','prerequisites':len(keys),'physical_clicks_per_action':1,'windows_acceptance':'not_run'}))

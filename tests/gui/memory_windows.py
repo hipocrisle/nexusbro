@@ -47,6 +47,29 @@ def physical_page_target_ready(facts):
         'alt_released', 'win_released'))
 
 
+def check_html_playback_clock(before, after, interval, proof):
+    """Compare clocks sampled in the same JS task, independently bounded by real input."""
+    elapsed = after["sample_seconds"] - before["sample_seconds"]
+    actual = after["current_time"] - before["current_time"]
+    earliest = after["click_seconds"] - before["received_seconds"]
+    latest = after["received_seconds"] - before["click_seconds"]
+    proof.update(sample_elapsed=elapsed, playback_elapsed=actual, drift=actual - elapsed,
+                 receipt_elapsed=after["received_seconds"] - before["received_seconds"],
+                 earliest_elapsed=earliest, latest_elapsed=latest)
+    if (before["time_origin"] != after["time_origin"]
+            or before["received_seconds"] > interval["started_seconds"]
+            or after["click_seconds"] < interval["finished_seconds"]):
+        raise AssertionError("HTML samples must span native minimize in the same document")
+    # Windows monotonic timestamps can be tick-quantized. Allow 50 ms only
+    # when comparing clocks across processes, never on the media drift limit.
+    if not earliest - .05 <= elapsed <= latest + .05:
+        raise AssertionError("HTML sample clock outside physical click and receipt bounds")
+    if not 1 <= elapsed < after["duration"] - 3 or not 0 <= actual:
+        raise AssertionError("HTML clock fixture exceeded its non-wrapping observation window")
+    if abs(actual - elapsed) > 3:
+        raise AssertionError("Actual HTML playback clock did not continue across automatic idle period")
+
+
 def run(a):
     if sys.platform != "win32":
         raise RuntimeError("Requires an actual disposable Windows desktop")
@@ -170,7 +193,8 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
                          f"<script>const mediaKind={json.dumps(kind)};let context=null,oscillator=null,peer=null;"
                          "const element=document.getElementById('actual-audio');"
                          "function state(reason,trusted,error){const value={page:document.title,reason,trusted,kind:mediaKind};"
-                         "if(element)Object.assign(value,{current_time:element.currentTime,duration:element.duration,"
+                         "if(element)Object.assign(value,{sample_seconds:performance.now()/1000,time_origin:performance.timeOrigin,"
+                         "current_time:element.currentTime,duration:element.duration,"
                          "paused:element.paused,ready_state:element.readyState});"
                          "if(context)Object.assign(value,{current_time:context.currentTime,context_state:context.state});"
                          "if(peer)Object.assign(value,{connection_state:peer.connectionState,signaling_state:peer.signalingState});"
@@ -466,8 +490,10 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
             if stable<2:raise AssertionError('Actual CEF page did not become the stable physical input target')
             # No retry and no JS/IPC action: existing fixture trusted-gesture
             # receipts below remain the authoritative success condition.
+            receipt['click_seconds']=time.monotonic()-started
             gui.click(point.x,point.y)
             receipt['physical_clicks']=1
+            return receipt['click_seconds']
 
         def native_logs():
             return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in folder.glob("*.log"))
@@ -572,13 +598,13 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
 
         def actual_media_action(page, y, reason):
             previous = sum(r.get("page") == page and r.get("reason") == reason for r in receipts)
-            physical_page_click(y)
+            clicked = physical_page_click(y)
             wait(lambda: sum(r.get("page") == page and r.get("reason") == reason for r in receipts) > previous,
                  f"Actual trusted media {reason} receipt missing for {page}")
             value = [r for r in receipts if r.get("page") == page and r.get("reason") == reason][-1]
             if value.get("trusted") is not True or value.get("error"):
                 raise AssertionError(f"Real media action did not execute: {value}")
-            return value
+            return {**value, "click_seconds": clicked}
 
         # Genuine media remains protected with automatic saving ON throughout;
         # nobody enables per-tab exceptions or sends an unload command.
@@ -796,13 +822,10 @@ page:'MemoryDraft',reason:'draft-snapshot',trusted:true,value:document.getElemen
                 report["html_audio_followup_clock"] = {"first": first_after, "second": after_state}
                 if after_state.get("paused") is not False:
                     raise AssertionError("Real HTML audio stopped during automatic idle period")
-                duration = after_state["duration"]
-                actual = after_state["current_time"] - before_state["current_time"]
-                wall = after_state["received_seconds"] - before_state["received_seconds"]
-                if not 1 <= wall < duration - 3 or actual < 0:
-                    raise AssertionError("HTML clock fixture exceeded its non-wrapping observation window")
-                if abs(actual - wall) > 3:
-                    raise AssertionError("Actual HTML playback clock did not continue across automatic idle period")
+                report["html_clock_comparisons"] = {}
+                for label, sample in [("first", first_after), ("second", after_state)]:
+                    proof = report["html_clock_comparisons"][label] = {}
+                    check_html_playback_clock(before_state, sample, report["actual_minimize_interval"], proof)
             elif page == "MemoryAudioPaused":
                 if after_state.get("paused") is not True or abs(after_state["current_time"] - before_state["current_time"]) > .15:
                     raise AssertionError("Paused HTML audio was changed or resumed by automatic saver")
