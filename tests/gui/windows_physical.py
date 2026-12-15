@@ -1150,14 +1150,28 @@ try:
             if matches:matches[0].click_input();return
             time.sleep(.1)
         raise AssertionError('Address menu item missing: '+prefix)
+    sequence = u.GetClipboardSequenceNumber()
     address_action('Копировать')
     u.GetClipboardData.argtypes=[wintypes.UINT];u.GetClipboardData.restype=wintypes.HANDLE
     k32=ctypes.windll.kernel32;k32.GlobalLock.argtypes=[wintypes.HANDLE];k32.GlobalLock.restype=ctypes.c_void_p;k32.GlobalUnlock.argtypes=[wintypes.HANDLE]
-    assert u.OpenClipboard(None)
-    try:
-        handle=u.GetClipboardData(13);ptr=k32.GlobalLock(handle);assert ptr;copied=ctypes.wstring_at(ptr);k32.GlobalUnlock(handle)
-    finally:u.CloseClipboard()
-    assert copied==expected_address,(copied,expected_address)
+    # Wait for the single click to publish fresh text without blocking the writer.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if u.GetClipboardSequenceNumber() != sequence and u.OpenClipboard(None):
+            try:
+                handle = u.GetClipboardData(13)  # CF_UNICODETEXT
+                ptr = k32.GlobalLock(handle) if handle else None
+                if ptr:
+                    try:
+                        if ctypes.wstring_at(ptr) == expected_address:
+                            break
+                    finally:
+                        k32.GlobalUnlock(handle)
+            finally:
+                u.CloseClipboard()
+        time.sleep(.05)
+    else:
+        raise AssertionError('Copy did not publish the expected address within 5s')
     address.click_input();gui.hotkey('ctrl','a');gui.press('delete');address.click_input(button='right');address_action('Вставить')
     deadline=time.monotonic()+5
     while time.monotonic()<deadline and address.iface_value.CurrentValue!=expected_address:time.sleep(.1)

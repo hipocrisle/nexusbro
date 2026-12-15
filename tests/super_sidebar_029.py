@@ -22,6 +22,8 @@ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebvie
   return Array.from({length:n},(_,i)=>({id:'super-'+i,nazvanie:names[i]||('Площадка '+String(i+1)+' с очень длинным именем вкладки'),adres:'about:blank',proxy:i===0?'':(window.__PROXY||''),zapushchena:i===0,sohranena:false,privatnaya:i===2,cvet:''}));}
  if(cmd==='sohranennye')return [];
  if(cmd==='obychnye_spisok')return {aktivnaya:1,vkladki:[{id:1,adres:'about:blank',zagolovok:'One',zakreplena:false,otlozhena:true}]};
+ if(cmd==='nuzhno_sohranenie')return false;
+ if(cmd==='zakryt')throw Error('Не удалось записать список открытых супервкладок');
  if(cmd==='pereklyuchit'){
   if(args.id==='super-2')throw Error('IPC unavailable');
   window.__active=args.id;
@@ -146,10 +148,15 @@ try:
   race.locator('[data-super-id="super-2"]').click()
   expect(race.locator('.app-error-banner')).to_contain_text('IPC unavailable')
   expect(race.locator('.plyus-primary')).to_be_enabled()
+  race.locator('[data-super-id="super-0"]').hover()
+  race.locator('[data-super-id="super-0"] .krest').click(timeout=3000)
+  expect(race.locator('.app-error-banner')).to_contain_text('Не удалось записать список')
+  expect(race.locator('[data-super-id="super-0"]')).to_be_visible()
+  assert race.locator('.vkladka.aktivna').get_attribute('data-super-id')=='super-0'
   race.close()
 
   assert not errors,errors
-  print(json.dumps({'late_launch_ignored':True,'rejected_switch_unlocks_controls':True,'few_supers_no_phantom_scroll':True,'no_painted_hint_hover_focus':True,'hint_attribute_no_uri':True,'aria_name_and_private':True,'native_title_name_only':True,'many_supers_wheel_keyboard_scroll':True,'no_visible_thumb':True,'collapsed_abbreviation_accessible_name':True}))
+  print(json.dumps({'failed_close_preserves_owner':True,'late_launch_ignored':True,'rejected_switch_unlocks_controls':True,'few_supers_no_phantom_scroll':True,'no_painted_hint_hover_focus':True,'hint_attribute_no_uri':True,'aria_name_and_private':True,'native_title_name_only':True,'many_supers_wheel_keyboard_scroll':True,'no_visible_thumb':True,'collapsed_abbreviation_accessible_name':True}))
   browser.close()
 finally:
  server.shutdown()
