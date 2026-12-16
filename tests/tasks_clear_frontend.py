@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory() as output:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.getenv('NEXUSBRO_PLAYWRIGHT_CHANNEL','chrome') or None, args=['--no-sandbox'])
         page = browser.new_page()
-        for theme in ['svetlaya','pesok','nexus','sistemnaya','grafit','okean','sliva','temnaya']:
+        themes = ['svetlaya','pesok','nexus','sistemnaya','grafit','okean','sliva','temnaya']
+        for theme in themes:
             for mode in ['tasks','clear']:
                 page.goto((path/'index.html').as_uri()+f'?{mode}&theme={theme}')
                 dialog=page.get_by_role('dialog')
@@ -64,4 +65,4 @@ with tempfile.TemporaryDirectory() as output:
                 page.keyboard.press('Escape')
                 page.wait_for_function('window.closedDialog===true',timeout=2000)
         browser.close()
-print(json.dumps({'tasks_clear_layout':'PASS','themes':3,'sizes':3}))
+print(json.dumps({'tasks_clear_layout':'PASS','themes':len(themes),'sizes':3}))
