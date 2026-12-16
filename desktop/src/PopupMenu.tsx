@@ -61,7 +61,27 @@ export default function PopupMenu(){
   else if(e.key==='End')next=buttons.length-1;
   if(next!==undefined){e.preventDefault();setKbd(true);buttons[next]?.focus();buttons[next]?.scrollIntoView({block:'nearest'});}
  }}>
- {menu?.view==='tabs'?<TabSearch popup onClose={()=>void dismiss(true)}/>:menu?.view==='downloads'?<DownloadPanel onAll={()=>void select(0)}/>:menu?.items.map((item,index)=>item?<button type="button" role="menuitem" aria-label={item.text.split('\t')[0]} key={index} disabled={!item.enabled} onClick={()=>void select(index)}><span>{item.text.split('\t')[0]}</span>{item.text.includes('\t')&&<kbd aria-hidden="true">{item.text.split('\t').slice(1).join(' ')}</kbd>}</button>:<div key={index} role="separator" className="nexus-popup-separator"/>)}
+ {menu?.view==='tabs'?<TabSearch popup onClose={()=>void dismiss(true)}/>:menu?.view==='downloads'?<DownloadPanel onAll={()=>void select(0)}/>:menu?.items.map((item,index)=>{
+   if(!item)return <div key={index} role="separator" className="nexus-popup-separator"/>;
+   const [label,...keys]=item.text.split('\t');
+   const shortcut=keys.join(' ');
+   // Keep the native accessible name and index, including CEF's check mark.
+   const checked=label.startsWith('✓ ');
+   return <button type="button" role="menuitem" aria-label={label} key={index}
+     disabled={!item.enabled} data-checked={checked||undefined}
+     onPointerEnter={event=>{
+       const button=event.currentTarget;
+       const text=button.querySelector('span');
+       const hint=button.querySelector('kbd');
+       if((text&&text.scrollWidth>text.clientWidth)||(hint&&hint.scrollWidth>hint.clientWidth)){
+         button.title=[label,shortcut].filter(Boolean).join(' · ');
+       }else button.removeAttribute('title');
+     }}
+     onClick={()=>void select(index)}>
+     <span>{checked?<><b aria-hidden="true">✓ </b>{label.slice(2)}</>:label}</span>
+     {shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}
+   </button>;
+ })}
  {error&&<span role="alert">{error}</span>}
  </div>;
 }

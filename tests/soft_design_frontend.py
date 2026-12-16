@@ -32,7 +32,7 @@ const journal={vklyuchena:true,zarezano:17,udaleny_elementy:3,propushcheno:101,p
 function Host(){
  const [value,setValue]=useState({...poUmolchaniyu});
  const [open,setOpen]=useState(true);
- React.useLayoutEffect(()=>{document.documentElement.dataset.tema=value.tema;},[value.tema]);
+ React.useLayoutEffect(()=>{document.documentElement.dataset.tema=new URLSearchParams(location.search).get('theme')||value.tema;},[value.tema]);
  window.__externalSettings=patch=>setValue(previous=>({...previous,...patch}));window.__externalState=value;
  const mode=new URLSearchParams(location.search).get('mode')||'settings';
  const save=async(n)=>{window.__saveCalls.push(structuredClone(n));window.__inFlight++;window.__maxInFlight=Math.max(window.__maxInFlight,window.__inFlight);
@@ -40,9 +40,10 @@ function Host(){
   window.__inFlight--;if(window.__rejectSaves){throw new Error('Проверочный отказ записи');}
   window.__saved=structuredClone(n);setValue(n);
  };
+ if(mode==='menu')return <PopupMenu/>;
  return <div className='okno' style={{'--reika-w':'180px'}}><aside className='reika'/><main className='kolonka'><div className='polosa'/><div className='pole'/></main>
  {open&&(mode==='settings'?<Nastrojki value={value} onSave={save} onClose={()=>{window.__closed++;setOpen(false);}}/>:
- mode==='protection'?<Blokirovki journal={new URLSearchParams(location.search).has('empty')?{...journal,zarezano:0,udaleny_elementy:0,propushcheno:0,summy:[],zapisi:[]}:journal} name='Проверочный профиль' onClose={()=>{window.__closed++;setOpen(false);}}/>:<PopupMenu/>)}</div>;
+ mode==='protection'?<Blokirovki journal={new URLSearchParams(location.search).has('empty')?{...journal,zarezano:0,udaleny_elementy:0,propushcheno:0,summy:[],zapisi:[]}:journal} name='Проверочный профиль' onClose={()=>{window.__closed++;setOpen(false);}}/>:null)}</div>;
 }
 createRoot(document.getElementById('root')).render(<Host/>);
 '''
@@ -50,6 +51,17 @@ INIT = r'''
 window.__saveCalls=[];window.__saved=null;window.__closed=0;window.__inFlight=0;window.__maxInFlight=0;window.__rejectSaves=false;
 window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
  if(cmd==='plugin:app|version')return __APP_VERSION__;
+ if(cmd==='popup_menu_data'&&location.search.includes('matrix')){
+   const colors={};
+   for(const name of ['--fon','--fon2','--fon3','--tekst','--tiho','--kraj','--akcent']){
+     const hex=getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+     colors[name]=hex.slice(1).match(/../g).map(pair=>parseInt(pair,16));
+   }
+   return {items:[{text:'Новое окно\tCtrl+N',enabled:true},{text:'Недоступно',enabled:false},null,
+    {text:'✓ Показывать закладки',enabled:true},{text:'Настройки',enabled:true},null,
+    {text:'Закрыть окно\tCtrl+Shift+W',enabled:true}],theme:{colors,font_family:'sans-serif',font_size:14}};
+ }
+ if(cmd==='popup_menu_choose')window.__chosen=args.index;
  if(cmd==='popup_menu_data')return {items:[{text:'Новое окно',enabled:true},{text:'Недоступно',enabled:false},null,{text:'Закрыть окно\tCtrl+Shift+W',enabled:true}],theme:{colors:{'--fon2':[43,44,49],'--tekst':[234,235,239],'--tiho':[161,164,174],'--kraj':[65,67,75],'--fon3':[54,56,63]},font_family:'sans-serif',font_size:14}};
  if(cmd==='popup_menu_ready'||cmd==='popup_menu_choose'||cmd==='popup_menu_dismiss')return null;
  throw new Error('Unexpected mocked command: '+cmd);
@@ -150,6 +162,12 @@ def run():
                 expect(page.get_by_role('dialog',name='Настройки NexusBro')).to_be_visible()
                 page.get_by_role('combobox',name='Шрифт интерфейса').click()
                 expect(page.get_by_role('listbox')).to_be_visible()
+                page.keyboard.press('End')
+                saved=page.locator('.vybor-popup [aria-selected=true]')
+                highlighted=page.locator('.vybor-popup [data-highlight=true]')
+                expect(highlighted).to_have_css('outline-style','solid')
+                assert saved.evaluate("el=>getComputedStyle(el,'::after').borderBottomWidth==='2px'")
+                page.keyboard.press('Home')
                 page.get_by_role('option',name='Arial',exact=True).click()
                 page.wait_for_function("__saved.shrift==='arial'")
                 assert page.get_by_role('listbox').count()==0
@@ -290,6 +308,29 @@ def run():
                 expect(last).to_have_css('outline-style','solid')
                 expect(last.locator('kbd')).to_have_text('Ctrl+Shift+W')
                 results.append('owned-popup-theme/disabled-action/keyboard-focus')
+                page.set_viewport_size(dict(width=252,height=202))
+                for theme in ('temnaya','grafit','nexus','okean','sliva','pesok','svetlaya','sistemnaya'):
+                    page.goto(url+'?mode=menu&matrix&theme='+theme)
+                    expect(menu).to_be_focused()
+                    assert menu.evaluate('el=>el.scrollHeight===el.clientHeight&&el.scrollWidth===el.clientWidth')
+                    first=menu.get_by_role('menuitem',name='Новое окно')
+                    first.hover()
+                    page.keyboard.press('End')
+                    expect(last).to_be_focused()
+                    expect(last).to_have_css('outline-style','solid')
+                    expect(first).to_have_css('background-color','rgba(0, 0, 0, 0)')
+                    assert menu.locator('[data-checked] b').evaluate("e=>getComputedStyle(e).color!==getComputedStyle(e.parentElement).color")
+                    if artifact_dir:
+                        menu.screenshot(path=str(pathlib.Path(artifact_dir)/f'menu-{theme}.png'),animations='disabled')
+                    page.keyboard.press('Home')
+                    page.keyboard.press('ArrowDown')
+                    expect(menu.locator('[data-checked]')).to_be_focused()
+                    page.keyboard.press('Enter')
+                    page.wait_for_function('window.__chosen===3',timeout=2000)
+                page.set_viewport_size(dict(width=150,height=120))
+                last.hover()
+                expect(last).to_have_attribute('title','Закрыть окно · Ctrl+Shift+W')
+                results.append('owned-popup-eight-themes/selection/ellipsis-hint')
                 assert not errors,errors
                 assert not external,external
                 browser.close()

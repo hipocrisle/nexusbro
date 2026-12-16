@@ -1,0 +1,113 @@
+/* Native geometry remains font size + 20 per item, 9 per divider, 14 around. */
+.nexus-popup-menu {
+  border-color:color-mix(in srgb,var(--tekst) 10%,var(--kraj));
+  scrollbar-color:var(--tiho) transparent;
+}
+.nexus-popup-menu button {
+  padding-inline:10px;
+  transition:none;
+}
+.nexus-popup-menu .nexus-popup-separator {
+  margin-inline:10px;
+  border-color:color-mix(in srgb,var(--tekst) 10%,var(--kraj));
+}
+.nexus-popup-menu button:disabled {
+  opacity:1;
+  color:color-mix(in srgb,var(--tiho) 80%,var(--fon2));
+}
+.nexus-popup-menu button:disabled kbd { color:inherit; }
+.nexus-popup-menu button[data-checked] b {
+  color:var(--akcent);
+  font-weight:600;
+}
+.nexus-popup-menu button[data-checked]:disabled b { color:inherit; }
+.nexus-popup-menu button kbd {
+  color:color-mix(in srgb,var(--tiho) 80%,var(--tekst));
+  font-variant-numeric:tabular-nums;
+}
+/* A stationary pointer must not highlight a second command during key navigation. */
+.nexus-popup-menu[data-kbd] button:hover:not(:focus):not(:disabled) { background:transparent; }
+.nexus-popup-menu:not([data-kbd]) button:hover:not(:disabled),
+.nexus-popup-menu[data-kbd="1"] button:focus {
+  background:color-mix(in srgb,var(--akcent) 11%,var(--fon3));
+}
+.nexus-popup-menu[data-kbd="1"] button:focus {
+  outline:2px solid var(--akcent);
+  outline-offset:-2px;
+}
+.nexus-popup-menu:not([data-kbd]) button:hover:enabled kbd,
+.nexus-popup-menu[data-kbd] button:focus kbd { color:var(--tekst); }
+.nexus-popup-menu button:enabled:active {
+  background:color-mix(in srgb,var(--akcent) 22%,var(--fon3));
+}
+
+/* The tick marks the saved choice even while navigating to another option. */
+.vybor-popup [role=listbox] {
+  max-height:var(--options-height,220px);
+  scrollbar-width:thin;
+}
+.vybor-popup [role=option] {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  overflow-wrap:anywhere;
+  color:var(--tekst);
+  transition:none;
+}
+.vybor-popup [role=option][aria-selected=true] {
+  background:color-mix(in srgb,var(--akcent) 9%,var(--fon2));
+}
+.vybor-popup [role=option][aria-selected=true]::after {
+  content:"";
+  margin-left:auto;
+  flex:none;
+  width:9px;
+  height:5px;
+  border:solid var(--akcent);
+  border-width:0 0 2px 2px;
+  transform:translateY(-2px) rotate(-45deg);
+}
+.vybor-popup [role=option][data-highlight=true] {
+  background:var(--fon3);
+  outline:2px solid var(--akcent);
+  outline-offset:-2px;
+}
+.vybor-popup [role=option]:disabled { color:var(--tiho); }
+.vybor-popup input {
+  padding:8px 10px;
+  border:1px solid var(--kraj);
+  border-radius:7px;
+  background:var(--fon);
+  color:var(--tekst);
+}
+.vybor-popup input::placeholder { color:var(--tiho); }
+.vybor-popup input:focus-visible { outline-offset:0; }
+.vybor-popup [role=listbox]>small { display:block; padding:8px 10px; color:var(--tiho); }
+
+/* Basic save confirmation and diagnostic dialog. Exclude workspace layouts. */
+.zatemnenie > .dialog:has(>h2 + p + .knopki) { gap:14px; padding-bottom:0; }
+.zatemnenie > .dialog > h2 + p + .knopki { padding-bottom:20px; box-shadow:0 2px var(--fon); }
+@media (max-height:250px) {
+  .zatemnenie > .dialog > h2 + p + .knopki { position:static; }
+}
+.zatemnenie > .dialog > h2 { overflow-wrap:anywhere; }
+.zatemnenie > .dialog > h2 + p {
+  margin:0;
+  color:color-mix(in srgb,var(--tekst) 78%,var(--tiho));
+  line-height:1.55;
+}
+.zatemnenie > .dialog > h2 + :is(p,pre) + .knopki {
+  flex-wrap:wrap;
+  row-gap:10px;
+}
+.zatemnenie > .dialog > h2 + :is(p,pre) + .knopki button {
+  max-width:100%;
+  overflow-wrap:anywhere;
+}
+.zatemnenie > .dialog > h2 + :is(p,pre) + .knopki button:enabled:hover {
+  border-color:var(--akcent);
+}
+.zatemnenie > .dialog > h2 + :is(p,pre) + .knopki button:focus-visible {
+  outline:2px solid var(--akcent);
+  outline-offset:2px;
+}
