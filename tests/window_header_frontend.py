@@ -45,6 +45,21 @@ def run():
                     expect(page.get_by_role('tab')).to_have_count(30)
                     expect(page.locator('.okno')).to_have_class('okno panel-svernuta' if collapsed else 'okno')
                     page.wait_for_timeout(300)
+                    if width == 1280 and not collapsed:
+                        # Keep the active marker distinct without moving the CEF viewport.
+                        for theme in ('temnaya','grafit','nexus','okean','sliva','pesok','svetlaya','sistemnaya'):
+                            state = page.evaluate("""theme => {
+                              document.documentElement.dataset.tema = theme;
+                              const bar = document.querySelector('.navigaciya');
+                              const selected = document.querySelector('.obychnaya.vybrana');
+                              const other = document.querySelector('.obychnaya:not(.vybrana)');
+                              const field = document.querySelector('.omnibox-shell');
+                              return [getComputedStyle(selected).boxShadow, getComputedStyle(other).boxShadow,
+                                      bar.getBoundingClientRect().bottom, field.clientWidth];
+                            }""", theme)
+                            assert 'inset' in state[0] and state[0] != state[1], (theme, state)
+                            assert state[2] == 87 and state[3] > 100, (theme, state)
+                        page.evaluate("document.documentElement.dataset.tema='temnaya'")
                     geometry = page.evaluate('''() => {
 const r=selector=>{const b=document.querySelector(selector).getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
 return {row:r('.polosa'),controls:r('.window-controls'),drag:r('.window-drag-space'),tabs:r('.obychnye'),plus:r('.novaya-obychnaya'),disclosure:r('.new-tab-options'),search:r('.tab-search-toggle'),footer:r('.rail-footer'),last:r('.obychnye [role=tab]:last-child'),count:document.querySelectorAll('.window-controls button').length,scroll:document.querySelector('.obychnye').scrollWidth-document.querySelector('.obychnye').clientWidth,viewport:innerWidth};

@@ -1,0 +1,52 @@
+/* Keep the native content bounds and the tab width calculation unchanged. */
+.polosa .obychnaya {
+  border-radius: 8px;
+  color: color-mix(in srgb, var(--tekst) 32%, var(--tiho));
+}
+.polosa .obychnaya:hover {
+  background: var(--fon3);
+  color: var(--tekst);
+}
+.polosa .obychnaya.vybrana {
+  background: color-mix(in srgb, var(--akcent) 13%, var(--tab-active));
+  border-color: color-mix(in srgb, var(--akcent) 40%, var(--kraj));
+  color: var(--tekst);
+  box-shadow: inset 0 -2px var(--akcent);
+}
+.obychnaya.vybrana .obychnaya-imya { font-weight: 600; }
+.obychnaya .zakryt-obychnuyu { flex-shrink: 0; color: var(--tiho); }
+.obychnaya .zakryt-obychnuyu:hover {
+  color: var(--tekst);
+  background: color-mix(in srgb, var(--tekst) 12%, transparent);
+}
+.polosa .novaya-obychnaya {
+  height: 30px;
+  color: var(--tekst);
+  background: color-mix(in srgb, var(--tekst) 7%, transparent);
+}
+.polosa .novaya-obychnaya:hover, .polosa .new-tab-options[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--akcent) 18%, var(--fon2));
+  color: var(--tekst);
+}
+.navigaciya .omnibox-shell {
+  border-radius: 10px;
+  background: var(--fon);
+  border-color: color-mix(in srgb, var(--tiho) 28%, var(--kraj));
+}
+.navigaciya .omnibox-shell:hover { border-color: var(--tiho); }
+.navigaciya .omnibox-shell:focus-within {
+  border-color: var(--akcent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--akcent) 22%, transparent);
+}
+.omnibox-shell .omnibox-host { font-weight: 650; }
+.omnibox-shell .omnibox-muted { color: color-mix(in srgb, var(--tekst) 18%, var(--tiho)); }
+.navigaciya .omnibox-shell :is(.site-info-button, .bookmark-star) { border-radius: 7px; }
+.navigaciya > button:not(:disabled):hover { background: color-mix(in srgb, var(--akcent) 14%, var(--fon2)); }
+:is(.polosa, .navigaciya) :is(button, [role=tab]):focus-visible {
+  outline: 2px solid var(--akcent);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .polosa .obychnaya.vybrana { border-color: Highlight; }
+  .navigaciya .omnibox-shell:focus-within { outline: 2px solid Highlight; }
+}
