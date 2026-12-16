@@ -1,9 +1,3 @@
-/* The rail keeps the native pane's width and the existing scroll owner. */
-.reika {
-  --rail-accent: var(--active-super-color, var(--akcent));
-  background: linear-gradient(color-mix(in srgb, var(--rail-accent) 6%, var(--fon2)), var(--fon2) 60%);
-  border-right-color: var(--kraj);
-}
 .reika .tab-search-toggle {
   background: var(--fon);
   color: color-mix(in srgb, var(--tekst) 60%, var(--tiho));
@@ -36,36 +30,29 @@
   gap: 7px;
   border-radius: 9px;
   color: color-mix(in srgb, var(--tekst) 76%, var(--tiho));
+}
+/* Keep the rail and colored profiles on the shared palette in softDesignBase.css. */
+.reika .super-cloud-row > .vkladka:not(.super-colored) {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
 .okno:not(.panel-svernuta) .reika .vkladka { padding-inline: 7px 4px; }
-.reika .super-cloud-row > .vkladka.super-colored {
-  background: color-mix(in srgb, var(--profile) 6%, transparent);
-}
-.reika .super-cloud-row > .vkladka:hover {
+.reika .super-cloud-row > .vkladka:is(:hover,.aktivna) { color: var(--tekst); }
+.reika .super-cloud-row > .vkladka:not(.super-colored):hover {
   background: color-mix(in srgb, var(--profile) 8%, var(--fon3));
-  color: var(--tekst);
 }
-.reika .super-cloud-row > .vkladka.aktivna {
-  color: var(--tekst);
+.reika .super-cloud-row > .vkladka:not(.super-colored).aktivna {
   background: color-mix(in srgb, var(--profile) 14%, var(--tab-active));
   border-color: color-mix(in srgb, var(--profile) 32%, var(--kraj));
   box-shadow: inset 3px 0 0 var(--profile);
 }
 .reika .vkladka:not(.aktivna) .imya { font-weight: 500; }
 .reika .vkladka.aktivna .imya { font-weight: 650; }
-.reika .vkladka .super-net-badge:not(.direct):not(.warn) {
-  padding: 0;
-  background: transparent;
-  color: var(--profile-ink);
-  font-weight: 500;
-}
 .reika .vkladka .super-net-badge.direct { color: color-mix(in srgb, var(--tiho) 72%, var(--tekst)); }
 .reika .vkladka .super-net-badge.warn { color: color-mix(in srgb, #f0a14b 36%, var(--tekst)); }
 .reika .vkladka.is-sleeping:not(:hover):not(.aktivna) .super-avatar { opacity: .84; }
-.reika .vkladka:is(.aktivna,.super-colored) :is(.super-profile-glyph,.kratkoe-imya) {
+.reika .vkladka.aktivna:not(.super-colored) :is(.super-profile-glyph,.kratkoe-imya) {
   color: var(--profile-ink);
   border-color: color-mix(in srgb, var(--profile) 28%, var(--kraj));
   background: color-mix(in srgb, var(--profile) 10%, var(--fon2));

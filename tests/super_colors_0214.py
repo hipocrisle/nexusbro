@@ -9,7 +9,7 @@ mock = next(ast.literal_eval(n.value) for n in module.body if isinstance(n, ast.
 mock += '''
 const originalInvoke = window.__TAURI_INTERNALS__.invoke;
 window.__tabs=[
- {id:'normal',nazvanie:'Работа',proxy:'',adres:'about:blank',cvet:'#5b9ee8',privatnaya:false,zapushchena:true},
+ {id:'normal',nazvanie:'Работа',proxy:'https://example.test/sub',adres:'about:blank',cvet:'#5b9ee8',privatnaya:false,zapushchena:true},
  {id:'pvt-private',nazvanie:'Работа приватно',proxy:'',adres:'about:blank',cvet:'#b48ad8',privatnaya:true,zapushchena:false},
  {id:'invalid',nazvanie:'Старый профиль',proxy:'',adres:'about:blank',cvet:'url(https://invalid.example)',privatnaya:false,zapushchena:false}
 ]; window.__active='normal';
@@ -43,6 +43,29 @@ try:
         private = page.get_by_role('button', name='Работа приватно — приватная супер-вкладка', exact=True)
         expect(normal).to_be_visible()
         expect(private.locator('.super-private-badge')).to_be_visible()
+        # Match the 0.2.44 color mixes, including the rail itself and the route label.
+        page.wait_for_timeout(300)
+        colors = normal.evaluate("""row => {
+          const rail = row.closest('.reika');
+          const badge = row.querySelector('.super-net-badge:not(.direct):not(.warn)');
+          const other = rail.querySelector('.super-colored:not(.aktivna)');
+          function matches(el, prop, value) {
+            const ref = document.createElement('span');
+            ref.style[prop] = value;
+            el.append(ref);
+            const ok = getComputedStyle(ref)[prop] === getComputedStyle(el)[prop];
+            ref.remove();
+            return ok;
+          }
+          return {
+            rail: matches(rail,'backgroundImage','linear-gradient(180deg,color-mix(in srgb,#5b9ee8 17%,var(--fon2)) 0%,color-mix(in srgb,#5b9ee8 5%,var(--fon2)) 58%,var(--fon2) 100%)'),
+            edge: matches(rail,'borderRightColor','color-mix(in srgb,#5b9ee8 22%,var(--kraj))'),
+            selected: matches(row,'backgroundColor','color-mix(in srgb,#5b9ee8 22%,var(--tab-active))'),
+            inactive: matches(other,'backgroundColor','color-mix(in srgb,#b48ad8 10%,transparent)'),
+            badge: !!badge && matches(badge,'backgroundColor','color-mix(in srgb,#5b9ee8 16%,transparent)')
+          };
+        }""")
+        assert all(colors.values()), colors
         active_shadow=normal.evaluate("e=>getComputedStyle(e).boxShadow")
         initial_fill=normal.evaluate("e=>getComputedStyle(e).backgroundColor")
         private_fill=private.evaluate("e=>getComputedStyle(e).backgroundColor")
