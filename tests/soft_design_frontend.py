@@ -21,6 +21,8 @@ import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import Nastrojki,{poUmolchaniyu} from './src/Nastrojki';
 import Blokirovki from './src/Blokirovki';
+import SecuritySettings from './src/SecuritySettings';
+import BackupDialog from './src/BackupDialog';
 import PopupMenu from './src/PopupMenu';
 import './src/App.css';
 import './src/softDesign.css';
@@ -42,7 +44,9 @@ function Host(){
  };
  if(mode==='menu')return <PopupMenu/>;
  return <div className='okno' style={{'--reika-w':'180px'}}><aside className='reika'/><main className='kolonka'><div className='polosa'/><div className='pole'/></main>
- {open&&(mode==='settings'?<Nastrojki value={value} onSave={save} onClose={()=>{window.__closed++;setOpen(false);}}/>:
+ {open&&(mode==='security'?<SecuritySettings onClose={()=>setOpen(false)}/>:
+ mode==='backup'?<BackupDialog onClose={()=>setOpen(false)}/>:
+ mode==='settings'?<Nastrojki value={value} onSave={save} onClose={()=>{window.__closed++;setOpen(false);}}/>:
  mode==='protection'?<Blokirovki journal={new URLSearchParams(location.search).has('empty')?{...journal,zarezano:0,udaleny_elementy:0,propushcheno:0,summy:[],zapisi:[]}:journal} name='Проверочный профиль' onClose={()=>{window.__closed++;setOpen(false);}}/>:null)}</div>;
 }
 createRoot(document.getElementById('root')).render(<Host/>);
@@ -50,6 +54,16 @@ createRoot(document.getElementById('root')).render(<Host/>);
 INIT = r'''
 window.__saveCalls=[];window.__saved=null;window.__closed=0;window.__inFlight=0;window.__maxInFlight=0;window.__rejectSaves=false;
 window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+ const name='Проект_'+ 'длинноеимя'.repeat(8);
+ if(cmd==='security_vault')return {exists:true,unlocked:true};
+ if(cmd==='security_passwords')return [];
+ if(cmd==='security_account')return {configured:true,logged_in:true,username:'fixture',server:'https://example.test'};
+ if(cmd==='security_sync'&&args.action==='run')throw new Error('Проверочный отказ синхронизации');
+ if(cmd==='security_sync'&&args.action==='status')return {selection:{settings:true,bookmarks:false,supers:[],passwords:[]},available_supers:[{id:'one',name}]};
+ if(cmd==='security_sync'&&args.action==='history')return {entries:Array.from({length:25},(_,i)=>({entry_id:String(i),name:name+i,created_at:1795000000000,currently_exists:false}))};
+ if(cmd==='security_sync'&&args.action==='history_preview')return {entry_id:args.data.entry_id,name:name+args.data.entry_id,restores_saved_only:true};
+ if(cmd==='security_backup'&&args.action==='preview_config')return {kind:'config',token:'mock',supers:[{id:'one',name}],local_routes:[],local_supers:[]};
+ if(cmd==='plugin:event|emit')return null;
  if(cmd==='plugin:app|version')return __APP_VERSION__;
  if(cmd==='popup_menu_data'&&location.search.includes('matrix')){
    const colors={};
@@ -122,6 +136,44 @@ def check_theme_layout(page, artifact_dir):
     assert content.evaluate("e=>{e.scrollTop=e.scrollHeight;return e.scrollTop>0}")
     nav.get_by_role('button',name='Внешний вид').click()
     assert content.evaluate('e=>e.scrollTop')==0, 'Previous section scroll hid title'
+
+
+def check_settings_pages(page, url, artifacts):
+    for theme in ('temnaya','grafit','nexus','okean','sliva','pesok','svetlaya','sistemnaya'):
+        page.set_viewport_size({'width':900,'height':560})
+        for mode in ('settings','security','backup'):
+            page.goto(f'{url}?mode={mode}&theme={theme}')
+            page.locator('.okno').evaluate("e=>e.style.setProperty('--reika-w','400px')")
+            dialog=page.get_by_role('dialog')
+            expect(dialog).to_be_visible()
+            if mode=='security':
+                dialog.get_by_role('button',name='Синхронизация',exact=True).click()
+                expect(dialog.get_by_text('Что синхронизировать')).to_be_visible()
+            if artifacts and theme in ('nexus','svetlaya'):
+                dialog.screenshot(path=str(pathlib.Path(artifacts)/f'{mode}-compact-{theme}.png'),animations='disabled')
+            if mode=='security':
+                dialog.locator('summary').filter(has_text='Корзина и история').click()
+                dialog.get_by_role('button',name='Показать историю').click()
+                trigger=dialog.get_by_role('button',name='Посмотреть восстановление').first
+                trigger.click()
+                preview=dialog.get_by_role('region',name='Предпросмотр восстановления')
+                expect(preview).to_be_in_viewport(timeout=1500)
+                if artifacts and theme in ('nexus','svetlaya'):
+                    dialog.screenshot(path=str(pathlib.Path(artifacts)/f'history-{theme}.png'),animations='disabled')
+                preview.get_by_role('button',name='Отмена').click()
+                expect(trigger).to_be_focused()
+                dialog.get_by_role('button',name='Синхронизировать сейчас').click()
+                expect(dialog.get_by_role('alert')).to_contain_text('Проверочный отказ синхронизации')
+                expect(dialog.get_by_role('alert')).to_be_in_viewport(timeout=1000)
+                dialog.get_by_role('button',name='Пароли',exact=True).click()
+                assert page.locator('.security-content').evaluate('e=>e.scrollTop===0')
+            if mode=='backup':
+                dialog.get_by_role('button',name='Импортировать настройки').click()
+                expect(dialog.get_by_role('heading',name='Предпросмотр импорта')).to_be_in_viewport()
+                expect(dialog.get_by_role('checkbox')).not_to_be_checked()
+                expect(dialog.get_by_role('button',name='Подтвердить импорт')).to_be_disabled()
+            assert dialog.locator('.settings-content,.security-content,fieldset').evaluate_all(
+                'nodes=>nodes.length>0&&nodes.every(e=>e.scrollWidth<=e.clientWidth+1)'), (theme,mode)
 
 
 def run():
@@ -331,6 +383,8 @@ def run():
                 last.hover()
                 expect(last).to_have_attribute('title','Закрыть окно · Ctrl+Shift+W')
                 results.append('owned-popup-eight-themes/selection/ellipsis-hint')
+                check_settings_pages(page, url, artifact_dir)
+                results.append("settings/security/history/backup-eight-themes")
                 assert not errors,errors
                 assert not external,external
                 browser.close()

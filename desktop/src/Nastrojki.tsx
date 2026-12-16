@@ -3,6 +3,7 @@ import UzlyPodpiski from "./UzlyPodpiski";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useSettingsAutosave } from "./useSettingsAutosave";
 import "./settingsWorkspace.css";
+import "./settings046.css";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import Icon from "./Icons";

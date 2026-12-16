@@ -1,0 +1,61 @@
+/* A wide super-tab rail can leave only 496 px for these pages. */
+.dialog.security-panel { container: security-page / inline-size; }
+.security-panel .security-content { overflow-wrap: anywhere; }
+.security-panel .security-work > :is(h3,p) { margin: 0; }
+.security-panel .security-tabs button.selected {
+  color: var(--tekst);
+  background: color-mix(in srgb,var(--akcent) 12%,var(--fon));
+  font-weight: 600;
+}
+.security-panel .security-sync-options label,
+.security-panel .security-sync-items label { cursor: pointer; color: var(--tekst); }
+.security-panel .security-sync-items label:has(input:disabled) { cursor: default; }
+.security-panel .sync-history { margin-top: 16px; }
+.sync-history summary { cursor: pointer; font-weight: 600; }
+.sync-history[open] summary, .sync-history > button { margin-bottom: 12px; }
+.sync-history .security-password-list li { display: grid; gap: 6px; background: var(--fon); }
+.sync-history li > button { justify-self: start; margin-top: 4px; }
+.sync-history section { scroll-margin-block: 12px; border-color: var(--akcent); }
+.sync-history section button { margin: 4px 8px 4px 0; }
+.security-panel :is(.security-error,.security-danger,.security-danger-zone summary),
+.sync-history [role=alert], .backup-dialog [role=alert], .settings-workspace .settings-save-error > span,
+.settings-workspace .settings-field-error { color: color-mix(in srgb,#ed5966 40%,var(--tekst)); }
+@container security-page (max-width: 680px) {
+  .dialog.security-panel .security-header { min-height: 60px; height: auto; padding: 12px 16px; }
+  .dialog.security-panel .security-header h2 { font-size: 18px; }
+  .dialog.security-panel .security-tabs { padding: 0 16px 10px; }
+  .dialog.security-panel .security-content { padding: 16px; }
+  .dialog.security-panel .security-footer { padding: 8px 16px; }
+  .dialog.security-panel .security-lock { margin-left: 0; }
+  .dialog.security-panel .security-card { padding: 12px; }
+}
+.dialog.backup-dialog { overflow: hidden; overflow-wrap: anywhere; }
+.backup-dialog .backup-content { min-height: 0; overflow: auto; padding: 4px; }
+.backup-dialog fieldset { display: flex; flex-direction: column; min-width: 0; border: 0; padding: 0; margin: 0; gap: 14px; }
+.backup-dialog fieldset :is(h3,p) { margin: 0; }
+.backup-dialog fieldset h3 { font-size: 15px; }
+.backup-dialog fieldset h3:not(:first-child) { border-top: 1px solid var(--kraj); padding-top: 18px; }
+.backup-dialog fieldset p { color: var(--tiho); line-height: 1.55; }
+.backup-dialog .security-actions button {
+  background: var(--fon3); color: var(--tekst); border: 1px solid var(--kraj);
+  font: inherit; border-radius: 8px; padding: 8px 12px; cursor: pointer;
+}
+.backup-dialog .security-actions button:hover:not(:disabled) { border-color: var(--akcent); }
+.backup-dialog .security-actions button:disabled { opacity: .55; cursor: default; }
+.dialog.backup-dialog label.backup-setting { flex-direction: row; align-items: center; gap: 8px; color: var(--tekst); }
+.backup-dialog .backup-setting input { width: 16px; height: 16px; flex: none; accent-color: var(--akcent); }
+.backup-dialog > p { max-height: 20vh; overflow: auto; margin: 0; }
+/* A long history list must never push a sync result below the viewport. */
+.security-panel > :is(.security-error,.security-notice) {
+  flex: none;
+  max-height: 18vh;
+  overflow: auto;
+  margin: 0 16px 8px !important;
+  padding: 8px 12px;
+}
+@media (max-height: 620px) {
+  .dialog.backup-dialog { padding: 14px 18px; }
+  .backup-dialog fieldset { gap: 9px; }
+  .backup-dialog fieldset h3:not(:first-child) { padding-top: 10px; }
+  .backup-dialog fieldset p { font-size: 13px; }
+}
