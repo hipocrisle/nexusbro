@@ -1,0 +1,90 @@
+/* The rail keeps the native pane's width and the existing scroll owner. */
+.reika {
+  --rail-accent: var(--active-super-color, var(--akcent));
+  background: linear-gradient(color-mix(in srgb, var(--rail-accent) 6%, var(--fon2)), var(--fon2) 60%);
+  border-right-color: var(--kraj);
+}
+.reika .tab-search-toggle {
+  background: var(--fon);
+  color: color-mix(in srgb, var(--tekst) 60%, var(--tiho));
+  border-color: var(--kraj);
+  gap: 5px;
+  padding-inline: 6px;
+  font-weight: 500;
+}
+.reika .tab-search-toggle:hover { background: var(--fon3); color: var(--tekst); }
+.reika .super-cloud-heading { gap: 6px; padding-inline: 6px; }
+.reika .super-cloud-heading-text strong {
+  text-transform: none;
+  font-size: 11px;
+  line-height: 1.25;
+  letter-spacing: .01em;
+}
+.reika .super-cloud-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--kraj);
+}
+.reika .super-cloud-group[data-cloud-group="local"] > .super-cloud-heading { border-top: 0; }
+.panel-svernuta .reika .super-cloud-heading { padding-inline: 0; }
+.panel-svernuta .reika .super-cloud-heading::after { display: none; }
+
+.reika .super-cloud-row > .vkladka {
+  --profile: var(--super-color, var(--akcent));
+  --profile-ink: color-mix(in srgb, var(--profile) 42%, var(--tekst));
+  gap: 7px;
+  border-radius: 9px;
+  color: color-mix(in srgb, var(--tekst) 76%, var(--tiho));
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.okno:not(.panel-svernuta) .reika .vkladka { padding-inline: 7px 4px; }
+.reika .super-cloud-row > .vkladka.super-colored {
+  background: color-mix(in srgb, var(--profile) 6%, transparent);
+}
+.reika .super-cloud-row > .vkladka:hover {
+  background: color-mix(in srgb, var(--profile) 8%, var(--fon3));
+  color: var(--tekst);
+}
+.reika .super-cloud-row > .vkladka.aktivna {
+  color: var(--tekst);
+  background: color-mix(in srgb, var(--profile) 14%, var(--tab-active));
+  border-color: color-mix(in srgb, var(--profile) 32%, var(--kraj));
+  box-shadow: inset 3px 0 0 var(--profile);
+}
+.reika .vkladka:not(.aktivna) .imya { font-weight: 500; }
+.reika .vkladka.aktivna .imya { font-weight: 650; }
+.reika .vkladka .super-net-badge:not(.direct):not(.warn) {
+  padding: 0;
+  background: transparent;
+  color: var(--profile-ink);
+  font-weight: 500;
+}
+.reika .vkladka .super-net-badge.direct { color: color-mix(in srgb, var(--tiho) 72%, var(--tekst)); }
+.reika .vkladka .super-net-badge.warn { color: color-mix(in srgb, #f0a14b 36%, var(--tekst)); }
+.reika .vkladka.is-sleeping:not(:hover):not(.aktivna) .super-avatar { opacity: .84; }
+.reika .vkladka:is(.aktivna,.super-colored) :is(.super-profile-glyph,.kratkoe-imya) {
+  color: var(--profile-ink);
+  border-color: color-mix(in srgb, var(--profile) 28%, var(--kraj));
+  background: color-mix(in srgb, var(--profile) 10%, var(--fon2));
+}
+.panel-svernuta .reika .super-cloud-row > .vkladka { padding-inline: 2px; }
+.reika .vkladka .krest {
+  width: 21px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 6px;
+  margin-left: -4px;
+}
+.reika .vkladka .krest:hover { background: var(--fon2); opacity: 1; }
+.reika .vkladka:focus-visible { outline-offset: -2px; }
+
+/* The drop target means insert ABOVE the row. Preserve its selection mark. */
+.reika .super-cloud-row > .vkladka.drop-before {
+  box-shadow: inset 0 2px 0 var(--akcent) !important;
+}
+.reika .super-cloud-row > .vkladka.aktivna.drop-before {
+  box-shadow: inset 0 2px 0 var(--akcent), inset 3px 0 0 var(--profile) !important;
+}
