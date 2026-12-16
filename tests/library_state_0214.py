@@ -52,6 +52,16 @@ try:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=os.environ.get("NEXUSBRO_PLAYWRIGHT_CHANNEL", "chrome") or None,
                                     headless=True, args=["--no-sandbox"])
+        def check_search(panel, label):
+            search = panel.get_by_role("textbox", name="Поиск в библиотеке")
+            search.fill("missing-test-entry")
+            expect(panel.get_by_text("Ничего не найдено", exact=True)).to_be_visible(timeout=1500)
+            expect(panel.locator("article")).to_have_count(0)
+            panel.get_by_role("button", name="Сбросить поиск").click()
+            expect(search).to_be_focused()
+            expect(search).to_have_value("")
+            expect(panel.get_by_text(label, exact=True)).to_be_visible()
+
         page = browser.new_page(viewport={"width": 1280, "height": 850})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -96,9 +106,22 @@ try:
         page.wait_for_timeout(100)
         expect(history.get_by_text("Bookmark only", exact=True)).not_to_be_visible()
         expect(history.get_by_text("History only", exact=True)).to_be_visible()
+        check_search(history, "History only")
         history.get_by_role("button", name="Загрузки", exact=True).click()
         downloads = page.get_by_role("dialog", name="Загрузки", exact=True)
         expect(downloads.get_by_text("download-only.zip", exact=True)).to_be_visible()
+        check_search(downloads, "download-only.zip")
+        page.set_viewport_size({"width": 375, "height": 640})
+        for theme in ("svetlaya", "pesok", "grafit", "sliva", "nexus", "okean", "sistemnaya", "temnaya"):
+            page.evaluate("theme=>document.documentElement.dataset.tema=theme", theme)
+            assert downloads.evaluate("""panel=>[panel,...panel.querySelectorAll('nav,article,.download-row,button')]
+                .every(e=>e.scrollWidth<=e.clientWidth+1)"""), theme
+            color = downloads.locator(".download-status").evaluate("e=>getComputedStyle(e).color")
+            if theme == "svetlaya":
+                light = color
+            if theme == "temnaya":
+                assert light != color, "Download status must adapt to light surfaces"
+        page.set_viewport_size({"width": 1280, "height": 850})
         assert "never-render" not in downloads.inner_text()
         expect(downloads.get_by_text("Bookmark only", exact=True)).not_to_be_visible()
         downloads.get_by_role("button", name="Убрать из списка", exact=True).click()
@@ -106,6 +129,7 @@ try:
         assert page.evaluate("window.__args.some(x=>x.cmd==='zagruzki_ochistit'&&x.args.id==='d-1')")
         downloads.get_by_role("button", name="Закладки", exact=True).click()
         expect(books.get_by_text("Bookmark only", exact=True)).to_be_visible()
+        check_search(books, "Bookmark only")
         books.get_by_role("button", name="Удалить запись: Bookmark only", exact=True).click()
         expect(books.get_by_text("Bookmark only", exact=True)).not_to_be_visible()
         assert page.evaluate("window.__args.some(x=>x.cmd==='biblioteka_udalit'&&x.args.razdel==='zakladki'&&x.args.id==='b-1')")

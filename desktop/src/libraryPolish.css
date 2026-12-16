@@ -1,0 +1,43 @@
+.library-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: min(200px, 30vh);
+  color: var(--tiho);
+}
+.library-panel nav, .library-panel footer { flex-wrap: wrap; }
+.library-panel nav button[aria-current] {
+  background: color-mix(in srgb, var(--akcent) 15%, var(--fon2));
+  color: var(--tekst);
+  border-color: var(--akcent);
+  font-weight: 600;
+}
+.library-panel .library-list article:hover { background: color-mix(in srgb, var(--tekst) 4%, transparent); }
+.library-panel .download-row .download-actions button { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .library-panel .library-list .download-row { grid-template-columns: minmax(0, 1fr); }
+  .library-panel .download-status, .library-panel .download-source { overflow-wrap: anywhere; }
+  .library-panel .download-row .download-actions { justify-content: flex-start; }
+  .library-panel nav { gap: 4px; }
+  .library-panel nav button { flex: 1 1 auto; }
+}
+/* The same status labels appear on light and dark surfaces. */
+:root {
+  --download-ok: #87dc95;
+  --download-error: #ffa3a3;
+}
+:root:is([data-tema="svetlaya"], [data-tema="pesok"]) {
+  --download-ok: #17653a;
+  --download-error: #9c2929;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-tema="sistemnaya"] {
+    --download-ok: #17653a;
+    --download-error: #9c2929;
+  }
+}
+.download-status.status-done { color: var(--download-ok); }
+.download-status.status-failed { color: var(--download-error); }
+.download-status.status-active { color: var(--tekst); }
+.library-list .download-row progress { accent-color: var(--akcent); }
