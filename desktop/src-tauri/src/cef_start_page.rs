@@ -128,7 +128,7 @@ fn palette(theme: &str) -> (&'static str, &'static str, &'static str, &'static s
         "svetlaya" => ("#f8f9fb", "#ffffff", "#d0d6e0", "#242830", "#5a6371", "#237b52"),
         "pesok" => ("#faf7f1", "#fffdf9", "#d6cbb8", "#353027", "#716553", "#865c2e"),
         "grafit" => ("#25272a", "#1d1f22", "#43474f", "#eff0f3", "#a9aeb8", "#bbcaf0"),
-        "nexus" => ("#0c1116", "#10161d", "#1d2a34", "#e9f4f0", "#7f9694", "#4be3a6"),
+        "sistemnaya" | "nexus" => ("#0c1116", "#10161d", "#1d2a34", "#e9f4f0", "#7f9694", "#4be3a6"),
         "okean" => ("#20272e", "#181f26", "#3d4d5b", "#edf3f7", "#9fb4c4", "#8ed4ef"),
         "sliva" => ("#29242e", "#201c24", "#4d4158", "#f3eef7", "#b8a8c6", "#d5b3f1"),
         _ => ("#202124", "#191a1d", "#3a3d45", "#eceef2", "#a6aab6", "#87d9a0"),
@@ -162,7 +162,11 @@ fn render_html() -> Vec<u8> {
 <title>Новая вкладка · NexusBro</title>
 <style>
 :root{{--bg:{bg};--card:{card};--border:{border};--text:{text};--muted:{muted};--accent:{accent};}}
+@media(prefers-color-scheme:light){{:root.system-theme{{--bg:#f8f9fb;--card:#fff;--border:#d0d6e0;--text:#242830;--muted:#5a6371;--accent:#237b52}}}}
 *{{box-sizing:border-box}}
+[hidden]{{display:none!important}}
+button:focus-visible,a:focus-visible{{outline:2px solid var(--accent);outline-offset:3px}}
+@media(prefers-reduced-motion:reduce){{.tile:hover{{transform:none!important}}}}
 html,body{{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}}
 body{{display:flex;flex-direction:column;align-items:center;padding:36px 24px 56px;position:relative;overflow-x:hidden}}
 #nbRain{{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;opacity:.22;z-index:0}}
@@ -173,16 +177,16 @@ body{{display:flex;flex-direction:column;align-items:center;padding:36px 24px 56
 .clock{{font-size:52px;font-weight:600;letter-spacing:-1.5px;line-height:1;font-variant-numeric:tabular-nums}}
 .date{{margin-top:6px;color:var(--muted);font-size:13px}}
 .badge{{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:6px 13px;border-radius:999px;background:var(--card);border:1px solid var(--border);color:var(--muted);font-size:12px}}
-.badge b{{color:var(--text);font-weight:600;white-space:nowrap}}
+.badge b{{overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--text);font-weight:600;white-space:nowrap}}
 .badge .sep{{opacity:.5}}
 .badge .dot{{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}}
 .badge .dot.vpn{{background:var(--accent)}}
-.badge .route{{color:var(--accent);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}}
+.badge .route{{min-width:0;color:var(--accent);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}}
 .badge .route.direct{{color:var(--muted);font-weight:400}}
 .search-form{{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px;border-radius:16px;background:var(--card);border:1px solid var(--border);transition:border-color .15s,box-shadow .15s}}
 .search-form:focus-within{{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}}
 .search-form input{{flex:1;min-width:0;height:38px;border:0;background:transparent;color:var(--text);font:inherit;font-size:15px;outline:none}}
-.search-form button{{height:36px;padding:0 16px;border:0;border-radius:11px;background:var(--accent);color:#111613;font:inherit;font-size:13px;font-weight:600;cursor:pointer}}
+.search-form button{{height:36px;padding:0 16px;border:0;border-radius:11px;background:var(--accent);color:var(--bg);font:inherit;font-size:13px;font-weight:600;cursor:pointer}}
 .search-form button:hover{{filter:brightness(1.06)}}
 .sec-head{{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}}
 .sec-head h2{{margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}}
@@ -207,7 +211,7 @@ body{{display:flex;flex-direction:column;align-items:center;padding:36px 24px 56
     <div class="badge" id="badge" hidden></div>
   </header>
   <form class="search-form" id="form" autocomplete="off">
-    <input id="q" type="text" placeholder="Поиск или адрес сайта…" autofocus>
+    <input aria-label="Поиск или адрес сайта" id="q" type="text" placeholder="Поиск или адрес сайта…" autofocus>
     <button type="submit">Перейти</button>
   </form>
   <section>
@@ -224,6 +228,7 @@ body{{display:flex;flex-direction:column;align-items:center;padding:36px 24px 56
 <button type="button" class="rain-toggle" id="rainToggle" hidden>Матричный дождь</button>
 <script>
 const DATA={json};
+document.documentElement.classList.toggle("system-theme",DATA.theme==="sistemnaya");
 const engines={{google:"https://www.google.com/search?q=",yandex:"https://yandex.ru/search/?text=",duckduckgo:"https://duckduckgo.com/?q="}};
 const labels={{google:"Google",yandex:"Яндекс",duckduckgo:"DuckDuckGo"}};
 function tick(){{
@@ -231,7 +236,14 @@ function tick(){{
   document.getElementById("clock").textContent=d.toLocaleTimeString("ru-RU",{{hour:"2-digit",minute:"2-digit"}});
   document.getElementById("date").textContent=d.toLocaleDateString("ru-RU",{{weekday:"long",day:"numeric",month:"long"}});
 }}
-tick();setInterval(tick,15000);
+let clockTimer=null;
+function syncClock(){{
+  if(clockTimer!==null)clearInterval(clockTimer);
+  clockTimer=null;
+  if(!document.hidden){{tick();clockTimer=setInterval(tick,15000);}}
+}}
+document.addEventListener("visibilitychange",syncClock);
+syncClock();
 const q=document.getElementById("q");
 q.placeholder="Поиск в "+(labels[DATA.search]||"DuckDuckGo")+" или адрес сайта…";
 (function(){{
@@ -244,6 +256,7 @@ q.placeholder="Поиск в "+(labels[DATA.search]||"DuckDuckGo")+" или ад
     const name=document.createElement("b");name.textContent=DATA.super_name?"Приватная · "+DATA.super_name:"Приватная вкладка";
     const sep=document.createElement("span");sep.className="sep";sep.textContent="·";
     const sub=document.createElement("span");sub.className="route"+(isVpn?"":" direct");sub.textContent=DATA.super_route||"без локальных закладок";
+    b.title=[name.textContent,sub.textContent].join(" · ");
     b.append(dot,name,sep,sub);
     document.getElementById("secTitle").textContent="Приватный режим";
   }}else if(DATA.super_name||DATA.super_route){{
@@ -253,6 +266,7 @@ q.placeholder="Поиск в "+(labels[DATA.search]||"DuckDuckGo")+" или ад
     const name=document.createElement("b");name.textContent=DATA.super_name||"Супер-вкладка";
     const sep=document.createElement("span");sep.className="sep";sep.textContent="·";
     const sub=document.createElement("span");sub.className="route"+(isVpn?"":" direct");sub.textContent=DATA.super_route||"Прямое";
+    b.title=[name.textContent,sub.textContent].join(" · ");
     b.append(dot,name,sep,sub);
   }}
 }})();
@@ -265,10 +279,10 @@ document.getElementById("form").addEventListener("submit",e=>{{
   location.href=(engines[DATA.search]||engines.duckduckgo)+encodeURIComponent(text);
 }});
 const box=document.getElementById("tiles");
-if(DATA.tiles&&DATA.tiles.length){{
+if(!DATA.private_mode&&DATA.tiles&&DATA.tiles.length){{
   const grid=document.createElement("div");grid.className="grid";
   for(const t of DATA.tiles){{
-    const a=document.createElement("a");a.className="tile";a.href=t.url;
+    const a=document.createElement("a");a.className="tile";a.href=t.url;a.title=t.title;
     const g=document.createElement("span");g.className="glyph";g.textContent=(Array.from(t.title||t.host)[0]||"·").toUpperCase();
     const m=document.createElement("span");m.className="meta";
     const s=document.createElement("strong");s.textContent=t.title;
@@ -285,24 +299,25 @@ if(DATA.tiles&&DATA.tiles.length){{
   const cvs=document.getElementById("nbRain"),btn=document.getElementById("rainToggle");
   if(!cvs||!btn)return;
   const reduced=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const isNoir=DATA.theme==="nexus"||DATA.theme==="sistemnaya";
+  const light=matchMedia("(prefers-color-scheme: light)");
+  function defaultRain(){{return !reduced&&(DATA.theme==="nexus"||(DATA.theme==="sistemnaya"&&!light.matches));}}
   let stored=null;try{{stored=localStorage.getItem("nb_start_rain");}}catch{{}}
-  let on=stored!==null?stored==="1":(isNoir&&!reduced);
+  let on=stored!==null?stored==="1":defaultRain();
   btn.hidden=false;
   const ctx=cvs.getContext("2d");
   const glyphs="01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンNEXUS";
-  let drops=[],timer=null;
+  let drops=[],timer=null,baseColor;
   function init(){{
     cvs.width=Math.max(300,innerWidth);cvs.height=Math.max(300,innerHeight);
     const cols=Math.floor(cvs.width/18);
     drops=Array.from({{length:cols}},(_,i)=>(i*17+7)%Math.max(10,Math.floor(cvs.height/18)));
-    ctx.fillStyle="{bg}";ctx.fillRect(0,0,cvs.width,cvs.height);
+    baseColor=getComputedStyle(document.body).backgroundColor;ctx.fillStyle=baseColor;ctx.fillRect(0,0,cvs.width,cvs.height);
   }}
   function step(){{
     if(!on||document.hidden)return;
-    ctx.fillStyle="rgba(12,17,22,0.14)";
+    ctx.globalAlpha=.14;ctx.fillStyle=baseColor;
     ctx.fillRect(0,0,cvs.width,cvs.height);
-    ctx.font="13px monospace";
+    ctx.globalAlpha=1;ctx.font="13px monospace";
     for(let i=0;i<drops.length;i++){{
       const ch=glyphs[(i*13+drops[i]*7)%glyphs.length];
       const y=drops[i]*18;
@@ -315,10 +330,17 @@ if(DATA.tiles&&DATA.tiles.length){{
     btn.textContent=on?"Дождь: Вкл":"Дождь: Выкл";
     cvs.style.display=on?"block":"none";
     if(timer){{clearInterval(timer);timer=null;}}
-    if(on){{init();for(let k=0;k<18;k++)step();timer=setInterval(step,75);}}
+    btn.setAttribute("aria-pressed",String(on));
+    if(on&&!document.hidden&&ctx){{init();for(let k=0;k<18;k++)step();timer=setInterval(step,75);}}
   }}
-  btn.addEventListener("click",()=>{{on=!on;try{{localStorage.setItem("nb_start_rain",on?"1":"0");}}catch{{}}sync();}});
-  addEventListener("resize",()=>{{if(on)init();}});
+  btn.addEventListener("click",()=>{{on=!on;stored=on?"1":"0";try{{localStorage.setItem("nb_start_rain",on?"1":"0");}}catch{{}}sync();}});
+  document.addEventListener("visibilitychange",sync);
+  light.addEventListener("change",()=>{{
+    if(DATA.theme!=="sistemnaya")return;
+    if(stored===null)on=defaultRain();
+    sync();
+  }});
+  addEventListener("resize",()=>{{if(on&&!document.hidden&&ctx)init();}});
   sync();
 }})();
 </script>
