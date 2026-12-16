@@ -265,3 +265,19 @@ button:disabled { cursor:default; }
   .dialog { padding:20px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; scroll-behavior:auto!important; } }
+
+/* The same status labels appear on light and dark surfaces. */
+:root {
+  --status-ok: #87dc95;
+  --status-error: #ffa3a3;
+}
+:root:is([data-tema="svetlaya"], [data-tema="pesok"]) {
+  --status-ok: #17653a;
+  --status-error: #9c2929;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-tema="sistemnaya"] {
+    --status-ok: #17653a;
+    --status-error: #9c2929;
+  }
+}

@@ -22,22 +22,7 @@
   .library-panel nav { gap: 4px; }
   .library-panel nav button { flex: 1 1 auto; }
 }
-/* The same status labels appear on light and dark surfaces. */
-:root {
-  --download-ok: #87dc95;
-  --download-error: #ffa3a3;
-}
-:root:is([data-tema="svetlaya"], [data-tema="pesok"]) {
-  --download-ok: #17653a;
-  --download-error: #9c2929;
-}
-@media (prefers-color-scheme: light) {
-  :root[data-tema="sistemnaya"] {
-    --download-ok: #17653a;
-    --download-error: #9c2929;
-  }
-}
-.download-status.status-done { color: var(--download-ok); }
-.download-status.status-failed { color: var(--download-error); }
+.download-status.status-done { color: var(--status-ok); }
+.download-status.status-failed { color: var(--status-error); }
 .download-status.status-active { color: var(--tekst); }
 .library-list .download-row progress { accent-color: var(--akcent); }

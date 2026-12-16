@@ -20,10 +20,10 @@
 .tab-route-dialog header button:hover{background:var(--fon3);color:var(--tekst)}
 .tab-route-tab-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .tab-route-current,.tab-route-warning,.tab-route-scope{margin:0;line-height:1.45}
-.tab-route-current,.tab-route-scope{color:var(--tiho);font-size:12px}
+.tab-route-current,.tab-route-scope{overflow-wrap:anywhere;color:var(--tiho);font-size:12px}
 .tab-route-choice{display:flex;flex-direction:column;gap:6px;font-size:12px}
 .tab-route-warning{padding:9px 11px;border:1px solid var(--kraj);border-radius:8px;background:var(--fon2);font-size:12px}
-.tab-route-error{display:flex;flex-direction:column;gap:8px;color:#ee7279;font-size:12px;overflow-wrap:anywhere}
+.tab-route-error{display:flex;flex-direction:column;gap:8px;color:var(--status-error,#ee7279);font-size:12px;overflow-wrap:anywhere}
 .tab-route-dialog .knopki{margin-top:2px;position:static;padding:4px 0 0;border-top:0;background:transparent}
 .tab-route-exit{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px}.tab-route-exit span{overflow-wrap:anywhere}
 .tab-route-exit button{border:1px solid var(--kraj);border-radius:8px;background:var(--fon2);color:var(--tekst);padding:5px 10px;font-size:12px;cursor:pointer}

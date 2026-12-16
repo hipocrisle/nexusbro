@@ -6,16 +6,16 @@
 .browser-lock-card p{margin:0 0 20px;color:var(--tiho,#8b93a7);line-height:1.55}
 .browser-lock-card label{display:flex;flex-direction:column;gap:8px;font-size:13px}
 .browser-lock-card input{width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid var(--kraj,#272c3a);border-radius:9px;background:var(--fon,#11131a);color:var(--tekst,#e6e9f2);font:inherit;outline:none}
-.browser-lock-card input:focus-visible{border-color:var(--akcent,#5ec8a0);box-shadow:0 0 0 2px #5ec8a026}
-.browser-lock-card button{width:100%;margin-top:16px;padding:11px 12px;border:0;border-radius:9px;background:var(--akcent,#5ec8a0);color:#10241d;font:inherit;font-weight:600;cursor:pointer}
+.browser-lock-card input:focus-visible{border-color:var(--akcent,#5ec8a0);box-shadow:0 0 0 2px color-mix(in srgb,var(--akcent) 24%,transparent)}
+.browser-lock-card button{width:100%;margin-top:16px;padding:11px 12px;border:0;border-radius:9px;background:var(--akcent,#5ec8a0);color:var(--fon,#11131a);font:inherit;font-weight:600;cursor:pointer}
 .browser-lock-card button:disabled{opacity:.55;cursor:default}
 .browser-lock-card .browser-lock-note{margin:20px 0 0;font-size:12px}
-.browser-lock-card .browser-lock-error{margin:12px 0 0;color:#ee9e9e;overflow-wrap:anywhere}
+.browser-lock-card .browser-lock-error{margin:12px 0 0;color:var(--status-error,#ee9e9e);overflow-wrap:anywhere}
 .browser-lock-hint{position:fixed;right:18px;bottom:18px;z-index:9000;display:flex;align-items:center;gap:12px;max-width:min(720px,calc(100vw - 36px));padding:14px 16px;background:var(--fon2,#171a24);color:var(--tekst,#e6e9f2);border:1px solid var(--kraj,#272c3a);border-radius:12px;box-shadow:0 12px 40px #0005}
 .browser-lock-hint button{flex-shrink:0;background:var(--fon,#11131a);color:var(--tekst,#e6e9f2);border:1px solid var(--kraj,#272c3a);border-radius:7px;padding:7px 10px;cursor:pointer}
 @media(max-width:520px){.browser-lock-card{padding:24px}.browser-lock-hint{flex-wrap:wrap}}
 
-.browser-lock-recovery{width:min(100%,520px);max-height:calc(100vh - 48px);overflow-y:auto;box-sizing:border-box}
+.browser-lock-recovery{width:min(100%,520px);max-height:calc(100vh - 88px);overflow-y:auto;box-sizing:border-box}
 .browser-lock-card form{display:flex;flex-direction:column;gap:14px}
 .browser-lock-card form>button{margin-top:2px}
 .browser-lock-card small{color:var(--tiho,#8b93a7);font-size:12px;line-height:1.5}
@@ -24,7 +24,7 @@
 .browser-lock-warning p:last-child{margin-bottom:0}
 .browser-lock-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .browser-lock-card .browser-lock-secondary{flex:1 1 180px;margin:0;background:var(--fon,#11131a);color:var(--tekst,#e6e9f2);border:1px solid var(--kraj,#272c3a);font-size:13px}
-.browser-lock-card .browser-lock-danger{background:#bd5d5d;color:#fff}
+.browser-lock-card .browser-lock-danger{background:#a53a40;color:#fff}
 .browser-lock-card .vybor>button{margin:0;background:var(--fon,#11131a);color:var(--tekst,#e6e9f2);border:1px solid var(--kraj,#272c3a);font-weight:400}
 body:has(.browser-lock-screen)>.vybor-popup{z-index:10010}
 
@@ -32,3 +32,5 @@ body:has(.browser-lock-screen)>.vybor-popup{z-index:10010}
 .browser-lock-screen{padding-top:64px;scroll-padding-top:48px}
 .browser-lock-card{margin:auto}
 .locked-window-header .window-controls{margin-right:0}
+
+.browser-lock-card button:focus-visible { outline:2px solid var(--akcent); outline-offset:2px; }

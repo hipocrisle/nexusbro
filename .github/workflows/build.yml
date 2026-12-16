@@ -73,10 +73,12 @@ jobs:
           python3 tests/memory_bootstrap_browser.py
           python3 tests/tab_search_browser.py
           python3 tests/browser_tasks_browser.py
+          python3 tests/tasks_clear_frontend.py
           python3 tests/backup_browser.py
           python3 tests/updater_startup_browser.py
           python3 tests/updater_app_startup_browser.py
           python3 tests/network_error_browser.py
+          python3 tests/start_page_browser.py
 
   unit-and-server:
     name: Rust harnesses and sync-server (${{ matrix.os }})
