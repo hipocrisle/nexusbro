@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='nexus-site-info-ui-') as td:
  p=pathlib.Path(td)
- entry='''import React from 'react';import{createRoot}from'react-dom/client';import{SiteInfoButton}from'./src/SiteInfo';import './src/App.css';import './src/softDesign.css';const root=createRoot(document.getElementById('root'));window.tab={id:1,adres:'https://example.test/',browser_id:31,route_generation:2,zagruzka:false};window.change=(v)=>{window.tab={...window.tab,...v};root.render(<div className="navigaciya"><SiteInfoButton owner="work" tab={window.tab} onError={e=>window.uiError=e}/></div>)};window.change({});'''
+ entry='''import React from 'react';import{createRoot}from'react-dom/client';import{SiteInfoButton}from'./src/SiteInfo';import './src/tasks046.css';import './src/App.css';import './src/softDesign.css';const root=createRoot(document.getElementById('root'));window.tab={id:1,adres:'https://example.test/',browser_id:31,route_generation:2,zagruzka:false};window.change=(v)=>{window.tab={...window.tab,...v};root.render(<div className="navigaciya"><SiteInfoButton owner="work" tab={window.tab} onError={e=>window.uiError=e}/></div>)};window.change({});'''
  build="import{build}from'esbuild';let s='';for await(const c of process.stdin)s+=c;const x=JSON.parse(s);await build({stdin:{contents:x.entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',outfile:x.output,jsx:'automatic'});"
  subprocess.run(['node','--input-type=module','-e',build],cwd=ROOT/'desktop',input=json.dumps({'entry':entry,'output':str(p/'ui.js')}),text=True,check=True,timeout=30)
  (p/'index.html').write_text('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="root"></div><script src="ui.js"></script>')
@@ -25,6 +25,17 @@ window.reply=(i,extra={},owner='work')=>{const r=requests[i].komanda;callbacks[e
    page.locator('.site-info-button').click();page.wait_for_function('requests.length===2');expect(page.get_by_role('dialog')).to_be_visible();page.evaluate('reply(1)')
    expect(page.locator('.site-info-dialog')).to_have_attribute('data-site-info-state','https');expect(page.get_by_text('Репутация сайта не проверена')).to_be_visible();expect(page.get_by_text('Движок не сообщил ошибок',exact=True)).to_be_visible()
    initial=page.get_by_role('dialog').bounding_box();page.get_by_role('button',name='Сертификат',exact=True).click();expect(page.locator('[data-site-info-sha256]')).to_have_text('AA:BB:CC');assert page.get_by_role('dialog').bounding_box()==initial
+   page.get_by_role('button',name='Соединение',exact=True).click()
+   page.set_viewport_size(dict(width=320,height=360))
+   page.evaluate("document.documentElement.dataset.tema='svetlaya'")
+   content=page.locator('.site-info-content')
+   content.evaluate('e=>e.scrollTop=e.scrollHeight')
+   assert content.evaluate('e=>e.scrollTop>0&&e.scrollWidth<=e.clientWidth')
+   initial=page.get_by_role('dialog').bounding_box();page.get_by_role('button',name='Сертификат',exact=True).click();expect(page.locator('[data-site-info-sha256]')).to_have_text('AA:BB:CC');assert page.get_by_role('dialog').bounding_box()==initial
+   assert content.evaluate('e=>e.scrollTop===0&&e.clientHeight>=110')
+   if dest:=os.getenv('NEXUSBRO_UI_ARTIFACTS'):
+    page.get_by_role('dialog').screenshot(path=str(pathlib.Path(dest)/'site-info-320.png'))
+   page.set_viewport_size(dict(width=1000,height=800))
    page.keyboard.press('Escape');expect(page.get_by_role('dialog')).to_have_count(0);page.wait_for_function("calls.some(c=>c.cmd==='pokazat_dvizhki'&&c.args.vidno===true)")
    page.evaluate("change({id:2,browser_id:32,adres:'http://example.test/',route_generation:3})");page.wait_for_function('requests.length===3');page.evaluate('reply(1)');expect(page.locator('.site-info-button')).to_have_class('site-info-button unavailable');page.evaluate("reply(2,{state:'http',certificate:undefined,cert_error:undefined})");expect(page.locator('.site-info-button')).to_have_class('site-info-button http')
    page.locator('.site-info-button').click();page.wait_for_function('requests.length===4');page.evaluate("reply(3,{state:'http',certificate:undefined,cert_error:undefined})");expect(page.get_by_text('Соединение не зашифровано',exact=True)).to_be_visible()

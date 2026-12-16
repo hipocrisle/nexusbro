@@ -142,7 +142,7 @@ try:
         page.get_by_role("option",name="За всё время",exact=True).click()
         expect(clear.get_by_role("combobox",name="Период очистки истории")).to_contain_text("За всё время")
         expect(clear.get_by_test_id("history-size")).to_contain_text("12 за всё время")
-        expect(clear.get_by_test_id("downloads-size")).to_contain_text("3 записей")
+        expect(clear.get_by_test_id("downloads-size")).to_contain_text("3 записи")
         expect(clear.get_by_test_id("cookies-size")).to_contain_text("7 cookies")
         expect(clear.get_by_test_id("cache-size")).to_contain_text("1,5 МБ")
         clear.get_by_role("combobox",name="Период очистки истории").click()

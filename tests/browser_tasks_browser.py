@@ -51,7 +51,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 def main():
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0),
-        functools.partial(Quiet, directory=str(ROOT / 'desktop/dist')))
+        functools.partial(Quiet, directory=os.environ.get('NEXUSBRO_FRONTEND_DIST',str(ROOT / 'desktop/dist'))))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:

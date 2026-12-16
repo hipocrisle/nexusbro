@@ -70,7 +70,7 @@ function SiteInfoDialog({snapshot,error,refresh,onClose,onError}:{snapshot:SiteI
  }}>
   <header className="site-info-header"><div><p>{hostname||'Текущая вкладка'}</p><h2>Информация о сайте</h2></div><button type="button" className="icon-button" ref={close} aria-label="Закрыть информацию о сайте" title="Закрыть · Esc" onClick={onClose}><Icon name="close"/></button></header>
   <nav className="site-info-tabs" aria-label="Сведения о сайте"><button type="button" aria-pressed={section==='connection'} className={section==='connection'?'selected':''} onClick={()=>setSection('connection')}>Соединение</button><button type="button" aria-pressed={section==='certificate'} className={section==='certificate'?'selected':''} onClick={()=>setSection('certificate')}>Сертификат</button></nav>
-  <div className="site-info-content">
+  <div className="site-info-content" key={section}>
    {error&&<p role="alert" className="site-info-error">{error}</p>}
    {!snapshot&&!error&&<p role="status" className="site-info-muted">Получаем сведения от движка…</p>}
    {section==='connection'?<>
