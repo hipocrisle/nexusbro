@@ -1,0 +1,32 @@
+name: Sync backend security
+on:
+  push:
+    branches: [security/sync-deps-20261217]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and build only sync backend
+        working-directory: sync-server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir out
+          cargo tree --locked --edges normal --target x86_64-unknown-linux-gnu --prefix none --format '{p}' --no-dedupe | LC_ALL=C sort -u > out/tree.txt
+          cargo test --release --locked
+          cargo build --release --locked --bin nexusbro-sync-server
+          cp target/release/nexusbro-sync-server out/
+          cd out
+          sha256sum nexusbro-sync-server tree.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sync-backend
+          path: sync-server/out/
+          retention-days: 7
+          if-no-files-found: error
