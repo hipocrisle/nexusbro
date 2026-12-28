@@ -185,6 +185,7 @@ jobs:
       source_sha256: ce3fa044e0dd97ac7a2e7af710056daa850464ec11bdf804a8033c5eae1ec706
 
   package:
+    environment: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && 'release-approval' || 'build-only' }}
     name: Build & package (${{ matrix.os }})
     needs: [youtube-sources, youtube-minimal-muxer]
     if: >-
@@ -318,10 +319,17 @@ jobs:
         working-directory: desktop
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
         run: |
           rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
-          npm run tauri build -- --target ${{ matrix.target }}
+          if [[ "${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) }}" == true ]]; then
+            : "${TAURI_SIGNING_PRIVATE_KEY:?Missing updater signing key}"
+            npm run tauri build -- --target ${{ matrix.target }}
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            printf '%s\n' '{"bundle":{"createUpdaterArtifacts":false}}' > ci-unsigned.json
+            npm run tauri build -- --target ${{ matrix.target }} --config ci-unsigned.json
+          fi
           if [ "${{ matrix.os }}" != "windows-latest" ]; then
             shopt -s nullglob
             debs=(src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb)
