@@ -624,6 +624,7 @@ jobs:
           retention-days: 7
 
   release:
+    environment: release-approval
     name: Verify signatures, publish release & verify public CDN
     needs: [frontend, unit-and-server, package, gui-linux, gui-windows]
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.linux_only && !inputs.frontend_only
