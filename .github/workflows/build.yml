@@ -679,6 +679,7 @@ jobs:
           NEXUSBRO_UPGRADE_FROM: ${{ matrix.previous }}
 
   release:
+    environment: release-approval
     name: Verify signatures, publish release & verify public CDN
     needs: [frontend, unit-and-server, package, gui-linux, gui-windows, upgrade]
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.linux_only && !inputs.frontend_only
